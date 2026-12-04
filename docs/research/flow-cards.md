@@ -96,7 +96,7 @@ Every kind carries these:
 | `created` | the ISO date of the minting; a direction's date | minted |
 | `tags` | free words, no vocabulary validated; `research` and `upkeep` are the usual ones on a task, `rider` marks a task riding the next hand-over, `conjecture` a question that is one, `refuted` a finding that disproves a claim, `revival-owner` a card parked until the person's word (its park reads `--revival "on the owner's word"`; `flow unpark` and a restate remove it, and `flow find --tag revival-owner` lists the cards that wait), and `do-not-reopen` on a question lists it under "Settled, do not re-open" and on a question or an idea refuses `flow reopen`; `flow tags` reports them | minted (`--tag`); `flow tag`; hand |
 
-An idea, a question and a task carry a `value`, one of `[card] values` or `null` while nobody has judged it; a finding, a goal and a direction carry none.
+An idea, a question and a task carry a `value`, one of `[card] values` or `null` while nobody has judged it; a finding carries one too, optional, and a goal and a direction carry none.
 The closed records carry a map of `date` and `reason` in `closed`: a removed idea, a wrong or removed question, an aborted or removed task, a removed finding, a reached or given-up goal, a closed direction; a done task carries the map with its `date` alone and no reason, and no other record carries one.
 
 ### An idea
@@ -157,13 +157,14 @@ A task and a question are connected when either references the other, so a refer
 
 ### A finding
 
-`id`, `type`, `state`, `title`, `summary`, `evidence`, `references`, `closed`, `origin`, `source`, `created`, `tags`.
+`id`, `type`, `state`, `title`, `summary`, `evidence`, `references`, `value`, `closed`, `origin`, `source`, `created`, `tags`.
 A finding is a checkable claim, and its trust is read off the forms its evidence carries; it stands until it is found false, and is then removed.
 
 | Field | Holds | Written by |
 | --- | --- | --- |
 | `state` | `standing` or `removed` | minted; `remove` |
 | `evidence` | one or more items `form:target`, each resolved when it is written and at every check while the finding stands, no item twice; the set of forms present is the finding's trust, shown where a status stood, and `removed` shows instead on a removed one | minted (`flow finding TITLE --summary S --evidence ITEM…`); `evidence`, which adds items, swaps one for another (`--replace OLD NEW`) or retires one (`--retire OLD --reason R`, refused where it leaves none), the last two with a dated note in the body; over many findings in one run, `--from` adds, `--replace-from` swaps and `--move`, `--move-from` move a path; refused on a removed finding, which a move leaves as it is |
+| `value` | one of `[card] values`, or absent while nobody has judged it: what the finding gives toward the open goals and the directions after them; optional, a finding written before the field has no key and reads as not judged, no doctor step adds one, and V3 fails a word outside the list | minted (`flow finding … --value V`); `flow set F value V --note "why"`, `none` clears it; `flow set --from FILE` |
 | `closed` | `date` and `reason` once removed | `remove` |
 
 What a finding came from or rests on, a task, an idea, a question, another finding, is in its `references`; the question it answers (`--answers`) names it in `answered_by`.
@@ -281,7 +282,7 @@ A follow-up is minted after the make, `flow task "…" --summary "…" --ref T`;
 
 | From | To | Transition | What else it writes |
 | --- | --- | --- | --- |
-| — | `standing` | `finding --evidence ITEM…`, the one mint whatever produced it; `--answers Q` closes Q answered by it | `title`, `summary`, `evidence`, `references`, `tags`, a body where `--body` gives one |
+| — | `standing` | `finding --evidence ITEM…`, the one mint whatever produced it; `--answers Q` closes Q answered by it | `title`, `summary`, `evidence`, `references`, `tags`, `value` where `--value` gives one, a body where `--body` gives one |
 | `standing` | `removed` | `remove --reason`, when it is found false | `closed` with its date and reason; the card kept, out of the index's lists and counts |
 
 A task's finding is minted after the task is made or aborted, referencing it, as the skill's practice; `flow evidence` adds items to a standing finding's evidence, and replaces or retires one whose file is gone with a dated note in the body; over many findings in one run it adds and swaps items from rows (`--from`, `--replace-from`) and moves a path (`--move`, `--move-from`).

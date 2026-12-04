@@ -6,6 +6,7 @@ Each release is a tag; the version is read from the tag and the version fields `
 
 **Upgrading**: a project whose `library.toml` binds `text_command` with `-layout` drops the flag, runs `library check` and re-quotes the extracts that fail; an extract that anchored only in the layout rendering, a quotation across a table's cells for one, fails then.
 Where the `formal` plugin is set up, copy the `land` skill's `scripts/DeclManifest.lean` over the workspace's and regenerate the manifests, minutes on a current build, so that the manifests carry the `axiom` rows and `formal handback` marks a new axiom.
+A project with findings runs `flow index` once, which re-orders the index's findings by value.
 
 The `research` plugin:
 
@@ -20,6 +21,16 @@ The `research` plugin:
 - `reflow --as` taking a record's id for DEST is tested without `markdownlint` on PATH, where it failed.
 - A write of several records (a ranking, a reference with its ideas) lints them in one run before and one after, where it linted a file at a time.
   Nothing a user of `flow` sees changes.
+- A finding carries an optional `value`, one of `[card] values`: `flow finding … --value V`, `flow set F value V --note "why"` (`none` clears it) and `flow set --from FILE` as for a card, and the check's V3 reads it.
+  A finding minted without it, or written before the field, has no key and reads as not judged; no doctor step adds one.
+  `flow find --value V` and `--value none` list every record that can carry a value, findings among them, `--type finding` narrowing it; `--value none --state open` still lists the cards alone, a finding being `standing`.
+- The `flow` skill's "Judging a value and a size" says how a finding's value is judged at its mint, from what it gives toward the open goals and the directions after them: high, medium and low as the skill words them.
+- `flow find --type finding --signals` prints under each finding the question it answers and what that question serves, the parts of the documents whose label names it, and the count of records naming it in `references`; under `--json` the keys `answers`, `serves`, `parts` and `referrers`.
+  The signals are the judgment's inputs and are never turned into a value by the script.
+- `flow find --type finding --by-value` lists the findings in a calculated order, no rank stored: the value's level highest first, then the count of records naming the finding in `references`, then newest first, the findings not judged last in the same order.
+  The index's `Recent findings` are in that order, a finding's level beside its forms, and the dashboard frames a finding by its value as it frames a card and lists the findings in that order.
+- Badges, in the `flow` skill under "Evidence and trust": a tag with the prefix `badge-`, awarded by the agent together with a dated note of the finding's body that holds its evidence and names the tag (`badge-novel`, `badge-open-problem`, `badge-first`; a project adds its own).
+  A badge moves no order and sets no value; `flow check` warns, and fails nothing, on a finding with a `badge-` tag that no dated note of its body names.
 
 The `formal` plugin:
 
