@@ -50,6 +50,14 @@ The `research` plugin:
 - `flow state`'s first line ends with the flow script's version, `; flow script vX.Y.Z`, where the script knows it; under `--json` the key `script_version`.
 - The `method` skill's Evidence says a finding resting on a probe states only what the probe asserts, at the scope it asserts, and that what a probe only prints is a reading, and points to the `library` skill's new part "A survey" (the list and the criteria before the first search, each search noted, near misses set aside with a reason, what was not obtained listed, a subagent's report a candidate); its Documents say a document for an outside reader says how AI was used and names the released version its results were checked at; its "Working with the owner" and the `flow` skill's part on the log say every log entry carries a paragraph `**Decided alone.**`, and the `flow` skill's log part that it names the model and the plugin's version the session ran on.
 - The `flow` skill's "Questions in practice" says that before a question is answered the session re-reads what the question's body says counts as an answer, version control showing any change of it since the mint, and names each shortfall in the finding's summary or the log entry.
+- `flow report whatsnext` and `flow report freeze` print the frame of the two skills' reports, as text and under `--json`, and write nothing.
+  Each compares the records now with the records at a base revision, read from their files at that commit: `--since REV`, else `HEAD` for `whatsnext` and the commit `flow touched` reads for `freeze`; `--top N` sets the cards of `Next by rank`, five where not given.
+  The script prints what it can compute exactly: the tables, the statuses (`drawn now`, `held since DATE (N days)`, `done`, `answered`, `returned`, `passed`, `blocked`, `parked`, `new` and a closing state's own word), the rank changes (`new`, `up from 8`, `down from 1`, `unchanged`), the cards the refill passes over, the due dates, the inbox's count and the log's top entry, each title the record's, whole.
+  Each line that is the agent's (the lead, the plan, `Needs you`, `Also done`, the checks, the checklist's answers, the clause where the transition wrote no note) is left as a place opening with `AGENT:` for the agent to replace.
+  The freeze's report names the commit it compares with, so a run after the freeze's commit is not read as a freeze with no change.
+  Without git, or with no committed log entry, the report prints the present state and says which comparison it did not make; nothing is refused for it.
+- The `whatsnext` skill's Output paragraph and the `freeze` skill's report step are replaced by the two reports' lists, each saying which lines the script prints; the freeze's frame is run at its checks step, before the commit, and pasted into the report after the push.
+  `docs/research/whatsnext.md` and `freeze.md` show one invented report each.
 
 The `formal` plugin:
 

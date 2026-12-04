@@ -51,6 +51,8 @@ Where the `flow` skill is not loaded, load it before the steps: no record is min
    `flow state --check` decides what a machine can see: the log's top entry dated today where the tree changed since the newest committed entry, and every record changed since then named by an entry, a range of ids read and a record only re-ranked not asked for; it prints each held card with its drawn date and its age in days, for the State paragraph, and fails on none.
    It exits 1 on a failure, 2 where a part could not be decided, never read as clean; `flow check` and the project's other checks run beside it.
    It also prints the steps that are the session's own as a checklist — the conversation's inventory item by item, the sweep by meaning, the agent's memory checked, the gates by exit code — which the report answers.
+   Then run `flow report freeze` before the commit, while the tree still holds the session's changes (run after the commit it compares with that commit, and lists no card): it compares the records with the base `flow touched` reads (`--since REV` names another) and prints the report's frame, which step 7 pastes after the push.
+   Without git, or with no committed log entry, it prints the present state and says which comparison it did not make, and refuses nothing.
 6. **A commit with named paths, then the push as the backup.**
    The session commits at its freeze, or when the person asks before it; no transition and no ranking commits by itself.
    Before the commit, `git status --porcelain` shows whether the tree holds staged or unstaged changes outside the paths committed, another session's files in a shared tree among them: a plain commit takes what the index holds, another session's staged files among them, and the hook runner stashes the unstaged changes while the hooks run, so an edit written in that window can keep the stash from applying.
@@ -66,7 +68,17 @@ Where the `flow` skill is not loaded, load it before the steps: no record is min
    Steps 2 to 6 run even on a clean tree: a clean tree says nothing about what the conversation still holds.
    A push stops on a non-fast-forward rather than forcing.
 7. **Report, as the turn's final output.**
-   It answers the checklist `flow state --check` printed, item by item: the inventory with where each item went, the sweep with the terms searched and the documents read, the second reader's verdicts or that the step was not taken, the agent's memory checked, and the gates by exit code; then the tree and the inbox directive or "none".
+   Paste the output of `flow report freeze` from step 5, after the push, each line opening with `AGENT:` replaced by the agent's words, none left in the report.
+   The script prints the tables and the lines it can compute exactly and leaves a marked place for each part that is the agent's; a title and a change (`was → now`) are never reworded, a clause may be, and a title is the record's, whole, a card backticked.
+   Every section is printed, an empty one as one short line, and the clean checklist items share one line.
+   The report, in this order:
+
+   1. a lead line, the agent's: frozen, the commit, pushed or not, the tree;
+   2. `Cards since the last freeze`, the script's: a table of card, title, change as `was → now` and one clause on what happened, closed cards first, then those still held, then returned, then newly minted, a new finding a row of its own with `new` as its change; the clause is the first sentence of the note the transition wrote, and where the transition wrote none, the agent's;
+   3. `Needs you`, the agent's;
+   4. `Also done`, the agent's list of what is no card: what the sweep corrected, a memory note, an archive, a message sent;
+   5. `Checklist`, every item `flow state --check` lists for the session, answered by the agent, the clean ones on one line: the inventory with where each item went, the sweep with the terms searched and the documents read, the second reader's verdicts or that the step was not taken, the agent's memory checked, and the gates by exit code;
+   6. `Next session starts with`, one line, the inbox's directive or the State paragraph's next action, "none" where there is none.
 
 ## The agent's memory
 

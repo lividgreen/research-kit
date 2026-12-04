@@ -4814,6 +4814,376 @@ def cmd_touched(cfg, recs, a, today):
     return out, said, moved
 
 
+# --- the reports of `whatsnext` and `freeze`: the frame a session pastes ---------------
+#
+# `flow report whatsnext` and `flow report freeze` print what the script can compute exactly (the tables, the statuses,
+# the rank changes, the due dates, the cards passed over, the inbox) and leave a marked place, a line or a part of one
+# opening with REPORT_MARK, for each part that is the agent's.  They write nothing; the agent replaces each mark with
+# its words and pastes the result.  A status is computed from the records now against the records at a base revision.
+
+REPORT_MARK = "AGENT:"
+REPORT_TOP = 5  # the cards `Next by rank` lists where --top is not given
+
+
+def report_base(cfg, since, freeze):
+    """(base commit, None), or (None, why no comparison was made): the commit --since names (an unknown one is refused);
+    else the commit of the log's newest committed entry for the freeze, and HEAD for whatsnext."""
+    if git(cfg, "rev-parse", "--is-inside-work-tree") is None:
+        return None, f"git is absent, or {cfg.root} is not in a work tree"
+    if since:
+        base = (git(cfg, "rev-parse", "--verify", "--quiet", since + "^{commit}") or "").strip()
+        if not base:
+            raise Refused(f"--since {since}: no such commit")
+        return base, None
+    if freeze:
+        why, _, _, _, base, _ = freeze_base(cfg)
+        return (base, None) if why is None else (None, f"the base is the commit of the log's newest committed entry, and {why}")
+    base = (git(cfg, "rev-parse", "--verify", "--quiet", "HEAD^{commit}") or "").strip()
+    return (base, None) if base else (None, "the repository has no commit yet, so HEAD names none")
+
+
+def records_at(cfg, base):
+    """Every record as the commit `base` held it, {id: Record}: each file listed by the commit and read from it."""
+    exe = shutil.which("git")
+    listing = git(cfg, "ls-tree", "-r", "-z", base, "--", rel(cfg, cfg.research)) or ""
+    shas = []
+    for entry in listing.split("\0"):
+        meta, _, path = entry.partition("\t")
+        parts = meta.split()
+        if len(parts) == 3 and parts[1] == "blob" and cfg.id_re.match(Path(path).name):
+            shas.append((parts[2], path))
+    out = {}
+    if not (exe and shas):
+        return out
+    try:
+        raw = subprocess.run([exe, "cat-file", "--batch"], input="".join(f"{s}\n" for s, _ in shas).encode(), capture_output=True,
+                             cwd=cfg.root, timeout=120).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return out
+    pos = 0
+    for _, path in shas:
+        end = raw.find(b"\n", pos)
+        if end < 0:
+            break
+        head = raw[pos:end].split()
+        if len(head) != 3:
+            break
+        size = int(head[2])
+        body = raw[end + 1:end + 1 + size]
+        pos = end + 1 + size + 1
+        try:
+            r = parse_text(cfg.root / path, body.decode("utf-8", errors="replace").lstrip("﻿"))
+        except Refused:
+            continue
+        if r.id:
+            out[r.id] = r
+    return out
+
+
+def report_cell(text):
+    """Text as a table cell: a pipe escaped, a line break a space."""
+    return str(text).replace("|", "\\|").replace("\n", " ")
+
+
+def report_table(head, rows):
+    return ["| " + " | ".join(head) + " |", "| " + " | ".join("---" for _ in head) + " |"] + \
+           ["| " + " | ".join(report_cell(c) for c in row) + " |" for row in rows]
+
+
+def tick(id_):
+    return f"`{id_}`"
+
+
+def clause_of(r, was):
+    """The first sentence of the newest dated note of r's body that its body at the base lacked, the note the transition wrote
+    (the words `returned:`, `passed from X to Y:`, `resolution:` and `note:` after the date left off); None where there is none."""
+    old = set(dated_notes(was.body)) if was is not None else set()
+    fresh = [n for n in dated_notes(r.body) if n not in old]
+    if not fresh:  # a transition that writes no note: its reason, or what it closed by, or the draw
+        for field in ("parked", "blocked_by"):
+            v = r[field] if r.type in ("question", "task") else None
+            if isinstance(v, dict) and v.get("reason") and v != (was[field] if was is not None else None):
+                return first_sentence(str(v["reason"])).rstrip(".") or None
+        closed = r["closed"] if r.type in CARDS and r["state"] != "open" else None
+        if isinstance(closed, dict) and closed.get("reason") and (was is None or closed != was["closed"]):
+            return first_sentence(str(closed["reason"])).rstrip(".") or None  # `abort`, `remove`, `wrong` and `impossible` write the reason, no note
+        by = r["answered_by"] if r.type == "question" and r["state"] == "answered" else None
+        into = r["consumed_by"] if r.type == "idea" and r["state"] == "consumed" else None
+        if by or into:
+            return f"answered by {tick(by)}" if by else f"consumed into {', '.join(tick(i) for i in into)}"
+        return "drawn into the hand" if is_held(r) and not (was is not None and is_held(was) and was["drawn"] == r["drawn"]) else None
+    text = re.sub(r"^\d{4}-\d{2}-\d{2} — (?:returned: |passed from \S+ to \S+: |resolution:\s*|note:\s*)?", "", fresh[-1])
+    return first_sentence(text).rstrip(".") or None
+
+
+def standing_text(cfg, recs, r, today, deck=False):
+    """An open card's standing as the report prints it: `ready`, or `parked` and `blocked on X, Y` (a record backticked),
+    with `in OWNER's deck` after it where the card is in another owner's deck than the agent's (`deck`: the owner's own deck's list, which says it once)."""
+    parts = (["parked"] if r["parked"] is not None else [])
+    holds = blocked_now(cfg, recs, r, today)
+    if holds:
+        parts.append("blocked on " + ", ".join(tick(o) if blocker_kind(cfg, recs, o) == "record" else o for o in holds))
+    if r["owner"] not in (None, "agent") and not deck:
+        parts.append(f"in {r['owner']}'s deck")
+    return ", ".join(parts) or "ready"
+
+
+def status_word(cfg, recs, r, today, was=None):
+    """One record's word at a time: the state of a closed card or of a finding, a goal or a direction (`done`, `answered`,
+    `consumed`, `removed`, `aborted`, `wrong`, `impossible`, `standing`, `open`, `reached`); `held` for a card in a hand;
+    for an open card in a deck its standing, `parked` and `blocked`, else `ready`; where `was` (the same card at the base)
+    was in a hand, `returned` or, in another owner's deck, `passed`, with the standing's `parked` and `blocked` after it."""
+    if r.type not in CARDS or r["state"] != "open":
+        return str(r["state"])
+    if is_held(r):
+        return "held"
+    words = card_standing(cfg, recs, r, today)
+    if was is not None and is_held(was):
+        words = ["passed" if was["owner"] != r["owner"] else "returned"] + [w for w in words if w != "ready"]
+    return ", ".join(words)
+
+
+def changed_since_base(now, was):
+    """Whether a record differs from itself at the base in anything but its rank, a renumbering's only write."""
+    if was is None:
+        return True
+    if now.body != was.body:
+        return True
+    return {k: v for k, v in now.fm.items() if k != "rank"} != {k: v for k, v in was.fm.items() if k != "rank"} \
+        or list(now.fm) != list(was.fm)
+
+
+def hand_status(r, was, today, compared):
+    """A held card's status: `drawn now` where it was not in the same hand at the base (a card newly minted says `new,`
+    first), else `held since DATE (N days)`; with the rank after it, or `unranked`."""
+    rank = f"rank {r['rank']}" if isinstance(r["rank"], int) else "unranked"
+    since = f"held since {r['drawn']} ({age_days(r['drawn'], today)})"
+    if not compared:
+        return f"{since}, {rank}"
+    if was is None:
+        word = "new, drawn now"
+    elif is_held(was) and was["owner"] == r["owner"] and was["drawn"] == r["drawn"]:
+        word = since
+    else:
+        word = "drawn now"
+    return f"{word}, {rank}"
+
+
+def inbox_items(cfg):
+    """The lines of the inbox that hold an item: not blank, not a heading, not inside a comment; None where there is no file."""
+    if not cfg.inbox.is_file():
+        return None
+    text = re.sub(r"<!--.*?-->", "", cfg.inbox.read_text(encoding="utf-8"), flags=re.S)
+    return [l for l in text.split("\n") if l.strip() and not l.startswith("#")]
+
+
+def report_inbox_line(cfg):
+    items = inbox_items(cfg)
+    return (f"{rel(cfg, cfg.inbox)} is missing" if items is None else "empty" if not items else count_of(len(items), "item"))
+
+
+def report_log(cfg, base):
+    """The log's top entry as (date, headline, added since the base or None where not compared); None where no log is bound or it holds no entry."""
+    if not (cfg.log and cfg.log.is_file()):
+        return None
+    ls = cfg.log.read_text(encoding="utf-8").split("\n")
+    entries = log_entries(ls)
+    if not entries:
+        return None
+    s, _, d = entries[0]
+    added = None if base is None else ls[s] not in set((git(cfg, "show", f"{base}:./{rel(cfg, cfg.log)}") or "").split("\n"))
+    return d, ls[s][3:].strip(), added
+
+
+def report_data(cfg, recs, a, today, freeze):
+    base, why = report_base(cfg, a.since, freeze)
+    was = records_at(cfg, base) if base else {}
+    return {"report": "freeze" if freeze else "whatsnext", "today": today, "base": base, "compared": base is not None,
+            "not_compared": None if base else why, "mark": REPORT_MARK}, base, was
+
+
+def left_the_hand(cfg, recs, was, today):
+    """The cards a hand held at the base that it does not hold now: where each went, and why, the first sentence of the note
+    the transition wrote (None where there is none)."""
+    rows = []
+    for i, w in sorted(was.items()):
+        if not is_held(w):
+            continue
+        r = recs.get(i)
+        if r is not None and is_held(r) and r["owner"] == w["owner"]:
+            continue
+        if r is None:
+            went = "removed from the tree"
+        elif r["state"] != "open":
+            went = str(r["state"])
+        elif is_held(r):
+            went = f"drawn into {r['owner']}'s hand"
+        else:
+            went = status_word(cfg, recs, r, today, w)
+            if went.startswith("passed"):
+                went = f"passed to {r['owner'] or 'the common deck'}" + went[len("passed"):]
+        rows.append({"id": i, "title": (r or w)["title"], "went": went, "why": clause_of(r, w) if r is not None else None})
+    return rows
+
+
+def report_whatsnext(cfg, recs, a, today):
+    if a.top < 1:
+        raise Refused(f"--top {a.top}: the number of cards `Next by rank` lists, 1 or more")
+    data, base, was = report_data(cfg, recs, a, today, False)
+    compared = data["compared"]
+    owners = sorted(cfg.owners, key=lambda o: o != "agent")  # the agent's hand first
+    hands_ = []
+    for o in owners:
+        held = sorted(held_by(recs, o), key=lambda r: card_order(r, "drawn"))
+        lim = int(cfg.hand.get(o, 0) or 0)
+        hands_.append({"owner": o, "label": "Agent's" if o == "agent" else "Owner's" if o == "owner" else f"{o}'s", "held": len(held),
+                       "limit": lim or None, "cards": [{"id": r.id, "title": r["title"], "status": hand_status(r, was.get(r.id), today, compared),
+                                                       "rank": r["rank"]} for r in held]})
+    data["hands"] = hands_
+    left = left_the_hand(cfg, recs, was, today) if compared else []
+    data["left_the_hand"] = left
+    decks = []
+    for o in [x for x in owners if x != "agent"]:
+        rows = []
+        for r in sorted(in_deck(recs, o), key=lambda r: card_order(r, "created")):
+            w = was.get(r.id)
+            word = None if not compared else "new" if w is None else "passed now" if w["owner"] != r["owner"] or is_held(w) else None
+            st = standing_text(cfg, recs, r, today, True)
+            rows.append({"id": r.id, "title": r["title"], "status": ", ".join(x for x in (word, st) if x)})
+        decks.append({"owner": o, "cards": rows})
+    data["decks"] = decks
+    ranked = sorted((r for r in recs.values() if r.type in CARDS and r["state"] == "open" and isinstance(r["rank"], int) and not is_held(r)),
+                    key=lambda r: (r["rank"], r.id))
+
+    def change(r):
+        b = was[r.id]["rank"] if compared and r.id in was else None
+        return "not compared" if not compared else "new" if not isinstance(b, int) else "unchanged" if b == r["rank"] \
+            else f"up from {b}" if r["rank"] < b else f"down from {b}"
+    nxt = [{"rank": r["rank"], "id": r.id, "title": r["title"], "standing": standing_text(cfg, recs, r, today), "change": change(r)}
+           for r in ranked]
+    data["next"], data["next_rest"] = nxt[:a.top], Counter(x["change"].split(" from")[0] for x in nxt[a.top:])
+    data["next_rest_count"] = len(nxt) - len(data["next"])
+    passed = [{"id": r.id, "why": ", ".join(x for x in (["parked"] if r["parked"] is not None else [])
+                                            + ([f"blocked on {', '.join(tick(o) if blocker_kind(cfg, recs, o) == 'record' else o for o in blocked_now(cfg, recs, r, today))}"]
+                                               if blocked_now(cfg, recs, r, today) else []))}
+              for r in ranked if r["parked"] is not None or blocked_now(cfg, recs, r, today)]
+    until = (dt.date.fromisoformat(today) + dt.timedelta(days=cfg.due_within)).isoformat() if cfg.due_within is not None else None
+    due = []
+    for r in sorted((r for r in recs.values() if r.type == "task" and r["state"] == "open" and r["due"] is not None), key=lambda r: (str(r["due"]), r.id)):
+        if until is None or str(r["due"]) <= until:
+            days = (dt.date.fromisoformat(str(r["due"])) - dt.date.fromisoformat(today)).days
+            due.append({"id": r.id, "title": r["title"], "due": str(r["due"]), "days": days,
+                        "when": "due today" if days == 0 else f"passed {-days} day{'' if days == -1 else 's'} ago" if days < 0 else f"in {days} day{'' if days == 1 else 's'}"})
+    data["watching"] = {"passed_over": passed, "due": due}
+    items = inbox_items(cfg)
+    data["housekeeping"] = {"inbox": None if items is None else len(items), "log": None, "inbox_line": report_inbox_line(cfg)}
+    top = report_log(cfg, base)
+    if top:
+        data["housekeeping"]["log"] = {"date": top[0], "headline": top[1], "added": top[2]}
+    data["agent"] = ["lead", "plan", "deck_status", "needs_you", "found_not_fixed", "decided_alone", "checks"]
+
+    L = []
+    if not compared:
+        L += [f"Not compared: {data['not_compared']}; no `drawn now`, `new` or change of rank is computed, and `Left the hand` is not printed.", ""]
+    L += [f"{REPORT_MARK} the lead line: what was done, and whether anything is committed", ""]
+    for h in hands_:
+        L += [f"**{h['label']} hand: {h['held']} of {h['limit']}**" if h["limit"] else f"**{h['label']} hand: {h['held']} held**", ""]
+        if h["cards"]:
+            L += report_table(["Card", "Title", "Status"], [[tick(c["id"]), c["title"], c["status"]] for c in h["cards"]]) + [""]
+        if h["owner"] == "agent":
+            if left:
+                L += ["Left the hand since the base:", ""] + report_table(["Card", "Title", "Went", "Why"], [
+                    [tick(x["id"]), x["title"], x["went"], x["why"] or f"{REPORT_MARK} why"] for x in left]) + [""]
+            L += [f"{REPORT_MARK} the plan, one line, or delete this line where there is none", ""]
+        else:
+            deck = next(d for d in decks if d["owner"] == h["owner"])
+            if deck["cards"]:
+                L += [f"{h['label']} deck:", ""] + report_table(["Card", "Title", "Status"], [[tick(c["id"]), c["title"], c["status"]] for c in deck["cards"]]) + \
+                     ["", f"{REPORT_MARK} complete each status above with what was proposed for the hand and what the person answered", ""]
+            else:
+                L += [f"{h['label']} deck: empty", ""]
+    L += ["**Next by rank**", ""]
+    if data["next"]:
+        L += report_table(["Rank", "Card", "Title", "Standing", "Change"], [[x["rank"], tick(x["id"]), x["title"], x["standing"], x["change"]] for x in data["next"]]) + [""]
+        rest = data["next_rest_count"]
+        L += [(f"{count_of(rest, 'more ranked card')}" + (f" ({', '.join(f'{n} {w}' for w, n in sorted(data['next_rest'].items()))})" if compared else "") + ".")
+              if rest else "No more ranked cards.", ""]
+    else:
+        L += ["No ranked card stands outside a hand.", ""]
+    L += [f"**Needs you:** {REPORT_MARK} what needs the person, or nothing", "", "**Watching**", ""]
+    L += ["- Passed over at the refill: " + ("; ".join(f"{tick(x['id'])}, {x['why']}" for x in passed) if passed else "none")]
+    L += [f"- Due: {tick(x['id'])} {x['title']}, {x['due']} ({x['when']})" for x in due] or ["- Due: none"]
+    L += [f"- {REPORT_MARK} what was found and not fixed, or nothing", f"- {REPORT_MARK} what the agent decided alone, or nothing", "",
+          "**Housekeeping**", "", f"- Inbox: {data['housekeeping']['inbox_line']}"]
+    lg = data["housekeeping"]["log"]
+    L += [("- Log entry: " + ("not compared" if lg["added"] is None else "added" if lg["added"] else "not added since the base")
+           + f" (top entry: {lg['headline']})") if lg else "- Log entry: none"]
+    L += [f"- Checks: {REPORT_MARK} each by exit code", "", "Work the hand."]
+    return data, L
+
+
+def report_freeze(cfg, recs, a, today):
+    data, base, was = report_data(cfg, recs, a, today, True)
+    compared = data["compared"]
+    rows = []
+    if compared:
+        for i in sorted(set(recs) | set(was)):
+            r, w = recs.get(i), was.get(i)
+            if r is not None and not changed_since_base(r, w):
+                continue
+            if r is None:
+                rows.append({"id": i, "title": w["title"], "group": 4, "was": status_word(cfg, was, w, today), "now": "gone", "change": f"{status_word(cfg, was, w, today)} → gone", "clause": None})
+                continue
+            new = w is None
+            now_w = status_word(cfg, recs, r, today, w)
+            was_w = None if new else status_word(cfg, was, w, today)
+            closed = r.type in CARDS and r["state"] != "open"
+            group = 3 if new else 0 if closed and (w["state"] == "open" or w.type not in CARDS) else 1 if is_held(r) else 2 if w is not None and is_held(w) else 4
+            if new:
+                change = "new" + (", " + now_w if closed or r.type not in CARDS and r["state"] not in ("standing", "open") else
+                                  (", rank " + str(r["rank"]) if isinstance(r["rank"], int) else ", unranked") if r.type in CARDS else "")
+            else:
+                change = f"{was_w} → {now_w}"
+            rows.append({"id": i, "title": r["title"], "type": r.type, "group": group, "was": was_w, "now": now_w, "change": change,
+                         "clause": clause_of(r, w) or ("minted" if new else None)})
+    else:
+        for o in table_owners(cfg):
+            for r in sorted(held_by(recs, o), key=lambda r: card_order(r, "drawn")):
+                rows.append({"id": r.id, "title": r["title"], "type": r.type, "group": 1, "was": None, "now": "held", "change": "→ held", "clause": None})
+    rows.sort(key=lambda x: (x["group"], x["id"]))
+    data["cards"] = rows
+    data["groups"] = ["closed", "held", "returned", "new", "other"]
+    data["checklist"] = list(SESSION_STEPS)
+    items = inbox_items(cfg)
+    data["inbox"] = {"items": None if items is None else len(items), "line": report_inbox_line(cfg)}
+    data["agent"] = ["lead", "clauses_without_a_note", "needs_you", "also_done", "checklist_answers", "next_session"]
+    L = [f"{REPORT_MARK} the lead line: frozen, the commit, pushed or not, the tree", ""]
+    L += ["## Cards since the last freeze", ""]
+    if compared:  # the base said, so that a run after the freeze's commit, which compares with that commit, is not read as a freeze with no change
+        fb = freeze_base(cfg)
+        dated = fb[5] if base == fb[4] else None
+        L += [f"Compared with `{base[:7]}`" + (f", the commit of the log's entry of {dated}" if dated else f" (`--since {a.since}`)" if a.since else "") + ".", ""]
+    if not compared:
+        L += [f"Not compared: {data['not_compared']}; the cards held now are listed, and no change is computed.", ""]
+    if rows:
+        L += report_table(["Card", "Title", "Was → now", "What happened"], [[tick(x["id"]), x["title"], x["change"], x["clause"] or f"{REPORT_MARK} what happened"]
+                                                                               for x in rows]) + [""]
+    else:
+        L += [f"No card changed since `{base[:7]}`." if compared else "No card is held.", ""]
+    L += ["## Needs you", "", f"{REPORT_MARK} what needs the person, one item a line, or nothing", "", "## Also done", "",
+          f"{REPORT_MARK} what is no card, one item a line: what the sweep corrected, a memory note, an archive, a message sent, or nothing", "",
+          "## Checklist", ""]
+    L += [f"- {s}: {REPORT_MARK} the answer" for s in SESSION_STEPS]
+    L += ["", f"{REPORT_MARK} merge the clean items into one line", "", "## Next session starts with", "",
+          f"{REPORT_MARK} one line, the inbox's directive or the State paragraph's next action (the inbox: {data['inbox']['line']})"]
+    return data, L
+
+
+def cmd_report(cfg, recs, a, today):
+    """The frame of one of the two reports, as (data for --json, lines for the text); it writes nothing."""
+    return (report_freeze if a.which == "freeze" else report_whatsnext)(cfg, recs, a, today)
+
+
 # --- the log: an entry written at its top, the old ones archived by month ------------
 #
 # Dated entries, newest first, each a `## YYYY-MM-DD — headline` opening with a `**State.**`
@@ -10764,6 +11134,165 @@ def _selftest():
             _MDLINT_STANDIN[0] = True
         expect("planted: a ranking that moves a violation from one record to another is refused, every record left as it was",
                rc3 == 1 and "idea-0002-" in p3["problems"][0]["msg"] and "MD013" in p3["problems"][0]["msg"] and tree12() == before12)
+    # the reports of whatsnext and freeze: the frame the script prints, a statuses computed against the base, a mark for the agent's lines
+    with tempfile.TemporaryDirectory() as t13:
+        r13 = Path(t13)
+        do_init(r13, build_parser().parse_args(["init", "--log", "LOG.md"]))
+        c13 = Config(r13)
+        d_old, d_new = "2026-12-01", "2026-12-05"
+        txt13 = lambda argv, day=d_new, c=None: text_of(c or c13, argv, day=day)
+        js13 = lambda argv, day=d_new, c=None: dispatched(c or c13, argv, today=day, as_json=True, quiet=True)
+        if not shutil.which("git"):
+            if os.environ.get("CI"):
+                expect("git is on PATH in CI, where the reports' comparison is tested", False)
+            else:
+                print("  --  the reports' comparison not tested: no git on PATH")
+        else:
+            (r13 / "LOG.md").write_text((r13 / "LOG.md").read_text(encoding="utf-8").replace(
+                (r13 / "LOG.md").read_text(encoding="utf-8").split("\n")[2][3:13], d_old), encoding="utf-8")
+            (r13 / "ev.md").write_text("# Ev\n\n| ID | Claim |\n|---|---|\n| EV-1 | the bound holds |\n", encoding="utf-8")
+            empty = txt13(["report", "whatsnext"], c=c13)
+            expect("whatsnext's report in a project with no commit says which comparison it did not make, exits 0, and prints every section, an empty one as one short line",
+                   "Not compared: git is absent, or" in empty and "- Inbox: empty" in empty and "- Due: none" in empty
+                   and "- Passed over at the refill: none" in empty and "No ranked card stands outside a hand." in empty
+                   and "**Owner's hand: 0 held**" in empty and "Owner's deck: empty" in empty and empty.rstrip().endswith("Work the hand."))
+            gitc = ["git", "-c", "user.name=flow", "-c", "user.email=flow@selftest", "-c", "commit.gpgsign=false"]
+            git13 = lambda *argv: subprocess.run(gitc + list(argv), cwd=r13, capture_output=True, text=True).stdout.strip()
+            git13("init", "-q")
+            p13 = js13(["report", "freeze"])[1]
+            expect("freeze's report with no committed log entry prints the present state and says why nothing was compared",
+                   not p13["compared"] and "has never been committed" in p13["not_compared"] and p13["base"] is None)
+            expect("whatsnext's report in a repository with no commit says so, as HEAD names none",
+                   "no commit yet" in js13(["report", "whatsnext"])[1]["not_compared"])
+            q1 = js13(["question", "Does every A have the property B?"], d_old)[1]["created"][0]
+            t_ = {}
+            for k, title in (("hold", "Write up the table of cases"), ("ret", "Send the note to the list"), ("pas", "Refresh the pins"),
+                             ("fresh", "Read the three surveys on C"), ("done", "Draft the budget overrides rule"), ("blk", "Archive the old pilot notes"),
+                             ("same", "Check the lockfile"), ("due", "Reply to the reviewer")):
+                t_[k] = js13(["task", title] + (["--due", "2026-12-07", "--for", "owner"] if k == "due" else []), d_old)[1]["created"][0]
+            q2, q3 = (js13(["question", t], d_old)[1]["created"][0] for t in ("Is the bound sharp at rank two?", "Which solver is fastest?"))
+            order = [q1, t_["hold"], t_["ret"], q2, t_["pas"], t_["fresh"], t_["done"], q3, t_["blk"], t_["same"], t_["due"]]
+            js13(["rank", "--set"] + order, d_old)
+            js13(["draw", t_["hold"], "--owner", "agent"], "2026-11-28")
+            js13(["draw", q1, t_["ret"], t_["pas"], "--owner", "agent"], d_old)
+            (r13 / "e1.md").write_text(f"## {d_old} — set up\n\n**State.** Set up; next is {q1}.\n\n- Named {q1}, {t_['hold']}.\n", encoding="utf-8")
+            js13(["log", "add", str(r13 / "e1.md")], d_old)
+            git13("add", "-A"); git13("commit", "-q", "-m", "set up")
+            base13 = git13("rev-parse", "HEAD")
+            # the session: an answer by a new finding, a task returned and one passed with notes, a task done, one parked and one blocked, new cards, rank moves
+            fin = js13(["finding", "Every A has the property B", "--evidence", "stated:ev.md#EV-1", "--answers", q1])[1]["created"][0]
+            (r13 / "n.md").write_text("Rewrote the table and found a gap in row three.\n", encoding="utf-8")
+            js13(["note", t_["hold"], "--body", str(r13 / "n.md")])
+            js13(["return", t_["ret"], "--note", "Nothing is under way on it. The table comes first."])
+            js13(["pass", t_["pas"], "--to", "owner", "--note", "The send is the owner's. Nothing else remains."])
+            js13(["draw", t_["fresh"], t_["done"], "--owner", "agent"])
+            (r13 / "res.md").write_text("Written and checked.\n", encoding="utf-8")
+            js13(["make", t_["done"], "--resolution", str(r13 / "res.md")])
+            js13(["park", q2, "--reason", "set down until the table is done", "--revival", "when the table is complete"])
+            js13(["block", t_["blk"], "--on", q3, "--reason", "the solver comes first"])
+            fresh = js13(["task", "Check the pins"])[1]["created"][0]
+            js13(["rank", t_["fresh"], "1", "--insert"])
+            js13(["rank", fresh, "4", "--insert"])
+            with (r13 / "INBOX.md").open("a", encoding="utf-8") as f:
+                f.write("- Carry the pilot item to the kit session\n- Which solver next?\n")
+            (r13 / "e2.md").write_text(f"## {d_new} — the table\n\n**State.** Rewritten; next is {t_['fresh']}.\n\n- Named {q1}.\n", encoding="utf-8")
+            js13(["log", "add", str(r13 / "e2.md")])
+            rc, fz = js13(["report", "freeze"])
+            by = {x["id"]: x for x in fz["cards"]}
+            expect("freeze's report compares the records with the commit of the log's newest committed entry and lists each word as was → now",
+                   rc == 0 and fz["compared"] and fz["base"] == base13 and by[q1]["change"] == "held → answered"
+                   and by[t_["done"]]["change"] == "ready → done" and by[t_["hold"]]["change"] == "held → held"
+                   and by[t_["fresh"]]["change"] == "ready → held" and by[t_["ret"]]["change"] == "held → returned"
+                   and by[t_["pas"]]["change"] == "held → passed" and by[q2]["change"] == "ready → parked"
+                   and by[t_["blk"]]["change"] == "ready → blocked" and by[fin]["change"] == "new" and by[fresh]["change"] == "new, rank 4")
+            unranked = js13(["task", "An unranked one"])[1]["created"][0]
+            fz = js13(["report", "freeze"])[1]
+            by = {x["id"]: x for x in fz["cards"]}
+            groups = [x["group"] for x in fz["cards"]]
+            expect("a new card unranked reads `new, unranked`, and the table lists closed cards first, then held, returned, new and the rest",
+                   by[unranked]["change"] == "new, unranked" and groups == sorted(groups) and fz["cards"][0]["id"] == q1
+                   and {x["id"] for x in fz["cards"] if x["group"] == 3} == {fin, fresh, unranked}
+                   and not {t_["same"], t_["due"]} & set(by))
+            expect("a card whose only change is its rank is left out of the freeze's table, and a title is the record's, whole",
+                   t_["same"] not in by and by[q1]["title"] == "Does every A have the property B?")
+            expect("the clause is the first sentence of the note the transition wrote, or the reason, or what it closed by, or `minted`; none invented",
+                   by[t_["ret"]]["clause"] == "Nothing is under way on it" and by[t_["pas"]]["clause"] == "The send is the owner's"
+                   and by[t_["hold"]]["clause"] == "Rewrote the table and found a gap in row three" and by[t_["done"]]["clause"] == "Written and checked"
+                   and by[q1]["clause"] == f"answered by `{fin}`" and by[q2]["clause"] == "set down until the table is done"
+                   and by[t_["blk"]]["clause"] == "the solver comes first" and by[fin]["clause"] == "minted" and by[t_["fresh"]]["clause"] == "drawn into the hand")
+            ftxt = txt13(["report", "freeze"])
+            expect("freeze's text opens with the agent's lead, lists the sections in order, the checklist as `flow state --check` lists it, and marks each line of the agent's",
+                   ftxt.startswith("AGENT: ") and [l for l in ftxt.split("\n") if l.startswith("## ")] == [
+                       "## Cards since the last freeze", "## Needs you", "## Also done", "## Checklist", "## Next session starts with"]
+                   and all(f"- {s}: AGENT: " in ftxt for s in SESSION_STEPS) and f"| `{q1}` | Does every A have the property B? | held → answered |" in ftxt
+                   and "(the inbox: 2 items)" in ftxt and js13(["report", "freeze"])[1]["checklist"] == list(SESSION_STEPS))
+            gone = js13(["task", "Duplicate of another"])[1]["created"][0]
+            js13(["remove", gone, "--reason", "duplicate of another. Nothing was started."])
+            odd = js13(["task", "Pipe | tick `x` star *y*"])[1]["created"][0]
+            fz = js13(["report", "freeze"])[1]
+            byg = {x["id"]: x for x in fz["cards"]}
+            expect("a title holding a pipe, a backtick and a star stays whole in the table, the pipe escaped, the row as many cells as the head",
+                   f"| `{odd}` | Pipe \\| tick `x` star *y* | new, unranked |" in txt13(["report", "freeze"]) and byg[odd]["title"] == "Pipe | tick `x` star *y*")
+            expect("a card closed with a reason and no note (removed, aborted, wrong, impossible) has the reason's first sentence as its clause, not a place for the agent",
+                   byg[gone]["change"] == "new, removed" and byg[gone]["clause"] == "duplicate of another")
+            expect("the freeze's text says which commit it compares with, so a run after the commit is not read as a freeze with no change",
+                   f"Compared with `{base13[:7]}`, the commit of the log's entry of {d_old}." in ftxt)
+            # whatsnext: HEAD is the base, so the session's changes are uncommitted
+            rc, wn = js13(["report", "whatsnext"])
+            hand = {c["id"]: c["status"] for h in wn["hands"] for c in h["cards"]}
+            expect("whatsnext's report compares with HEAD: a card drawn since reads `drawn now`, one held at HEAD `held since DATE (N days)`, each with its rank",
+                   rc == 0 and wn["base"] == git13("rev-parse", "HEAD") and hand[t_["fresh"]] == "drawn now, rank 1"
+                   and hand[t_["hold"]] == "held since 2026-11-28 (7 days), rank 2")
+            wtxt = txt13(["report", "whatsnext"])
+            left = {x["id"]: x for x in wn["left_the_hand"]}
+            expect("under the agent's hand a table lists the cards that left it, where each went and why (the note's first sentence): a closed card by its state, a returned and a passed card",
+                   left[q1]["went"] == "answered" and left[t_["ret"]]["went"] == "returned" and left[t_["ret"]]["why"] == "Nothing is under way on it"
+                   and left[t_["pas"]]["went"] == "passed to owner" and "Left the hand since the base:" in wtxt)
+            allnext = {x["id"]: x["change"] for x in js13(["report", "whatsnext", "--top", "20"])[1]["next"]}
+            expect("Next by rank compares each rank with its rank at the base: down from, up from, unchanged, new",
+                   allnext[fresh] == "new" and allnext[t_["ret"]] == "unchanged" and allnext[q2] == "down from 4"
+                   and allnext[q3] == "up from 8" and allnext[t_["same"]] == "up from 10")
+            expect("a deck's card that arrived since the base reads `passed now`, and the owner's deck's status is completed by the agent, marked",
+                   any(c["id"] == t_["pas"] and c["status"].startswith("passed now") for d in wn["decks"] for c in d["cards"])
+                   and f"AGENT: complete each status above" in wtxt)
+            two = js13(["report", "whatsnext", "--top", "2"])[1]
+            expect("--top N lists N cards of `Next by rank` and counts the rest in one line",
+                   len(two["next"]) == 2 and two["next_rest_count"] == len(allnext) - 2 and f"{len(allnext) - 2} more ranked cards" in txt13(["report", "whatsnext", "--top", "2"]))
+            rc, bad = js13(["report", "whatsnext", "--top", "0"])
+            expect("planted: --top 0 is refused", rc == 1 and "--top 0" in bad["problems"][0]["msg"])
+            expect("Watching prints the ranked cards the refill passes over with why, and the due dates; the agent's two lines are marked",
+                   f"`{q2}`, parked" in wtxt and f"`{t_['blk']}`, blocked on `{q3}`" in wtxt and f"`{t_['due']}` Reply to the reviewer, 2026-12-07 (in 2 days)" in wtxt
+                   and wtxt.count("- AGENT: ") == 2)
+            expect("Housekeeping prints the inbox's count and whether the log's top entry was added since the base, the checks left to the agent",
+                   "- Inbox: 2 items" in wtxt and "- Log entry: added (top entry: " in wtxt and "- Checks: AGENT: " in wtxt)
+            expect("every line the script leaves to the agent opens with or holds the one mark, and none holds prose in its place",
+                   wtxt.startswith("AGENT: ") and "**Needs you:** AGENT: " in wtxt and wn["mark"] == "AGENT:" and "lead" in wn["agent"])
+            # --since REV
+            git13("add", "-A"); git13("commit", "-q", "-m", "the session")
+            rc, same = js13(["report", "whatsnext"])
+            expect("with the session committed, HEAD is the base and nothing since it is a draw, a pass or a new card",
+                   rc == 0 and all("drawn now" not in c["status"] for h in same["hands"] for c in h["cards"]) and same["left_the_hand"] == [])
+            expect("run after the session's commit, the freeze's report names the new base and says no card changed since it",
+                   f"No card changed since `{git13('rev-parse', 'HEAD')[:7]}`." in txt13(["report", "freeze"]))
+            rc, since = js13(["report", "whatsnext", "--since", base13])
+            hs = {c["id"]: c["status"] for h in since["hands"] for c in h["cards"]}
+            expect("--since REV compares with that commit, as the freeze's base does", rc == 0 and since["base"] == base13 and hs[t_["fresh"]] == "drawn now, rank 1"
+                   and js13(["report", "freeze", "--since", base13])[1]["base"] == base13)
+            rc, nope = js13(["report", "freeze", "--since", "no-such-rev"])
+            expect("planted: --since a commit that does not exist is refused", rc == 1 and "no such commit" in nope["problems"][0]["msg"])
+            # the tree without git: the present state, and the comparison said not made, nothing refused
+            with tempfile.TemporaryDirectory() as t14:
+                r14 = Path(t14)
+                shutil.copytree(r13, r14, dirs_exist_ok=True, ignore=shutil.ignore_patterns(".git"))
+                c14 = Config(r14)
+                rc, ng = js13(["report", "freeze"], c=c14)
+                rc2, ng2 = js13(["report", "whatsnext"], c=c14)
+                expect("without git, both reports print the present state, name the comparison they did not make, and refuse nothing",
+                       rc == 0 and rc2 == 0 and not ng["compared"] and not ng2["compared"] and "not in a work tree" in ng["not_compared"]
+                       and "Not compared:" in txt13(["report", "whatsnext"], c=c14) and "Not compared:" in txt13(["report", "freeze"], c=c14)
+                       and {c["id"] for c in ng["cards"]} == {t_["hold"], t_["fresh"]}
+                       and any(c["status"].startswith("held since") for h in ng2["hands"] for c in h["cards"]))
+            expect("a report writes nothing: the tree is as it was", git13("status", "--porcelain") == "")
     staged_selftest(expect)
     _MDLINT_STANDIN[0] = False
     print(f"flow selftest: markdownlint started {_MDLINT_STATS[0]} time(s), {_MDLINT_STATS[1]:.1f} s spent in it")
@@ -10952,6 +11481,10 @@ def build_parser():
     p.add_argument("--since", metavar="REV", help="since this commit instead")
     p.add_argument("--unnamed", action="store_true", help="only those no entry since the base names")
     p.add_argument("--ids", action="store_true", help="the ids alone, on one line")
+    p = sp.add_parser("report", help="the frame of the report of `whatsnext` or `freeze`: the tables and statuses the script computes, a marked place for each line that is the agent's")
+    p.add_argument("which", choices=("whatsnext", "freeze"), help="the report")
+    p.add_argument("--since", metavar="REV", help="the base revision to compare the records with: HEAD for whatsnext, the commit of the log's newest committed entry for the freeze")
+    p.add_argument("--top", type=int, default=REPORT_TOP, help="whatsnext: the cards `Next by rank` lists (five where not given)")
     p = sp.add_parser("artifacts", help="every repository path a record refers to, with the records naming it")
     p.add_argument("--uncited", metavar="PATH", help="instead, the places of one Markdown document (headings, numbered statements, table rows) that no finding's evidence anchors to")
     p = sp.add_parser("about", help="what the records hold on a subject: the given records and those within --depth links, in sections")
@@ -11806,6 +12339,11 @@ def _dispatch(cfg, a, today, as_json, quiet):
             out["lines"] = [f"{t} ({len(ids)}): {', '.join(ids)}" for t, ids in tags.items()] + [f"(none) ({len(untagged)}): {', '.join(untagged) or '-'}"]
             for ln in out["lines"]:
                 emit(ln)
+        elif a.cmd == "report":
+            data, lines = cmd_report(cfg, recs, a, today)
+            out.update(data)
+            if not quiet and not as_json:
+                print("\n".join(lines))
         elif a.cmd == "touched":
             rows, said, moved = cmd_touched(cfg, recs, a, today)
             out["touched"], out["base"], out["reranked_only"] = rows, said, moved

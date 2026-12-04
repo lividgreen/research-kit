@@ -23,7 +23,49 @@ Its one rule is to save what is important for the work; its test is the clone: c
 6. A commit with named paths, and the push as the backup; steps 2 to 6 run on a clean tree too.
    The session commits here, or when you ask before it, and no transition or ranking commits by itself.
    Where the tree holds unstaged changes outside those paths, another session's in a shared tree, the commit is made from a `git worktree` of its own, which takes the session's paths alone and none of the files another session has staged, or the turn says it is about to; the flow wrote the session's edits into the tree, uncommitted, so the worktree's commit is not taken in with `git merge --ff-only`, which git refuses over them: the changed paths are copied into the worktree, what a transition archived deleted there, the commit is made there, and the tree's branch is moved to it with `git update-ref`, then `git reset -q -- PATHS`, with an empty `git status --short -- PATHS` as the check ([Install](../install.md#several-sessions-in-one-tree) has the commands).
-7. The report answers the checklist `flow state --check` prints: the inventory item by item with where each went, the sweep, the second reader's verdicts or that the step was not taken, the agent's memory checked, the gates by exit code; then the tree and the inbox directive or "none".
+7. The report, whose frame `flow report freeze` prints at the checks step, before the commit, and the agent pastes after the push (see below).
+
+## The report
+
+The script prints the tables it can compute exactly, from the records now against the records at the base `flow touched` reads (or `--since REV`), and leaves a line opening with `AGENT:` for each part that is the agent's, which the agent replaces with its words.
+A title is the record's, whole, a card backticked, and a change is `was → now` in the fixed words (`held`, `answered`, `done`, `returned`, `passed`, `blocked`, `parked`, `new`, or a closing state's own word); the clause is the first sentence of the note the transition wrote, which the agent may reword.
+The rows are the closed cards first, then those still held, then returned, then newly minted, a new finding a row of its own.
+The line under the heading names the commit compared with: run after the freeze's commit, the report compares with that commit and lists no card, which is why it is run before it.
+Every section is printed, an empty one as one short line; the checklist lists every item `flow state --check` lists for the session, answered by the agent, the clean ones on one line.
+Without git, or with no committed log entry, the report prints the present state and says which comparison it did not make.
+One report, its titles invented:
+
+```markdown
+`question-0004` is answered and the session is frozen: committed as `abc1234` and pushed, the tree clean.
+
+## Cards since the last freeze
+
+Compared with `f3a9c21`, the commit of the log's entry of 2026-03-02.
+
+| Card | Title | Was → now | What happened |
+| --- | --- | --- | --- |
+| `question-0004` | Does every A have the property B? | held → answered | sixty works read by four readers |
+| `finding-0007` | Of sixteen practices the literature reports, the tool has nine | new | one cold read corrected five wordings |
+| `task-0012` | Review the budget overrides and write the rule | new, unranked | minted at the owner's word |
+
+## Needs you
+
+- Carrying the item to the kit's session.
+
+## Also done
+
+- Four reader reports saved with their cards.
+- One memory note updated.
+
+## Checklist
+
+- The conversation's inventory: the owner's seven answers are on the question and the finding in their words.
+- The sweep, the agent's memory, the gates by exit code: clean.
+
+## Next session starts with
+
+The agent's hand is empty; the ranked list's first card is `question-0009`.
+```
 
 ## The check under it
 
