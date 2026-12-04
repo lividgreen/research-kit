@@ -7,6 +7,7 @@ Each release is a tag; the version is read from the tag and the version fields `
 **Upgrading**: a project whose `library.toml` binds `text_command` with `-layout` drops the flag, runs `library check` and re-quotes the extracts that fail; an extract that anchored only in the layout rendering, a quotation across a table's cells for one, fails then.
 Where the `formal` plugin is set up, copy the `land` skill's `scripts/DeclManifest.lean` over the workspace's and regenerate the manifests, minutes on a current build, so that the manifests carry the `axiom` rows and `formal handback` marks a new axiom.
 A project with findings runs `flow index` once, which re-orders the index's findings by value.
+A project's own script that reads the first line of `flow state` finds it ending with `; flow script vX.Y.Z`, the parameters before it as they were.
 
 The `research` plugin:
 
@@ -39,6 +40,16 @@ The `research` plugin:
   `flow find --exception` lists the findings carrying one; `flow show`, the index's `Recent findings` and the dashboard's face of the finding show the note.
   A record without the field reads as before, and no doctor step adds one.
 - The `flow` skill's "Evidence and trust" says that the attribute is written on the person's direction alone, the agent asking before it mints or sets one and the note saying whose direction it was, and that the level of proof is `forms` with the exceptions counted; "Questions in practice" says a working-value finding rests on `stated` where the project accepts it and is an exception where it does not; `whatsnext` step 4 reads an exception whose note says what would give it evidence as work waiting; `research-init` asks which forms the project rests results on as a matter of course and says an exception covers the rare finding outside them.
+- A finding carries an optional `crosscheck`, `by` and `date`: who read its claim against its evidence beyond the session that minted it, and the day.
+  `flow crosscheck F --by WHO --body FILE` writes it on a standing finding and appends FILE under the date as a note of what was opened and what was not checked, both required; `flow crosscheck --from FILE` takes the findings of one read, one JSON object a line, `{"id", "by", "body"}`, the `body` the note's text, all or none.
+  A command that changes the finding's title, summary or evidence (`flow set`, `flow set --from`, `flow evidence` in its single and bulk forms) clears the field, prints `crosscheck of DATE cleared` and leaves a dated line in the body saying what changed; a path's move keeps it.
+  `flow find --crosscheck none` lists the standing findings with no record and `--crosscheck owed` those with no item of a machine-checked form; `flow show` prints it, V3 reads its shape and V20 its date.
+  A record without the field reads as before, no doctor step adds one, and no command or check refuses for want of one.
+- The `freeze` skill gains a step after the sweep, a second reader: one fresh subagent reads the findings the session minted that `flow find --crosscheck owed` lists, against their evidence and with six rules, the session corrects what is flagged and records each read with `flow crosscheck`, and an agent with no subagent says in the report that the step was not taken.
+  The checks, the commit and the report are steps 5, 6 and 7.
+- `flow state`'s first line ends with the flow script's version, `; flow script vX.Y.Z`, where the script knows it; under `--json` the key `script_version`.
+- The `method` skill's Evidence says a finding resting on a probe states only what the probe asserts, at the scope it asserts, and that what a probe only prints is a reading, and points to the `library` skill's new part "A survey" (the list and the criteria before the first search, each search noted, near misses set aside with a reason, what was not obtained listed, a subagent's report a candidate); its Documents say a document for an outside reader says how AI was used and names the released version its results were checked at; its "Working with the owner" and the `flow` skill's part on the log say every log entry carries a paragraph `**Decided alone.**`, and the `flow` skill's log part that it names the model and the plugin's version the session ran on.
+- The `flow` skill's "Questions in practice" says that before a question is answered the session re-reads what the question's body says counts as an answer, version control showing any change of it since the mint, and names each shortfall in the finding's summary or the log entry.
 
 The `formal` plugin:
 
@@ -50,6 +61,7 @@ The `formal` plugin:
 - `land`, step 2: the cold reader says what value Lean gives outside the intended domain wherever a statement uses natural-number subtraction, a division, an infimum, supremum, sum or limit that may be of an empty or divergent object, or a numeric coercion.
 - The workspace template's bar: a proof that needs more than the default elaboration budget is decomposed before a limit is raised, an override is named in the report with its reason and a limit is never removed; its report-back list gains the overrides added, the library search before a commissioned definition, and, for a commissioned declaration that did not land, what was tried, the fact it would need and any counterexample it suspects.
 - `handoff`: a target that commissions a new definition names one to three basic properties that pin it to the document's notion, proved as small lemmas beside it, and the prover searches the library before it defines; a target walled on the proof's difficulty is next dispatched at a higher reasoning effort or on a stronger model before it is dispatched again as it was.
+- The `land` skill says that before the question is answered the session re-reads what its body says counts as an answer, version control showing any change of it since the mint, and names each shortfall in the finding's summary or the log entry.
 - The `land` skill's mint adds the document's row as a `stated` item where the project's `[evidence] forms` accepts `stated`, and leaves it out where it does not, minting no exception for it.
 
 The repository:

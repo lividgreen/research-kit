@@ -69,6 +69,10 @@ no --summary, a goal and a direction may have none:
   flow evidence --move OLD NEW | --move-from FILE  in every standing finding, each item under the path OLD, form:path,
                                  swapped for the same item under NEW (--move repeatable; FILE's rows {"old", "new"}):
                                  whole path components, the longest OLD winning, the pairs applied at once, all or none
+  flow crosscheck F --by WHO --body FILE  |  flow crosscheck --from FILE    who read a standing finding beyond the session
+                                 that minted it, and the day, in its `crosscheck`, FILE a dated note of what was opened and what was
+                                 not checked; --from takes one JSON object a line, {"id", "by", "body"}, all or none.  A change of
+                                 its title, summary or evidence clears it (a path's move keeps it), the clearing said and noted
   flow park ID --reason R --revival V [--tag T]  |  flow unpark ID [--note N]     an open question or an open task
   flow block ID --on X... --reason R     |  flow unblock ID [--on X] [--note N]
                                  X a task's or a question's id, a date alone (YYYY-MM-DD) or words
@@ -167,13 +171,13 @@ SCHEMA = {
     "task": ("id", "type", "state", "title", "summary", "references", "size", "value", "owner", "drawn", "started", "due", "after",
              "rank",
              "parked", "blocked_by", "closed", "origin", "source", "created", "tags"),
-    "finding": ("id", "type", "state", "title", "summary", "evidence", "references", "value", "exception", "closed", "origin", "source", "created", "tags"),
+    "finding": ("id", "type", "state", "title", "summary", "evidence", "references", "value", "exception", "crosscheck", "closed", "origin", "source", "created", "tags"),
     "goal": ("id", "type", "state", "title", "summary", "references", "closed", "origin", "source", "created", "tags"),
     "direction": ("id", "type", "state", "title", "summary", "references", "closed", "origin", "source", "created", "tags"),
 }
 # The fields a record may lack and read as it does today: a finding's value, absent until it is minted with one or judged,
-# and its exception, absent unless a person directed one.
-OPTIONAL = {"finding": ("value", "exception")}
+# its exception, absent unless a person directed one, and its crosscheck, absent until a second reader's check is recorded.
+OPTIONAL = {"finding": ("value", "exception", "crosscheck")}
 LIST_FIELDS = ("references", "serves", "evidence", "consumed_by", "tags")
 # The limits of a card's title and summary, in characters, where `[card]` of flow.toml binds none.
 TITLE_MAX, SUMMARY_MAX = 100, 500
@@ -1368,6 +1372,39 @@ def lift_exception(cfg, f, today):
     return True
 
 
+# The findings a run cleared the crosscheck of, as (id, the day it read), said in the command's output.
+_CLEARED = []
+
+
+def clear_crosscheck(f, today, what, fold=False):
+    """A finding whose title, summary or evidence changed carries no crosscheck: the attribute is removed, a dated line says what
+    changed, and the run says so.  Returns whether it did; the caller writes the record.  The read was of the claim as it stood.
+    Where the change has a dated note of its own just written (`fold`), the clearing is one more sentence of it, the two saying
+    one thing once."""
+    c = f.fm.get("crosscheck") if f.type == "finding" else None
+    if c is None:
+        return False
+    f.fm.pop("crosscheck")
+    day = str(c.get("date")) if isinstance(c, dict) else str(c)
+    by = c.get("by") if isinstance(c, dict) else None
+    who = f"crosscheck of {day}" + (f" by {by}" if by else "")
+    if fold and f.body.strip():
+        text = f.body.rstrip("\n")
+        f.body = text + ("" if text.endswith((".", "!", "?")) else ".") + f" {who[0].upper() + who[1:]} cleared.\n"
+    else:
+        append_note(f, today, f"{who} cleared: {what}")
+    _CLEARED.append((f.id, day))
+    return True
+
+
+def say_cleared(out, recs, emit, kept=None):
+    """The crosschecks a run cleared, in the output: a key under `--json` and a line each; `kept` the ids of the records it wrote."""
+    done = [(i, d) for i, d in _CLEARED if kept is None or i in kept]
+    out["crosschecks_cleared"] = [{"id": i, "date": d} for i, d in done]
+    for i, d in done:
+        emit(f"crosscheck of {d} cleared: {i}{dash_title(recs, i)}")
+
+
 def norm_path(target):
     """A repository path as the records compare it: the part before any anchor, root-relative, `./` and doubled
     slashes folded, so `./papers//alpha.md` and `papers/alpha.md` are one path."""
@@ -1947,6 +1984,9 @@ def validate(cfg, recs, today):
             bad("V3", r, f"value {r['value']!r} not in {cfg.values}")
         if "exception" in r.fm and (not isinstance(r["exception"], str) or not r["exception"].strip()):
             bad("V3", r, "exception is a note of one paragraph, never empty: delete the field where no person directed one")
+        if "crosscheck" in r.fm and not (isinstance(r["crosscheck"], dict) and isinstance(r["crosscheck"].get("by"), str)
+                                         and r["crosscheck"]["by"].strip() and r["crosscheck"].get("date") is not None):
+            bad("V3", r, "crosscheck is who read the finding and the day, `by` and `date`: delete the field where no one did (`flow crosscheck`)")
         if t in CARDS and r["owner"] not in (None, *cfg.owners):
             bad("V3", r, f"owner {r['owner']!r} not in {cfg.owners}")
         if r["origin"] not in ("current", "legacy"):
@@ -1959,7 +1999,7 @@ def validate(cfg, recs, today):
                 bad("V20", r, f"{f} is in the future")
         if t == "task" and r["due"] is not None and not ISO.match(str(r["due"])):
             bad("V20", r, "due is not an ISO date")  # a due date lies ahead as a rule, so it is never held to today
-        for f in ("parked", "blocked_by", "closed"):
+        for f in ("parked", "blocked_by", "closed", "crosscheck"):
             block = r[f] if f in SCHEMA[t] else None
             d = block.get("date") if isinstance(block, dict) else None
             if d is not None and not ISO.match(str(d)):
@@ -2503,6 +2543,14 @@ def cmd_finding(cfg, recs, a, today):
     return [f], [q] + ideas
 
 
+def standing_finding(recs, ident, what="has evidence to change"):
+    """A standing finding, refused otherwise: a removed one's evidence is history, kept as it was."""
+    f = get(recs, ident, "finding")
+    if f["state"] != "standing":
+        raise Refused(f"{f.id} is {f['state']}: its evidence is history, kept as it was, and it {what} no more")
+    return f
+
+
 def standing_evidence(recs, ident):
     """The finding whose evidence is to change: a standing one."""
     f = get(recs, ident, "finding")
@@ -2539,6 +2587,7 @@ def cmd_evidence(cfg, recs, a, today):
     if a.evidence:
         resolve_items(cfg, a.evidence, have=held, exception=under)
         f.fm["evidence"] = held + list(a.evidence)
+        clear_crosscheck(f, today, "evidence added: " + ", ".join(f"`{e}`" for e in a.evidence))
     else:
         old, new = a.replace if a.replace is not None else (a.retire, None)
         at = item_place(f.id, held, old)
@@ -2546,6 +2595,7 @@ def cmd_evidence(cfg, recs, a, today):
             resolve_items(cfg, [new], have=held, exception=under)
             f.fm["evidence"] = held[:at] + [new] + held[at + 1:]
             append_note(f, today, swap_note([(old, new)]))
+            clear_crosscheck(f, today, "evidence replaced", fold=True)
         else:
             if not (a.reason or "").strip():
                 raise Refused("--retire needs --reason: the words kept in the note")
@@ -2554,6 +2604,7 @@ def cmd_evidence(cfg, recs, a, today):
                 raise Refused(f"evidence {old} is {f.id}'s only item, and a finding with none fails V6: --replace it")
             f.fm["evidence"] = left
             append_note(f, today, f"evidence `{old}` retired: {a.reason.strip()}")
+            clear_crosscheck(f, today, "evidence retired", fold=True)
     lift_exception(cfg, f, today)
     save(cfg, f)
     return [], [f]
@@ -2650,13 +2701,16 @@ def write_together(cfg, changed):
     write_linted(cfg, {r.path: record_text(cfg, r) for r in changed})
 
 
-def write_swapped(cfg, recs, held, swaps, today):
+def write_swapped(cfg, recs, held, swaps, today, moved=False):
     """Each finding of `swaps`, {id: its (OLD, NEW) in the run's order}, given its items `held[id]` and one dated note
-    naming them, all written together; returns the findings changed."""
+    naming them, all written together; returns the findings changed.  A swap clears a finding's crosscheck; a path's
+    move (`moved`) keeps it, the items being the same ones elsewhere."""
     changed = []
     for i, done in swaps.items():
         recs[i].fm["evidence"] = held[i]
         append_note(recs[i], today, swap_note(done))
+        if not moved:
+            clear_crosscheck(recs[i], today, "evidence replaced", fold=True)
         lift_exception(cfg, recs[i], today)
         changed.append(recs[i])
     write_together(cfg, changed)
@@ -2691,6 +2745,7 @@ def batch_evidence(cfg, recs, source, today):
     changed = []
     for i, items in added.items():
         recs[i].fm["evidence"] = list(recs[i]["evidence"] or []) + items
+        clear_crosscheck(recs[i], today, "evidence added: " + ", ".join(f"`{e}`" for e in items))
         lift_exception(cfg, recs[i], today)
         changed.append(recs[i])
     write_together(cfg, changed)
@@ -2811,7 +2866,7 @@ def batch_move(cfg, recs, given, source, today):
         held[i], swaps[i] = after, [(items[at], new) for at, new in hits]
     if refused:
         return {"replaced": 0, "unchecked": 0, "why": None, "unmatched": unmatched, "refused": refused, "changed": []}
-    changed = write_swapped(cfg, recs, held, swaps, today)
+    changed = write_swapped(cfg, recs, held, swaps, today, moved=True)
     return {"replaced": sum(map(len, swaps.values())), "unchecked": len(unchecked), "why": unchecked[0] if unchecked else None,
             "unmatched": unmatched, "refused": [], "changed": changed}
 
@@ -3442,6 +3497,8 @@ def apply_set(cfg, r, field, text, note, to_summary, today, skip_standing=False)
     if note is not None and not note.strip():
         raise Refused("set takes --note in words: an empty one says nothing")
     old = r[field]
+    changes_claim = r.type == "finding" and (field in ("title", "summary") and (None if value is None else str(value)) != (None if old is None else str(old))
+                                             or to_summary and r["summary"] is None)
     if skip_standing and (value is None and old is None or value is not None and old is not None and str(value) == str(old)) \
             and not (to_summary and r["summary"] is None):  # a title that stands, its row asking the summary too, still has that to write
         return False
@@ -3471,6 +3528,10 @@ def apply_set(cfg, r, field, text, note, to_summary, today, skip_standing=False)
         r.fm.pop("exception")
     if r.type in OPTIONAL and field in OPTIONAL[r.type]:  # a field the record lacked is written in its place in the kind's order
         r.fm = {**{k: r.fm[k] for k in SCHEMA[r.type] if k in r.fm}, **{k: v for k, v in r.fm.items() if k not in SCHEMA[r.type]}}
+    if changes_claim:  # the second reader read the claim as it stood
+        titled = field == "title" and not to_summary  # the title's own note says what changed: the clearing is a sentence of it
+        clear_crosscheck(r, today, f"the {field} changed" + (f"; it read: {code_span(old)}" if field == "summary" and old else "")
+                         + ("; the summary was set" if to_summary else ""), fold=titled)
     return True
 
 
@@ -3679,6 +3740,63 @@ def cmd_note(cfg, recs, a, today):
     return [], [r]
 
 
+def crosscheck_row(line):
+    """A row of `flow crosscheck --from` as (id, by, body): the body is the note's text, as a row of `set --from` holds its note."""
+    return string_row(line, ("id", "by", "body"), "{\"id\": \"finding-0012\", \"by\": \"WHO\", \"body\": \"what was opened and what was not checked\"}")
+
+
+def check_crosscheck(f, by, body):
+    """The words of a crosscheck as a finding takes them: who read it on one line, and a body that says something; refused otherwise."""
+    if not by.strip() or "\n" in by or "\r" in by:
+        raise Refused("--by names who read the finding, in words on one line")
+    if not body.strip():
+        raise Refused(f"the body of {f.id}'s crosscheck is empty: it says what was opened and what was not checked")
+
+
+def set_crosscheck(f, by, body, today):
+    """The record of the second reader's check on a standing finding, a dated note holding the body, replacing one it carried;
+    the caller writes the record."""
+    check_crosscheck(f, by, body)
+    f.fm["crosscheck"] = {"by": by.strip(), "date": today}
+    f.fm = {**{k: f.fm[k] for k in SCHEMA["finding"] if k in f.fm}, **{k: v for k, v in f.fm.items() if k not in SCHEMA["finding"]}}
+    append_note(f, today, f"crosscheck by {by.strip()}:", body)
+
+
+def cmd_crosscheck(cfg, recs, a, today):
+    """`flow crosscheck F --by WHO --body FILE`: who read a standing finding beyond the session that minted it, and the day,
+    written in its `crosscheck` with FILE as a dated note; `--from FILE` takes one row a finding, all or none."""
+    if a.from_file is not None:
+        if a.finding or a.by is not None or a.body is not None:
+            raise Refused("--from takes no FINDING, --by or --body beside it: each row carries its own")
+        good, bad = file_rows(a.from_file, crosscheck_row)
+        refused = [f"row {n}" + (f", {row_said(line, 'id')}" if row_said(line, "id") else "") + f": {msg}" for n, line, msg in bad]
+        seen, out = set(), []
+        for n, (ident, by, body) in good:
+            try:
+                if ident in seen:
+                    raise Refused("a finding is read once in a run: its id is in an earlier row")
+                seen.add(ident)
+                f = standing_finding(recs, ident, "carries a crosscheck")
+                check_crosscheck(f, by, body)
+                out.append((f, by, body))
+            except Refused as e:
+                refused.append(f"row {n}, {ident}: {e}")
+        if refused:
+            raise Refused(f"{len(refused)} row(s) refused, nothing written:\n" + "\n".join(refused))
+        if not out:
+            raise Refused(f"{'the standard input' if a.from_file == '-' else a.from_file} holds no row: nothing was written")
+        for f, by, body in out:
+            set_crosscheck(f, by, body, today)
+        save_many(cfg, [f for f, _, _ in out])
+        return [], [f for f, _, _ in out]
+    if not a.finding or a.by is None or a.body is None:
+        raise Refused("flow crosscheck takes FINDING --by \"WHO\" --body FILE, both required, or --from FILE")
+    f = standing_finding(recs, a.finding, "carries a crosscheck")
+    set_crosscheck(f, a.by, read_body(a.body), today)
+    save(cfg, f)
+    return [], [f]
+
+
 # --- the reference library, asked and never read ----------------------------------
 
 def stat(r):
@@ -3810,6 +3928,9 @@ def cmd_find(cfg, recs, a, today):
         if a.form and (r.type != "finding" or not set(a.form) <= set(forms_of(r)) or (a.only and set(a.form) != set(forms_of(r)))):
             continue
         if a.exception and (r.type != "finding" or r["exception"] is None):
+            continue
+        if a.crosscheck and (r.type != "finding" or r["state"] != "standing" or r["crosscheck"] is not None
+                             or (a.crosscheck == "owed" and set(forms_of(r)) & set(cfg.resolved))):
             continue
         if a.tag and a.tag not in (r["tags"] or []):
             continue
@@ -4329,6 +4450,8 @@ def show_text(cfg, recs, r, today):
         lines += [standing_line(cfg, recs, r, today), ""]
     if isinstance(r["exception"], str) and r["state"] != "removed":
         lines += [f"exception: {r['exception']}", ""]
+    if isinstance(r["crosscheck"], dict):
+        lines += [f"crosscheck: read by {r['crosscheck'].get('by')}, {r['crosscheck'].get('date')}", ""]
     lines.append("links:")
     for f, vals in links(r, recs).items():
         for v in vals:
@@ -4446,17 +4569,18 @@ def parameters(cfg):
             "hand": {o: int(cfg.hand.get(o, 0) or 0) for o in cfg.owners}}
 
 
-def parameters_line(p):
-    """The parameters as the one line `flow state` opens with."""
+def parameters_line(p, version=None):
+    """The parameters as the one line `flow state` opens with, the flow script's version after them where it is known."""
     return (f"flow.toml: title ≤ {p['title_max']} characters, summary ≤ {p['summary_max']}; values {', '.join(p['values'])}; "
-            f"evidence forms {', '.join(p['forms'])}; hands {', '.join(f'{o} {n}' for o, n in p['hand'].items())} (0 = no limit)")
+            f"evidence forms {', '.join(p['forms'])}; hands {', '.join(f'{o} {n}' for o, n in p['hand'].items())} (0 = no limit)"
+            + (f"; flow script {version}" if version else ""))
 
 
 def state_lines(cfg, skip=0, budget=14000, recs=None, today=None):
     """The inbox, the index's due list, open goals and directions (their top-level lines), ranked list and hands,
     the dates that have passed, and the log's top entry, every line carrying its FILE:LINE, under a byte budget; returns (lines, next_from).
     The project's parameters, one line and a blank one, open the bundle: a page that starts after them (`skip`) does not print them."""
-    out = [parameters_line(parameters(cfg)), ""]
+    out = [parameters_line(parameters(cfg), getattr(cfg, "script_version", None)), ""]
     if cfg.inbox.is_file():
         ls = cfg.inbox.read_text(encoding="utf-8").rstrip("\n").split("\n")
         # an inbox holding only its heading (and the comment `flow init` writes under it) holds no item: nothing is printed
@@ -9294,6 +9418,150 @@ def _selftest():
         rec11.path.write_text(render(rec11.fm, rec11.body), encoding="utf-8")
         rc, pl = say(["doctor"])
         expect("the doctor skips a finding's exception as it skips a value: a tree with and without it is clean", rc == 0 and say(["check"])[0] == 0)
+    # a second reader's check kept on the finding: the record, the clearing, the view
+    with tempfile.TemporaryDirectory() as t13:
+        r13 = Path(t13)
+        do_init(r13, build_parser().parse_args(["init", "--log", "LOG.md"]))
+        tm13 = (r13 / "flow.toml").read_text(encoding="utf-8")
+        wide = tm13.replace('forms = ["formal", "statistical", "peer-reviewed", "stated", "reference"]',
+                            'forms = ["formal", "statistical", "peer-reviewed", "stated", "reference", "benchmark"]')
+        assert wide != tm13
+        (r13 / "flow.toml").write_text(wide + f'\n[evidence.resolvers]\nbenchmark = [{json.dumps(sys.executable)}, "bres.py"]\n', encoding="utf-8")
+        (r13 / "bres.py").write_text('import json, sys\nreq = json.load(sys.stdin)\nprint(json.dumps({"protocol": 1, "items": {t: {"ok": True} for t in req["items"]}}))\n',
+                                     encoding="utf-8")
+        (r13 / "papers").mkdir()
+        (r13 / "papers" / "note.md").write_text("# Note\n\n## Row counts\n\nSix rows.\n\n## Other\n\nText.\n", encoding="utf-8")
+        c13 = Config(r13)
+        say = lambda argv, day=today, c=None: dispatched(c or c13, argv, today=day, as_json=True, quiet=True)
+        read13 = lambda i: load_all(c13)[i]
+        stated13, ref13, bench13 = "stated:papers/note.md#row-counts", "reference:https://example.org/a", "benchmark:run-1"
+        k1 = say(["finding", "Six rows", "--summary", "Six rows.", "--evidence", stated13])[1]["created"][0]
+        k2 = say(["finding", "A run", "--summary", "One run.", "--evidence", bench13, ref13])[1]["created"][0]
+        k3 = say(["finding", "A link", "--summary", "A link.", "--evidence", ref13])[1]["created"][0]
+        body13 = r13 / "read.md"
+        body13.write_text("Opened the note whole.\n\nNot checked: the figure in the summary.\n", encoding="utf-8")
+        expect("a finding minted carries no crosscheck, and the field is not in its keys", all("crosscheck" not in read13(i).fm for i in (k1, k2, k3)))
+        expect("find --crosscheck none lists the standing findings with no record, and owed those of them with no machine-checked item",
+               [r["id"] for r in say(["find", "--crosscheck", "none"])[1]["records"]] == [k1, k2, k3]
+               and [r["id"] for r in say(["find", "--crosscheck", "owed"])[1]["records"]] == [k1, k3])
+        rc, pl = say(["crosscheck", k1, "--by", "a fresh reader"])
+        expect("a crosscheck with no --body is refused, both being required", rc == 1 and "both required" in pl["problems"][0]["msg"] and "crosscheck" not in read13(k1).fm)
+        rc, pl = say(["crosscheck", k1, "--body", str(body13)])
+        expect("a crosscheck with no --by is refused", rc == 1 and "both required" in pl["problems"][0]["msg"])
+        empty13 = r13 / "empty.md"
+        empty13.write_text("\n", encoding="utf-8")
+        rc, pl = say(["crosscheck", k1, "--by", "a fresh reader", "--body", str(empty13)])
+        expect("an empty body is refused and nothing is written", rc == 1 and "empty" in pl["problems"][0]["msg"] and "crosscheck" not in read13(k1).fm)
+        rc, pl = say(["crosscheck", k1, "--by", "two\nlines", "--body", str(body13)])
+        expect("a --by of two lines is refused", rc == 1 and "one line" in pl["problems"][0]["msg"])
+        rc, pl = say(["crosscheck", k1, "--by", "a fresh reader", "--body", str(body13)])
+        r1 = read13(k1)
+        expect("a crosscheck writes who and the day after the exception's place, and the file as a dated note",
+               rc == 0 and r1["crosscheck"] == {"by": "a fresh reader", "date": today}
+               and list(r1.fm)[list(r1.fm).index("references") + 1] == "crosscheck"
+               and f"{today} \u2014 crosscheck by a fresh reader:\n\nOpened the note whole." in r1.body and "Not checked: the figure" in r1.body)
+        expect("the check passes it, the doctor leaves it, and find --crosscheck none no longer lists it",
+               say(["check"])[0] == 0 and say(["doctor"])[0] == 0 and [r["id"] for r in say(["find", "--crosscheck", "none"])[1]["records"]] == [k2, k3])
+        expect("flow show prints the record", "crosscheck: read by a fresh reader, " + today in text_of(c13, ["show", k1]))
+        rc, pl = say(["crosscheck", k1, "--by", "another reader", "--body", str(body13)])
+        expect("a second read replaces the first and adds its note", rc == 0 and read13(k1)["crosscheck"]["by"] == "another reader" and read13(k1).body.count("crosscheck by") == 2)
+        rc, pl = say(["crosscheck", "idea-0001", "--by", "x", "--body", str(body13)])
+        expect("a crosscheck of no finding is refused", rc == 1)
+        # --from: one object a line, all or none
+        rows13 = r13 / "rows.jsonl"
+        rows13.write_text(json.dumps({"id": k2, "by": "reader B", "body": "Opened the run.\n\nNot checked: the resolver."}) + "\n"
+                          + json.dumps({"id": k3, "by": "reader B", "body": "Opened the link."}) + "\n", encoding="utf-8")
+        rc, pl = say(["crosscheck", "--from", str(rows13)])
+        expect("crosscheck --from writes every row, the body the note's text, each finding with its own note",
+               rc == 0 and pl["changed"] == [k2, k3] and read13(k2)["crosscheck"]["by"] == "reader B" and "Not checked: the resolver." in read13(k2).body
+               and "Opened the link." in read13(k3).body)
+        for what, rows in (("a missing key", [{"id": k1, "by": "x"}]), ("an unknown key", [{"id": k1, "by": "x", "body": "b", "why": "y"}]),
+                           ("a body that is no string", [{"id": k1, "by": "x", "body": 3}]), ("an empty body", [{"id": k1, "by": "x", "body": "  "}]),
+                           ("an id twice", [{"id": k1, "by": "x", "body": "b"}, {"id": k1, "by": "y", "body": "b"}]),
+                           ("an id that is no finding", [{"id": k1, "by": "x", "body": "b"}, {"id": "idea-0001", "by": "x", "body": "b"}])):
+            before13 = read13(k1).body
+            rows13.write_text("".join(json.dumps(x) + "\n" for x in rows), encoding="utf-8")
+            rc, pl = say(["crosscheck", "--from", str(rows13)])
+            expect(f"planted: a rows file with {what} is refused whole, each bad row named, and nothing is written", rc == 1 and "row" in pl["problems"][0]["msg"] and read13(k1).body == before13)
+        rows13.write_text("not json\n", encoding="utf-8")
+        rc, pl = say(["crosscheck", "--from", str(rows13)])
+        expect("a line that is no JSON is refused with its row number", rc == 1 and "row 1" in pl["problems"][0]["msg"])
+        rc, pl = say(["crosscheck", "--from", str(rows13), k1])
+        expect("--from takes no finding beside it", rc == 1 and "beside it" in pl["problems"][0]["msg"])
+        # the clearing: title, summary, evidence; a path's move keeps it
+        def reread(i):
+            say(["crosscheck", i, "--by", "reader C", "--body", str(body13)])
+            return read13(i)["crosscheck"]
+        folded13 = f"Crosscheck of {today} by reader C cleared."
+        for what, argv, said in (("a title set", ["set", k1, "title", "Seven rows"], folded13),
+                                 ("a summary set", ["set", k1, "summary", "Seven rows, at most."], f"{today} \u2014 crosscheck of {today} by reader C cleared: the summary changed; it read: "),
+                                 ("an item added", ["evidence", k1, ref13], f"crosscheck of {today} by reader C cleared: evidence added: `{ref13}`"),
+                                 ("an item replaced", ["evidence", k1, "--replace", ref13, "reference:https://example.org/b"], folded13),
+                                 ("an item retired", ["evidence", k1, "--retire", "reference:https://example.org/b", "--reason", "gone"], folded13)):
+            reread(k1)
+            rc, pl = say(argv)
+            r1 = read13(k1)
+            expect(f"{what} clears the crosscheck, reports it in the output and leaves a dated line saying what changed",
+                   rc == 0 and "crosscheck" not in r1.fm and pl["crosschecks_cleared"] == [{"id": k1, "date": today}]
+                   and said in r1.body.rsplit("\n\n", 1)[-1] and ("cleared:" not in r1.body.rsplit("\n\n", 1)[-1]) == (said == folded13))
+        reread(k1)
+        out13 = text_of(c13, ["set", k1, "summary", "Eight rows."])
+        expect("the output says `crosscheck of DATE cleared`", f"crosscheck of {today} cleared: {k1}" in out13)
+        reread(k1)
+        rc, pl = say(["set", k1, "summary", "Eight rows."])
+        expect("a set that changes nothing keeps the crosscheck", rc == 0 and read13(k1)["crosscheck"]["by"] == "reader C" and pl["crosschecks_cleared"] == [])
+        rc, pl = say(["set", k1, "value", "high"])
+        expect("a value set, a tag and a note keep it, none of them touching the claim",
+               rc == 0 and say(["tag", k1, "+x"])[0] == 0 and say(["note", k1, "--body", str(body13)])[0] == 0 and "crosscheck" in read13(k1).fm)
+        rows13.write_text(json.dumps({"id": k1, "field": "title", "value": "Nine rows"}) + "\n" + json.dumps({"id": k1, "field": "title", "value": "Ten rows"}) + "\n"
+                          + json.dumps({"id": k2, "field": "value", "value": "low"}) + "\n", encoding="utf-8")
+        reread(k2)
+        rc, pl = say(["set", "--from", str(rows13)])
+        expect("set --from clears it once for a record whose rows changed the title, and keeps it where a row changed nothing of the claim",
+               rc == 0 and pl["crosschecks_cleared"] == [{"id": k1, "date": today}] and "crosscheck" not in read13(k1).fm and "crosscheck" in read13(k2).fm)
+        reread(k2)
+        reread(k3)
+        rows13.write_text(json.dumps({"id": k2, "evidence": ["reference:https://example.org/c"]}) + "\n", encoding="utf-8")
+        rc, pl = say(["evidence", "--from", str(rows13)])
+        expect("evidence --from clears the crosscheck of the findings it adds to and no other",
+               rc == 0 and pl["crosschecks_cleared"] == [{"id": k2, "date": today}] and "crosscheck" not in read13(k2).fm and "crosscheck" in read13(k3).fm)
+        reread(k2)
+        rows13.write_text(json.dumps({"id": k2, "old": "reference:https://example.org/c", "new": "reference:https://example.org/d"}) + "\n", encoding="utf-8")
+        rc, pl = say(["evidence", "--replace-from", str(rows13)])
+        expect("evidence --replace-from clears it", rc == 0 and pl["crosschecks_cleared"] == [{"id": k2, "date": today}] and "crosscheck" not in read13(k2).fm)
+        reread(k2)
+        reread(k3)
+        rc, pl = say(["evidence", "--move", "reference:https://example.org/d", "reference:https://example.org/e"])
+        expect("a path's move keeps the crosscheck, and so does --move-from: the items are the same ones elsewhere",
+               rc == 0 and pl["replaced"] == 1 and pl["crosschecks_cleared"] == [] and read13(k2)["crosscheck"]["by"] == "reader C" and "crosscheck of" not in read13(k2).body.split("example.org/e")[-1])
+        rows13.write_text(json.dumps({"old": "reference:https://example.org/e", "new": "reference:https://example.org/f"}) + "\n", encoding="utf-8")
+        rc, pl = say(["evidence", "--move-from", str(rows13)])
+        expect("--move-from keeps it too", rc == 0 and pl["replaced"] == 1 and "crosscheck" in read13(k2).fm and say(["check"])[0] == 0)
+        # planted: a record the check cannot read
+        rec13 = read13(k3)
+        rec13.fm["crosscheck"] = "reader C"
+        rec13.path.write_text(render(rec13.fm, rec13.body), encoding="utf-8")
+        rc, pl = say(["check"])
+        expect("planted: a crosscheck that is no who-and-day fails V3", rc == 1 and any(x["code"] == "V3" and x["id"] == k3 and "crosscheck is who read" in x["msg"] for x in pl["problems"]))
+        rec13.fm["crosscheck"] = {"by": "reader C", "date": "2999-01-01"}
+        rec13.path.write_text(render(rec13.fm, rec13.body), encoding="utf-8")
+        rc, pl = say(["check"])
+        expect("planted: a crosscheck dated in the future fails V20", rc == 1 and any(x["code"] == "V20" and x["id"] == k3 for x in pl["problems"]))
+        rec13.fm.pop("crosscheck")
+        rec13.path.write_text(render(rec13.fm, rec13.body), encoding="utf-8")
+        expect("a finding with no crosscheck at all fails nothing", say(["check"])[0] == 0)
+        # a removed finding is no one's to read
+        say(["remove", k3, "--reason", "planted"])
+        rc, pl = say(["crosscheck", k3, "--by", "x", "--body", str(body13)])
+        expect("a removed finding takes no crosscheck and is not listed as owing one", rc == 1 and k3 not in [r["id"] for r in say(["find", "--crosscheck", "none"])[1]["records"]])
+        # flow state's first line names the script's version, after the parameters
+        c13.script_version = "v9.9.9"
+        expect("flow state's first line ends with the script's version, the parameters before it as they were",
+               state_lines(c13, recs=load_all(c13), today=today)[0][0].startswith("flow.toml: title \u2264 100 characters")
+               and state_lines(c13, recs=load_all(c13), today=today)[0][0].endswith("(0 = no limit); flow script v9.9.9")
+               and say(["state"])[1]["script_version"] == "v9.9.9")
+        c13.script_version = None
+        expect("with no version known the line is as it was", state_lines(c13, recs=load_all(c13), today=today)[0][0].endswith("(0 = no limit)"))
     # the card's face: `place` and `lines` from one function, `flow table`, and the manifest's `card`, `home` and routes
     with tempfile.TemporaryDirectory() as t9:
         r9 = Path(t9)
@@ -10074,7 +10342,7 @@ def _selftest():
         lines, _ = state_lines(c9, recs=load_all(c9), today=today)
         expect("flow state opens with the project's parameters, then a blank line",
                lines[0] == "flow.toml: title ≤ 100 characters, summary ≤ 500; values low, medium, high; evidence forms formal, statistical, peer-reviewed, stated, "
-                           "reference; hands agent 4, owner 0 (0 = no limit)" and lines[1] == "")
+                           "reference; hands agent 4, owner 0 (0 = no limit)" + (f"; flow script {c9.script_version}" if c9.script_version else "") and lines[1] == "")
         rc, p = say9(["state"])
         expect("under --json the same as a key, the first page only", p["parameters"] == {"title_max": 100, "summary_max": 500, "values": ["low", "medium", "high"],
                "forms": list(SHIPPED_FORMS), "hand": {"agent": 4, "owner": 0}} and p["lines"][0].startswith("flow.toml: title")
@@ -10626,6 +10894,13 @@ def build_parser():
     p.add_argument("changes", nargs=argparse.REMAINDER, metavar="+T|-T", help="each +T adds a tag and -T removes one, the others kept")
     p = sp.add_parser("note", help="a file's text appended to a record's body under today's date"); p.add_argument("id")
     p.add_argument("--body", required=True, metavar="FILE", help="a file, or `-` for the standard input, whose text is appended, set apart under the date")
+    p = sp.add_parser("crosscheck", help="who read a standing finding beyond the session that minted it, and the day, with a dated note of what was opened")
+    p.add_argument("finding", nargs="?")
+    p.add_argument("--by", metavar="WHO", help="who read it: the reader, in words on one line; required with FINDING")
+    p.add_argument("--body", metavar="FILE", help="a file, or `-` for the standard input, whose text is appended under the date: what was opened and what was not checked; required with FINDING")
+    p.add_argument("--from", dest="from_file", metavar="FILE",
+                   help="many findings of one read, instead of FINDING: FILE (`-` for the standard input) holds one JSON object a line, "
+                        "{\"id\": \"finding-0012\", \"by\": \"WHO\", \"body\": \"the note's text\"}; all or none")
     p = sp.add_parser("find")
     for f in ("type", "state", "tag", "owner", "grep"):
         p.add_argument("--" + f)
@@ -10636,6 +10911,9 @@ def build_parser():
                    "then newest first, the findings not judged last")
     p.add_argument("--form", action="append", help="a finding's evidence form; repeatable, a finding listed when it carries every one given")
     p.add_argument("--exception", action="store_true", help="the findings that carry an exception, each with its note on the line after it")
+    p.add_argument("--crosscheck", choices=("none", "owed"),
+                   help="the standing findings with no crosscheck (`none`), or, of those, the ones carrying no item of a machine-checked form, `formal` or a form bound under "
+                        "`[evidence.resolvers]` (`owed`)")
     p.add_argument("--only", action="store_true", help="with --form: the findings whose evidence carries those forms and no other")
     p.add_argument("--refers", metavar="ID|PATH", help="the records naming ID or PATH by a link, an evidence item, a source that is a path or a body link")
     p.add_argument("--deep", action="store_true", help="with --refers: the records naming those, and so on, with no bound")
@@ -10698,7 +10976,7 @@ TRANSITIONS = {"idea": cmd_idea, "question": cmd_question, "task": cmd_task, "fi
                "consume": cmd_consume, "remove": cmd_remove, "reach": cmd_reach, "giveup": cmd_giveup, "drop": cmd_drop,
                "park": cmd_park, "unpark": cmd_unpark, "block": cmd_block, "unblock": cmd_unblock,
                "rank": cmd_rank, "checked": cmd_checked, "set": cmd_set, "ref": cmd_ref, "serves": cmd_serves,
-               "tag": cmd_tag, "note": cmd_note, "evidence": cmd_evidence}
+               "tag": cmd_tag, "note": cmd_note, "evidence": cmd_evidence, "crosscheck": cmd_crosscheck}
 # What a transition's notice reads of a record: a change of any of it is a change the records referring to it may follow.
 NOTICED = ("state", "parked", "blocked_by")
 
@@ -11198,6 +11476,7 @@ def _dispatch(cfg, a, today, as_json, quiet):
         recs = load_all(cfg, broken) if a.cmd == "check" else {} if a.cmd in ("log", "reflow", "doctor") else load_all(cfg)
         if a.cmd == "set" and a.from_file is not None:
             out.update(written=0, unchanged=0, refused=[], half=[])  # on every path, a refusal of the whole file's too
+            _CLEARED.clear()
             res = batch_set(cfg, recs, a.from_file, today)
             for k in ("written", "unchanged", "refused", "half"):
                 out[k] = res[k]
@@ -11210,6 +11489,7 @@ def _dispatch(cfg, a, today, as_json, quiet):
                 emit(f"  row {x['row']}" + (f", {x['id']}" if x["id"] else "") + (f", {x['field']}" if x["field"] else "") + f": {x['msg']}")
             if res["half"]:
                 emit(f"  left half written (a row written, another refused): {', '.join(res['half'])}")
+            say_cleared(out, recs, emit, {r.id for r in res["changed"]})
             if res["refused"]:
                 out["ok"] = False
         elif a.cmd == "evidence" and a.finding is None:  # many findings in one run: --from, --replace-from, --move, --move-from
@@ -11219,6 +11499,7 @@ def _dispatch(cfg, a, today, as_json, quiet):
             out.update(keys)  # on every path, a refusal of the whole file's too
             _JOURNAL.clear()
             _LIFTED.clear()
+            _CLEARED.clear()
             try:
                 res = batch_move(cfg, recs, a.move, a.move_from, today) if moving \
                     else batch_evidence(cfg, recs, a.from_file, today) if a.from_file is not None \
@@ -11254,6 +11535,7 @@ def _dispatch(cfg, a, today, as_json, quiet):
             for i, e in (_LIFTED if not res["refused"] else []):
                 emit(f"removed the exception of {i} (its items are of accepted forms alone){dash_title(recs, i)}")
                 emit(f"  it read: {e}")
+            say_cleared(out, recs, emit, set() if res["refused"] else None)
             if moving:
                 named = [(x["old"], x["new"]) for x in res["refused"] if "id" not in x]  # a pair its refusal's line already names
                 for x in res["unmatched"]:
@@ -11273,6 +11555,7 @@ def _dispatch(cfg, a, today, as_json, quiet):
             _RETURNED_BY.clear()
             _UNTAGGED.clear()
             _LIFTED.clear()
+            _CLEARED.clear()
             before = {i: json.dumps([r.fm.get(k) for k in NOTICED], sort_keys=True, default=str) for i, r in recs.items()}
             try:
                 created, changed = TRANSITIONS[a.cmd](cfg, recs, a, today)
@@ -11344,6 +11627,7 @@ def _dispatch(cfg, a, today, as_json, quiet):
             out["reranked"] = [{"id": i, "from": f, "to": n} for i, f, n in _RERANKED]
             for i, f, n in _RERANKED:
                 emit(f"re-ranked {i} ({f} → {n}){dash_title(recs, i)}")
+            say_cleared(out, recs, emit)
             if _LIFTED:  # an evidence change left a finding with items of accepted forms alone: its exception goes, its words kept in a dated note
                 out["exceptions_removed"] = [{"id": i, "exception": e} for i, e in _LIFTED]
                 for i, e in _LIFTED:
@@ -11471,6 +11755,7 @@ def _dispatch(cfg, a, today, as_json, quiet):
             behind = kit_behind(cfg) if not a.frm else None
             out["kit_behind"] = behind
             out["parameters"] = parameters(cfg) if not a.frm else None
+            out["script_version"] = cfg.script_version
             lines = ([behind] if behind else []) + lines
             out["lines"], out["next_from"] = lines, more
             for ln in lines:

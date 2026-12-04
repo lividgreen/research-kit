@@ -160,6 +160,15 @@ Then cite: the key for the work, the extract for what it states.
 Register a work when it is first read or first cited, before the sentence that cites it is written.
 Whatever a resolver, a search engine or a subagent's report says about a work is a candidate for the card and its notes, never a read: the grade moves only when the work itself was opened.
 
+## A survey
+
+A survey of what has been written on a subject is a search with a record of its own, kept in the project's documents and never on a card.
+The list of works looked for and the criteria for taking one in are written before the first search.
+Each search is noted with its source, its query and its date.
+A near miss is set aside with the reason.
+A list of what was not obtained is kept.
+A subagent's report is a candidate and never a read, as above.
+
 ## Rules the check enforces
 
 - A card's front matter is in the form the tool writes, its fields are the card's fields and no other, and its kind is one the project lists.
