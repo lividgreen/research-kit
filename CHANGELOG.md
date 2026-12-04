@@ -4,7 +4,9 @@ Each release is a tag; the version is read from the tag and the version fields `
 
 ## Unreleased
 
-**Upgrading**: a project whose `library.toml` binds `text_command` with `-layout` drops the flag, runs `library check` and re-quotes the extracts that fail; an extract that anchored only in the layout rendering, a quotation across a table's cells for one, fails then.
+**Upgrading**: a release that asks one step of every project with findings, one where the library's text command carries the layout flag, and one where the `formal` plugin is set up.
+Move the plugins and the hooks' `rev` as [Install](docs/install.md#following-the-releases) says, `research` and, where the `formal` plugin is set up, `formal` to the same release, and restart.
+A project whose `library.toml` binds `text_command` with `-layout` drops the flag, runs `library check` and re-quotes the extracts that fail; an extract that anchored only in the layout rendering, a quotation across a table's cells for one, fails then.
 Where the `formal` plugin is set up, copy the `land` skill's `scripts/DeclManifest.lean` over the workspace's and regenerate the manifests, minutes on a current build, so that the manifests carry the `axiom` rows and `formal handback` marks a new axiom.
 A project with findings runs `flow index` once, which re-orders the index's findings by value.
 A project's own script that reads the first line of `flow state` finds it ending with `; flow script vX.Y.Z`, the parameters before it as they were.
