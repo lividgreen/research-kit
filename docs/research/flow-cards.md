@@ -157,7 +157,7 @@ A task and a question are connected when either references the other, so a refer
 
 ### A finding
 
-`id`, `type`, `state`, `title`, `summary`, `evidence`, `references`, `value`, `closed`, `origin`, `source`, `created`, `tags`.
+`id`, `type`, `state`, `title`, `summary`, `evidence`, `references`, `value`, `exception`, `closed`, `origin`, `source`, `created`, `tags`.
 A finding is a checkable claim, and its trust is read off the forms its evidence carries; it stands until it is found false, and is then removed.
 
 | Field | Holds | Written by |
@@ -165,11 +165,12 @@ A finding is a checkable claim, and its trust is read off the forms its evidence
 | `state` | `standing` or `removed` | minted; `remove` |
 | `evidence` | one or more items `form:target`, each resolved when it is written and at every check while the finding stands, no item twice; the set of forms present is the finding's trust, shown where a status stood, and `removed` shows instead on a removed one | minted (`flow finding TITLE --summary S --evidence ITEM…`); `evidence`, which adds items, swaps one for another (`--replace OLD NEW`) or retires one (`--retire OLD --reason R`, refused where it leaves none), the last two with a dated note in the body; over many findings in one run, `--from` adds, `--replace-from` swaps and `--move`, `--move-from` move a path; refused on a removed finding, which a move leaves as it is |
 | `value` | one of `[card] values`, or absent while nobody has judged it: what the finding gives toward the open goals and the directions after them; optional, a finding written before the field has no key and reads as not judged, no doctor step adds one, and V3 fails a word outside the list | minted (`flow finding … --value V`); `flow set F value V --note "why"`, `none` clears it; `flow set --from FILE` |
+| `exception` | a note of one paragraph, absent unless a person directed one: whose direction it is, the day, and why the finding has no evidence of an accepted form; with it the finding's items may be of any form the flow knows and not only of `[evidence] forms`; optional, a record without it reads as it does today, no doctor step adds one, V3 fails an empty one, V6 fails an item outside `forms` where it is absent, and a warning names one whose finding holds accepted forms alone | minted (`flow finding … --exception NOTE`); `flow set F exception NOTE`, `none` clears it and is refused while an item is outside `forms`; `flow set --from FILE`; removed by the `evidence` command that leaves accepted forms alone, with a dated note of what it read |
 | `closed` | `date` and `reason` once removed | `remove` |
 
 What a finding came from or rests on, a task, an idea, a question, another finding, is in its `references`; the question it answers (`--answers`) names it in `answered_by`.
 
-An evidence item's form is one of the words `[evidence] forms` lists; the kit ships five, the project keeps the ones it accepts and adds its own, and what each means for the project is in its instructions:
+An evidence item's form is one of the words `[evidence] forms` lists, unless the finding carries an `exception`; the kit ships five, the project keeps the ones it accepts and adds its own, and what each means for the project is in its instructions:
 
 | Form | Example | Resolved against |
 | --- | --- | --- |
@@ -181,7 +182,7 @@ An evidence item's form is one of the words `[evidence] forms` lists; the kit sh
 | the project's own | `benchmark:results/bench.md` | a path, held to its existence; anything else reported unchecked |
 
 A declaration resolves when it exists in the manifests, a private declaration's included; whether a document may cite it is the `formal` plugin's gates' claim, at the document row and the citation.
-Where no resolver, register or library is found, such evidence is reported unchecked and the check's coverage line says so; an item of a form the project does not list, and an item with no form, are refused.
+Where no resolver, register or library is found, such evidence is reported unchecked and the check's coverage line says so; an item of a form the project does not list, where the finding carries no exception, and an item with no form, are refused.
 A finding resting on `stated` alone is the project's own word and the trust to raise: `flow evidence` adds the proof formalized, the probe run or the work cited.
 
 ### A goal
@@ -282,10 +283,11 @@ A follow-up is minted after the make, `flow task "…" --summary "…" --ref T`;
 
 | From | To | Transition | What else it writes |
 | --- | --- | --- | --- |
-| — | `standing` | `finding --evidence ITEM…`, the one mint whatever produced it; `--answers Q` closes Q answered by it | `title`, `summary`, `evidence`, `references`, `tags`, `value` where `--value` gives one, a body where `--body` gives one |
+| — | `standing` | `finding --evidence ITEM…`, the one mint whatever produced it; `--answers Q` closes Q answered by it | `title`, `summary`, `evidence`, `references`, `tags`, `value` where `--value` gives one, `exception` where `--exception` gives one, a body where `--body` gives one |
 | `standing` | `removed` | `remove --reason`, when it is found false | `closed` with its date and reason; the card kept, out of the index's lists and counts |
 
 A task's finding is minted after the task is made or aborted, referencing it, as the skill's practice; `flow evidence` adds items to a standing finding's evidence, and replaces or retires one whose file is gone with a dated note in the body; over many findings in one run it adds and swaps items from rows (`--from`, `--replace-from`) and moves a path (`--move`, `--move-from`).
+A finding carries an optional `exception` where a person directed its evidence outside `[evidence] forms`: the exception is minted or set with the finding and removed, with a dated note, by the `evidence` command that leaves the finding with items of accepted forms alone.
 A finding found false is removed and never reopened: what rested on it is reviewed by hand, a question it answered reopened, re-answered or left, and the finding that replaces it references it; a finding removed by mistake is restored from git.
 
 ### A goal's

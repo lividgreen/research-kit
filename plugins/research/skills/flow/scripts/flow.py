@@ -11,7 +11,8 @@ directory `flow.toml` names.  Six kinds:
              its body says what counts as an answer, and it may serve goals and directions
   finding    a CHECKABLE claim: each evidence item is form:target, the form one of [evidence] forms (the kit
              ships formal, statistical, peer-reviewed, stated, reference), resolved by its shape; the forms it
-             carries are its trust; standing | removed (a finding found false is removed)
+             carries are its trust, unless it carries an `exception` (a person's direction, in a note) that lets an item
+             be of another form the flow knows; standing | removed (a finding found false is removed)
   goal       a destination the owner forms, its body saying what reached means; open | reached | given_up
   direction  the owner's dated statement of where the research moves; open | closed
 
@@ -43,7 +44,8 @@ no --summary, a goal and a direction may have none:
   flow question TITLE [--serves ID]... [--size s] [--value V] [--for O]    an open question
   flow task TITLE [--size s] [--value V] [--due YYYY-MM-DD] [--after A] [--for O]  an open task, placed below the
                                  ranked question it references
-  flow finding TITLE --evidence FORM:TARGET... [--answers Q] [--value V]   a standing finding; --answers Q closes Q answered by it
+  flow finding TITLE --evidence FORM:TARGET... [--answers Q] [--value V] [--exception NOTE]   a standing finding; --answers Q closes
+                                 Q answered by it; --exception NOTE, on a person's direction, lets its items be of a form outside [evidence] forms
   flow finding TITLE --compose ID ID... [--evidence ...]       a composite: the parts in references, their evidence its own
   flow goal TITLE  |  flow direction TITLE                     the owner's, minted and closed on the owner's word
   flow draw ID --owner O         a ready idea, question or task into O's hand (hand limit from flow.toml)
@@ -74,7 +76,8 @@ no --summary, a goal and a direction may have none:
   flow checked ID...             refresh an open question's last-checked date
   flow set ID FIELD VALUE        title (every kind, the old one kept in the body, or made the summary with --to-summary),
                                  summary (every kind; none clears it), size (question, task), value (idea, question,
-                                 task, finding; none clears it), due | after (task)
+                                 task, finding; none clears it), due | after (task), exception (finding; none clears it,
+                                 refused while an item is of a form outside [evidence] forms)
   flow set --from FILE           many sets in one run: FILE, or `-` for the standard input, holds one JSON object a row,
                                  {"id", "field", "value"} with "note" and "to_summary": true where there are any; a row
                                  refused stops nothing, one markdownlint run and one index rebuild close the run
@@ -164,12 +167,13 @@ SCHEMA = {
     "task": ("id", "type", "state", "title", "summary", "references", "size", "value", "owner", "drawn", "started", "due", "after",
              "rank",
              "parked", "blocked_by", "closed", "origin", "source", "created", "tags"),
-    "finding": ("id", "type", "state", "title", "summary", "evidence", "references", "value", "closed", "origin", "source", "created", "tags"),
+    "finding": ("id", "type", "state", "title", "summary", "evidence", "references", "value", "exception", "closed", "origin", "source", "created", "tags"),
     "goal": ("id", "type", "state", "title", "summary", "references", "closed", "origin", "source", "created", "tags"),
     "direction": ("id", "type", "state", "title", "summary", "references", "closed", "origin", "source", "created", "tags"),
 }
-# The fields a record may lack and read as it does today: a finding's value, absent until it is minted with one or judged.
-OPTIONAL = {"finding": ("value",)}
+# The fields a record may lack and read as it does today: a finding's value, absent until it is minted with one or judged,
+# and its exception, absent unless a person directed one.
+OPTIONAL = {"finding": ("value", "exception")}
 LIST_FIELDS = ("references", "serves", "evidence", "consumed_by", "tags")
 # The limits of a card's title and summary, in characters, where `[card]` of flow.toml binds none.
 TITLE_MAX, SUMMARY_MAX = 100, 500
@@ -1326,6 +1330,44 @@ def forms_of(r):
     return sorted({f for f in (evidence_form(e) for e in r["evidence"] or []) if f})
 
 
+def known_forms(cfg):
+    """The forms the flow knows, which a finding under an exception may carry beside [evidence] forms: the five it ships, any
+    form bound under [evidence.resolvers], and the project's own."""
+    return tuple(dict.fromkeys([*SHIPPED_FORMS, *cfg.resolvers, *cfg.forms]))
+
+
+def outside_forms(cfg, items):
+    """The items of `items` whose form is none of [evidence] forms: what a finding carries only under an exception.  An item
+    with no form is no item of a form, and is resolve_evidence's to refuse."""
+    return [str(e) for e in items or [] if evidence_form(e) not in (None, *cfg.forms)]
+
+
+def check_exception(text):
+    """An exception's note as a mint or a set takes it: one paragraph on one line, never empty; refused otherwise."""
+    t = (text or "").strip()
+    if not t:
+        raise Refused("an exception's note is never empty: it says whose direction it is, the day, and why this finding has no evidence "
+                      "of an accepted form (`flow set ID exception none` removes one)")
+    if "\n" in t or "\r" in t:
+        raise Refused("an exception's note is one paragraph on one line of the file: a newline in it is refused")
+    return t
+
+
+# The findings a run took the exception from, as (id, what it read), said in the command's output.
+_LIFTED = []
+
+
+def lift_exception(cfg, f, today):
+    """A finding left with items of [evidence] forms alone carries no exception: the attribute is removed, a dated note keeps
+    what it read, and the run says so.  Returns whether it did; the caller writes the record."""
+    if f["exception"] is None or outside_forms(cfg, f["evidence"]):
+        return False
+    old = str(f.fm.pop("exception"))
+    append_note(f, today, f"exception removed, the items being of accepted forms alone; it read: {code_span(old)}")
+    _LIFTED.append((f.id, old))
+    return True
+
+
 def norm_path(target):
     """A repository path as the records compare it: the part before any anchor, root-relative, `./` and doubled
     slashes folded, so `./papers//alpha.md` and `papers/alpha.md` are one path."""
@@ -1414,12 +1456,13 @@ def ask_resolver(cfg, form, targets, cache):
     return st
 
 
-def ask_resolvers(cfg, items, cache):
-    """Every item of a form a resolver answers for, asked of it in one run for each form."""
+def ask_resolvers(cfg, items, cache, extra=()):
+    """Every item of a form a resolver answers for, asked of it in one run for each form; `extra` the items of a finding under an
+    exception, asked whatever their form."""
     by = defaultdict(list)
-    for e in items:
+    for e in [*items, *extra]:
         s = split_evidence(e)
-        if s and s[0] in cfg.forms and s[0] in cfg.resolved and cfg.resolvers[s[0]][0]:
+        if s and (s[0] in cfg.forms or e in extra) and s[0] in cfg.resolved and cfg.resolvers[s[0]][0]:
             by[s[0]].append(s[1])
     for form, targets in by.items():
         ask_resolver(cfg, form, targets, cache)
@@ -1548,9 +1591,9 @@ def _resolve_probe(cfg, target, cache):
     return None if name in listed else f"{name} is not listed in the probes register"
 
 
-def resolve_evidence(cfg, item, cache, lib=None):
+def resolve_evidence(cfg, item, cache, lib=None, exception=False):
     """None when the item resolves; 'unchecked: …' where no resolver is bound for it; else the reason.  The form is
-    held to [evidence] forms, the target to the shape its form takes: `formal`, and any form the project binds to a
+    held to [evidence] forms, or under `exception` to any form the flow knows, the target to the shape its form takes: `formal`, and any form the project binds to a
     resolver, whatever the resolver answers for it (`cache` keeps its answers), `statistical` a probe of the
     register or a committed result by its path, `peer-reviewed` a card of the library
     (`lib` its `keys` answer, asked where None), `stated` a row, a numbered statement or a heading of a document of
@@ -1563,7 +1606,12 @@ def resolve_evidence(cfg, item, cache, lib=None):
                 "(`flow doctor` names the prefix an older item takes)")
     form, target = s
     if form not in cfg.forms:
-        return f"form {form!r} is not one [evidence] forms lists ({', '.join(cfg.forms)})"
+        if not exception:
+            return (f"form {form!r} is not one [evidence] forms lists ({', '.join(cfg.forms)}): a finding outside them carries an exception, "
+                    "on a person's direction (`flow finding … --exception NOTE`, or `flow set ID exception NOTE` on a standing one)")
+        if form not in known_forms(cfg):
+            return (f"form {form!r} is not one the flow knows ({', '.join(known_forms(cfg))}): an exception lets in a form the flow knows, "
+                    "and a project binds a form of its own under [evidence.resolvers]")
     if form in cfg.resolved:  # the resolver's targets: the flow reads no path out of them
         return _resolve_by_resolver(cfg, form, target, cache)
     if form != "peer-reviewed" and not EV_URL.match(target) and outside_tree(target):
@@ -1603,25 +1651,27 @@ def resolve_evidence(cfg, item, cache, lib=None):
     return f"unchecked: a form of the project's ({form})"
 
 
-def ask_once(cfg, items):
+def ask_once(cfg, items, extra=()):
     """What a run asks before it resolves `items`: each form's resolver once for all of them, and the library's `keys` once
-    where one is the library's.  Returns (the cache, that answer), as `resolve_evidence` takes them."""
+    where one is the library's; `extra` the items of findings under an exception, which a form outside [evidence] forms does
+    not keep from the asking.  Returns (the cache, that answer), as `resolve_evidence` takes them."""
     cache = {}
-    lib = library_keys(cfg) if any(evidence_form(e) == "peer-reviewed" for e in items) else None
-    ask_resolvers(cfg, items, cache)
+    lib = library_keys(cfg) if any(evidence_form(e) == "peer-reviewed" for e in [*items, *extra]) else None
+    ask_resolvers(cfg, items, cache, extra)
     return cache, lib
 
 
-def resolve_items(cfg, items, have=(), asked=None):
+def resolve_items(cfg, items, have=(), asked=None, exception=False):
     """Every item of a mint or an append resolved, or the first reason refused; an item already held refused.  `asked` is a
-    bulk run's `ask_once` over the new items of all its rows; these items are asked about here where there is none."""
-    cache, lib = asked or ask_once(cfg, items)
+    bulk run's `ask_once` over the new items of all its rows; these items are asked about here where there is none.
+    `exception`: the finding carries one, and its items may be of any form the flow knows."""
+    cache, lib = asked or ask_once(cfg, items, items if exception else ())
     seen = set(have)
     for e in items:
         if e in seen:
             raise Refused(f"evidence {e} is there already")
         seen.add(e)
-        why = resolve_evidence(cfg, e, cache, lib)
+        why = resolve_evidence(cfg, e, cache, lib, exception)
         if why and not why.startswith("unchecked"):
             raise Refused(f"evidence {e}: {why}")
 
@@ -1853,8 +1903,12 @@ def validate(cfg, recs, today):
     if lib is not None and lib.get("error"):
         problems.append({"code": "V23", "id": None, "path": None, "msg": f"the library did not answer: {lib['error']}"})
     # every item of a form a resolver answers for, asked of it once; one that does not answer is one problem, no record's
-    ask_resolvers(cfg, [str(e) for r in recs.values() if r.type == "finding" and r["state"] != "removed"
-                        for e in (r["evidence"] if isinstance(r["evidence"], list) else [])], cache)
+    live_findings = [r for r in recs.values() if r.type == "finding" and r["state"] != "removed"]
+    held_under = lambda r: isinstance(r["exception"], str) and bool(r["exception"].strip())  # a finding under an exception
+    items_of = lambda r: [str(e) for e in (r["evidence"] if isinstance(r["evidence"], list) else [])]
+    ask_resolvers(cfg, [e for r in live_findings if not held_under(r) for e in items_of(r)], cache,
+                  [e for r in live_findings if held_under(r) for e in items_of(r)])
+    coverage["exceptions"] = sum(held_under(r) for r in live_findings)
     for form in cfg.resolved:
         st = cache.get(("resolver", form))
         if st and st["error"]:
@@ -1891,6 +1945,8 @@ def validate(cfg, recs, today):
             bad("V3", r, f"size {r['size']!r} not in {cfg.sizes}")
         if "value" in SCHEMA[t] and r["value"] not in (None, *cfg.values):
             bad("V3", r, f"value {r['value']!r} not in {cfg.values}")
+        if "exception" in r.fm and (not isinstance(r["exception"], str) or not r["exception"].strip()):
+            bad("V3", r, "exception is a note of one paragraph, never empty: delete the field where no person directed one")
         if t in CARDS and r["owner"] not in (None, *cfg.owners):
             bad("V3", r, f"owner {r['owner']!r} not in {cfg.owners}")
         if r["origin"] not in ("current", "legacy"):
@@ -1971,11 +2027,17 @@ def validate(cfg, recs, today):
                 if str(e) in seen:
                     bad("V6", r, f"evidence {e} twice")
                 seen.add(str(e))
-                why = resolve_evidence(cfg, str(e), cache, lib)
+                if str(e) in outside_forms(cfg, [e]) and not held_under(r):  # a form outside [evidence] forms is the finding's by an exception alone
+                    bad("V6", r, f"evidence {e}: form {evidence_form(e)!r} is outside [evidence] forms ({', '.join(cfg.forms)}), and the finding carries "
+                                 "no exception: a person's direction in an `exception` (`flow set ID exception NOTE`), or the item replaced")
+                    continue
+                why = resolve_evidence(cfg, str(e), cache, lib, True)
                 if why and why.startswith("unchecked"):
                     warnings.append(f"{r.id}: {e}: {why}")
                 elif why:
                     bad("V6", r, f"evidence {e}: {why}")
+        if t == "finding" and r["state"] != "removed" and held_under(r) and r["evidence"] and not outside_forms(cfg, r["evidence"]):
+            warnings.append(f"{r.id}: carries an exception, and its items are of [evidence] forms alone: `flow set {r.id} exception none` removes it")
         if t == "finding" and r["state"] != "removed":  # a badge is a claim: a dated note of the body names the tag and holds its evidence
             for tag in r["tags"] or []:
                 if str(tag).startswith(BADGE_PREFIX) and not any(re.search(re.escape(str(tag)) + r"(?![\w-])", n) for n in dated_notes(r.body)):
@@ -2043,7 +2105,8 @@ def validate(cfg, recs, today):
     if ranks and sorted(ranks) != list(range(1, len(ranks) + 1)):
         problems.append({"code": "V14", "id": None, "path": None, "msg": f"ranks are not 1..n: {sorted(ranks)}"})
     coverage["resolvers"] = {}
-    for form in (f for f in cfg.forms if f in cfg.resolvers):  # each form asked of a resolver: the route that answered, or why none did
+    for form in (f for f in (*cfg.forms, *(f for f in cfg.resolvers if f not in cfg.forms)) if f in cfg.resolvers
+                 and (f in cfg.forms or ("resolver", f) in cache)):  # each form asked of a resolver: the route that answered, or why none did
         cmd, route = cfg.resolvers[form]
         st = cache.get(("resolver", form)) or {}
         coverage["resolvers"][form] = (f"unchecked ({route})" if not cmd else f"unchecked (did not answer: {st['error']}; {route})" if st.get("error")
@@ -2177,7 +2240,8 @@ def render_index(cfg, recs):
 
     if cfg.has("finding"):
         fnd = sorted((r for r in R if r.type == "finding" and r["state"] != "removed"), key=lambda r: r.id, reverse=True)[:cfg.recent_findings]
-        section("Recent findings", [_line(r, stat(r) + (f", {r['value']}" if r["value"] else "")) for r in by_value(cfg, recs, fnd)])
+        section("Recent findings", [_line(r, stat(r) + (f", {r['value']}" if r["value"] else "")) + (f" — exception: {r['exception']}" if r["exception"] else "")
+                                    for r in by_value(cfg, recs, fnd)])
 
     if cfg.has("question"):
         settled = [r for r in R if r.type == "question" and (r["state"] in ("wrong", "impossible")
@@ -2410,7 +2474,9 @@ def compose_parts(recs, ids):
 
 def cmd_finding(cfg, recs, a, today):
     """The one mint of a finding, whatever produced it; --answers names the question it settles, which closes answered.
-    --compose makes it a composite: the parts are added to its references and their evidence, each item once, to its own."""
+    --compose makes it a composite: the parts are added to its references and their evidence, each item once, to its own.
+    --exception NOTE lets its items be of any form the flow knows; without it every item's form is one of [evidence] forms."""
+    exception = check_exception(a.exception) if a.exception is not None else None
     common = mint_common(cfg, recs, a)
     q = answerable(recs, a.answers) if a.answers else None
     parts = compose_parts(recs, a.compose) if a.compose else []
@@ -2422,8 +2488,14 @@ def cmd_finding(cfg, recs, a, today):
     taken = set(items)  # an --evidence item a part holds is not repeated and not refused; one given twice is, by resolve_items
     items += [e for e in a.evidence or [] if e not in taken]
     common["references"] += [p.id for p in parts if p.id not in common["references"]]
-    resolve_items(cfg, items)
-    f = new_record(cfg, "finding", {"title": a.title, "summary": a.summary, "evidence": items, "value": a.value, **common}, read_body(a.body), today)
+    if exception is None:
+        for p in parts:
+            if outside_forms(cfg, p["evidence"]):
+                raise Refused(f"{p.id}'s evidence holds {outside_forms(cfg, p['evidence'])[0]}, of a form outside [evidence] forms "
+                              f"({', '.join(cfg.forms)}): a composite of it carries an exception too, `--exception NOTE`, on a person's direction")
+    resolve_items(cfg, items, exception=exception is not None)
+    f = new_record(cfg, "finding", {"title": a.title, "summary": a.summary, "evidence": items, "value": a.value, "exception": exception, **common},
+                   read_body(a.body), today)
     ideas = mirror_add(cfg, recs, f, f["references"])
     if q is None:
         return [f], ideas
@@ -2463,14 +2535,15 @@ def cmd_evidence(cfg, recs, a, today):
         raise Refused("flow evidence takes one of the items to add, --replace OLD NEW or --retire OLD --reason R")
     if a.reason is not None and a.retire is None:
         raise Refused("--reason goes with --retire")
+    under = f["exception"] is not None
     if a.evidence:
-        resolve_items(cfg, a.evidence, have=held)
+        resolve_items(cfg, a.evidence, have=held, exception=under)
         f.fm["evidence"] = held + list(a.evidence)
     else:
         old, new = a.replace if a.replace is not None else (a.retire, None)
         at = item_place(f.id, held, old)
         if new is not None:
-            resolve_items(cfg, [new], have=held)
+            resolve_items(cfg, [new], have=held, exception=under)
             f.fm["evidence"] = held[:at] + [new] + held[at + 1:]
             append_note(f, today, swap_note([(old, new)]))
         else:
@@ -2481,6 +2554,7 @@ def cmd_evidence(cfg, recs, a, today):
                 raise Refused(f"evidence {old} is {f.id}'s only item, and a finding with none fails V6: --replace it")
             f.fm["evidence"] = left
             append_note(f, today, f"evidence `{old}` retired: {a.reason.strip()}")
+    lift_exception(cfg, f, today)
     save(cfg, f)
     return [], [f]
 
@@ -2583,9 +2657,17 @@ def write_swapped(cfg, recs, held, swaps, today):
     for i, done in swaps.items():
         recs[i].fm["evidence"] = held[i]
         append_note(recs[i], today, swap_note(done))
+        lift_exception(cfg, recs[i], today)
         changed.append(recs[i])
     write_together(cfg, changed)
     return changed
+
+
+def ask_rows(cfg, recs, rows):
+    """`ask_once` over the new items of a bulk run's rows, [(finding's id, item)]: an item of a finding under an exception is
+    asked whatever its form."""
+    under = lambda i: i in recs and recs[i].type == "finding" and recs[i]["exception"] is not None
+    return ask_once(cfg, [e for i, e in rows if not under(i)], [e for i, e in rows if under(i)])
 
 
 def batch_evidence(cfg, recs, source, today):
@@ -2595,12 +2677,12 @@ def batch_evidence(cfg, recs, source, today):
     `added` the items: nothing is written where `refused` is not empty."""
     good, bad = file_rows(source, evidence_row)
     refused = [{"row": n, "id": row_said(line, "id"), "msg": msg} for n, line, msg in bad]
-    asked = ask_once(cfg, [e for _, (_, items) in good for e in items])
+    asked = ask_rows(cfg, recs, [(ident, e) for _, (ident, items) in good for e in items])
     added = {}
     for n, (ident, items) in good:
         try:
             f = standing_evidence(recs, ident)
-            resolve_items(cfg, items, have=list(f["evidence"] or []) + added.get(ident, []), asked=asked)
+            resolve_items(cfg, items, have=list(f["evidence"] or []) + added.get(ident, []), asked=asked, exception=f["exception"] is not None)
             added.setdefault(ident, []).extend(items)
         except Refused as e:
             refused.append({"row": n, "id": ident, "msg": str(e)})
@@ -2609,6 +2691,7 @@ def batch_evidence(cfg, recs, source, today):
     changed = []
     for i, items in added.items():
         recs[i].fm["evidence"] = list(recs[i]["evidence"] or []) + items
+        lift_exception(cfg, recs[i], today)
         changed.append(recs[i])
     write_together(cfg, changed)
     return {"written": len(good), "added": sum(map(len, added.values())), "refused": [], "changed": changed}
@@ -2620,14 +2703,14 @@ def batch_replace(cfg, recs, source, today):
     written with one note naming its swaps.  Returns the answer's fields, `written` the rows and `replaced` the items."""
     good, bad = file_rows(source, replace_row)
     refused = [{"row": n, "id": row_said(line, "id"), "msg": msg} for n, line, msg in bad]
-    asked = ask_once(cfg, [new for _, (_, _, new) in good])
+    asked = ask_rows(cfg, recs, [(ident, new) for _, (ident, _, new) in good])
     held, swaps = {}, {}
     for n, (ident, old, new) in good:
         try:
             f = standing_evidence(recs, ident)
             items = held.get(ident, list(f["evidence"] or []))
             at = item_place(ident, items, old)
-            resolve_items(cfg, [new], have=items, asked=asked)
+            resolve_items(cfg, [new], have=items, asked=asked, exception=f["exception"] is not None)
             held[ident] = items[:at] + [new] + items[at + 1:]
             swaps.setdefault(ident, []).append((old, new))
         except Refused as e:
@@ -2712,7 +2795,7 @@ def batch_move(cfg, recs, given, source, today):
     if not matched and not refused:
         refused = [bad_pair(n, old, new, "no item of a standing finding is under OLD, and no other pair of the run matches one")
                    for _, n, old, new in pairs.values()]
-    asked = ask_once(cfg, [new for _, hits in moves.values() for _, new in hits])
+    asked = ask_rows(cfg, recs, [(i, new) for i, (_, hits) in moves.items() for _, new in hits])
     held, swaps, unchecked = {}, {}, []
     for i, (items, hits) in moves.items():
         after = list(items)
@@ -2720,7 +2803,7 @@ def batch_move(cfg, recs, given, source, today):
             after[at] = new
         times = Counter(map(str, after))
         for at, new in hits:
-            why = "the finding would hold it twice" if times[new] > 1 else resolve_evidence(cfg, new, *asked)
+            why = "the finding would hold it twice" if times[new] > 1 else resolve_evidence(cfg, new, *asked, exception=recs[i]["exception"] is not None)
             if why and why.startswith("unchecked"):
                 unchecked.append(why)
             elif why:
@@ -3304,7 +3387,8 @@ def cmd_checked(cfg, recs, a, today):
 
 # The fields a record's prose owner may change at any time, through the CLI rather than by hand: which record types
 # carry each.  State, the links and rank stay with their transitions.
-SETTABLE = {"title": TYPES, "summary": TYPES, "size": ("question", "task"), "value": (*CARDS, "finding"), "due": ("task",), "after": ("task",)}
+SETTABLE = {"title": TYPES, "summary": TYPES, "size": ("question", "task"), "value": (*CARDS, "finding"), "due": ("task",), "after": ("task",),
+            "exception": ("finding",)}
 # the way a field `set` no longer takes goes now
 SET_GONE = {**dict.fromkeys(BODY_FIELDS, "its words go in the body: `flow note ID --body FILE`"),
             **dict.fromkeys(("derived_from", "references", "parent", "requires", "depends_on", "question"), "`flow ref ID +X -Y` changes the references"),
@@ -3338,6 +3422,13 @@ def apply_set(cfg, r, field, text, note, to_summary, today, skip_standing=False)
         if v not in (*cfg.values, "none"):
             raise Refused(f"value takes one of {', '.join(cfg.values)} or none")
         value = None if v == "none" else v
+    elif field == "exception":
+        if r["state"] != "standing":
+            raise Refused(f"{r.id} is {r['state']}: its evidence is history, kept as it was, and carries no exception")
+        value = None if v == "none" else check_exception(v)
+        if value is None and outside_forms(cfg, r["evidence"]):
+            raise Refused(f"{r.id} holds {outside_forms(cfg, r['evidence'])[0]}, an item of a form outside [evidence] forms ({', '.join(cfg.forms)}): "
+                          "its exception stays while it does; `flow evidence` replaces or retires the item, and the exception goes with the last one")
     elif field == "due":
         value = None if v == "none" else check_due(v)
     elif field == "after":
@@ -3370,9 +3461,14 @@ def apply_set(cfg, r, field, text, note, to_summary, today, skip_standing=False)
     elif field == "title" and value != old:
         # the title says what the card is: what it read before stays in the body, dated, with the words for the change
         append_note(r, today, f"title set; it read: {code_span(old)}" + (f". {note.strip()}" if note else ""))
+    elif field == "exception" and old is not None and value != old:  # what the exception read stays in the body, dated
+        append_note(r, today, ("exception removed" if value is None else "exception reworded") + f"; it read: {code_span(old)}"
+                    + (f". {note.strip()}" if note else ""))
     elif note:
         append_note(r, today, f"{field} set: {note.strip()}")
     r.fm[field] = value
+    if field == "exception" and value is None:  # the attribute is absent where there is none
+        r.fm.pop("exception")
     if r.type in OPTIONAL and field in OPTIONAL[r.type]:  # a field the record lacked is written in its place in the kind's order
         r.fm = {**{k: r.fm[k] for k in SCHEMA[r.type] if k in r.fm}, **{k: v for k, v in r.fm.items() if k not in SCHEMA[r.type]}}
     return True
@@ -3712,6 +3808,8 @@ def cmd_find(cfg, recs, a, today):
         if a.id_ and r.id not in a.id_:
             continue
         if a.form and (r.type != "finding" or not set(a.form) <= set(forms_of(r)) or (a.only and set(a.form) != set(forms_of(r)))):
+            continue
+        if a.exception and (r.type != "finding" or r["exception"] is None):
             continue
         if a.tag and a.tag not in (r["tags"] or []):
             continue
@@ -4229,6 +4327,8 @@ def show_text(cfg, recs, r, today):
     lines = [f"{rel(cfg, r.path)}", render(r.fm, r.body).rstrip("\n"), ""]
     if standing_line(cfg, recs, r, today):
         lines += [standing_line(cfg, recs, r, today), ""]
+    if isinstance(r["exception"], str) and r["state"] != "removed":
+        lines += [f"exception: {r['exception']}", ""]
     lines.append("links:")
     for f, vals in links(r, recs).items():
         for v in vals:
@@ -8432,7 +8532,7 @@ def _selftest():
                    and recs["finding-0001"]["evidence"] == ["stated:papers/alpha.md#Theorem 2.1", "statistical:probes/p.py", "formal:Lib/Foo.lean#lemma_L",
                                                             "reference:papers/alpha.md#section-2"]
                    and recs["finding-0001"]["tags"] == ["refuted"] and not {"status", "paper"} & set(recs["finding-0001"].fm)
-                   and list(recs["finding-0001"].fm) == [k for k in SCHEMA["finding"] if k != "value"])
+                   and list(recs["finding-0001"].fm) == [k for k in SCHEMA["finding"] if k not in OPTIONAL["finding"]])
             # the hand's part: the bindings and the file, the open question's answer cleared, and the direction minted; two of that name
             # leave the choice to the hand, one lets a second --fix name its id in serves
             (r2 / "flow.toml").write_text(toml0, encoding="utf-8")
@@ -9060,6 +9160,140 @@ def _selftest():
         say(["remove", f2, "--reason", "planted: the badge's finding is dropped"])
         rc, pl = say(["check"])
         expect("a removed finding is not warned of", rc == 0 and not any(w.startswith(f"{f2}:") for w in pl["warnings"]))
+    # a finding's exception: items of a form outside [evidence] forms, on a person's direction
+    with tempfile.TemporaryDirectory() as t11:
+        r11 = Path(t11)
+        do_init(r11, build_parser().parse_args(["init", "--log", "LOG.md"]))
+        tm11 = (r11 / "flow.toml").read_text(encoding="utf-8")
+        narrowed = tm11.replace('forms = ["formal", "statistical", "peer-reviewed", "stated", "reference"]', 'forms = ["statistical", "reference"]')
+        assert narrowed != tm11
+        (r11 / "flow.toml").write_text(narrowed + f'\n[evidence.resolvers]\nbenchmark = [{json.dumps(sys.executable)}, "bres.py"]\n', encoding="utf-8")
+        (r11 / "bres.py").write_text('import json, sys\nreq = json.load(sys.stdin)\nprint(json.dumps({"protocol": 1, "items": {t: {"ok": True} if t.startswith("run-") '
+                                     'else {"ok": False, "why": "no such run"} for t in req["items"]}}))\n', encoding="utf-8")
+        (r11 / "papers").mkdir()
+        (r11 / "papers" / "note.md").write_text("# Note\n\n## Row counts\n\nSix rows.\n", encoding="utf-8")
+        c11 = Config(r11)
+        say = lambda argv, day=today: dispatched(c11, argv, today=day, as_json=True, quiet=True)
+        ref11, stated11, bench11 = "reference:https://example.org/a", "stated:papers/note.md#row-counts", "benchmark:run-1"
+        why = "On the person's direction of 2026-12-01: the project holds no accepted-form evidence of it yet; a proof would give it some."
+        rc, pl = say(["finding", "Six rows", "--evidence", ref11, stated11])
+        expect("an item of a form outside [evidence] forms is refused at the mint, the refusal naming the accepted forms and `--exception`",
+               rc == 1 and "form 'stated' is not one [evidence] forms lists (statistical, reference)" in pl["problems"][0]["msg"] and "--exception NOTE" in pl["problems"][0]["msg"])
+        for bad_note, word in (("", "never empty"), ("   ", "never empty"), ("one\ntwo", "one line")):
+            rc, pl = say(["finding", "Six rows", "--evidence", stated11, "--exception", bad_note])
+            expect(f"an exception note {bad_note!r} is refused", rc == 1 and word in pl["problems"][0]["msg"])
+        rc, pl = say(["finding", "Six rows", "--evidence", "invented:x", "--exception", why])
+        expect("a form the flow does not know is refused under an exception too, the forms it knows named",
+               rc == 1 and "form 'invented' is not one the flow knows (formal, statistical, peer-reviewed, stated, reference, benchmark)" in pl["problems"][0]["msg"] and "[evidence.resolvers]" in pl["problems"][0]["msg"])
+        rc, pl = say(["finding", "Six runs", "--evidence", "benchmark:nope", "--exception", why])
+        expect("a form bound under [evidence.resolvers] is resolved as it is today under an exception: the resolver's refusal stands",
+               rc == 1 and "no such run" in pl["problems"][0]["msg"])
+        rc, pl = say(["finding", "Six rows", "--evidence", ref11, stated11, bench11, "--exception", why])
+        e1 = pl["created"][0]
+        rec11 = load_all(c11)[e1]
+        keys11 = list(rec11.fm)
+        expect("with --exception a finding takes items of any form the flow knows, each resolved as it is, and carries the note after its references",
+               rc == 0 and rec11["exception"] == why and keys11[keys11.index("references") + 1] == "exception" and "value" not in rec11.fm)
+        rc, pl = say(["finding", "Two rows", "--evidence", "stated:papers/note.md#nowhere", "--exception", why])
+        expect("an item under an exception that does not resolve is refused as before", rc == 1 and "nowhere" in pl["problems"][0]["msg"])
+        plain = say(["finding", "Plain", "--evidence", "reference:https://example.org/p"])[1]["created"][0]
+        rc, pl = say(["check"])
+        txt = text_of(c11, ["check"])
+        expect("check passes the standing finding whose outside items an exception covers, and counts it in its green line",
+               rc == 0 and not pl["problems"] and not pl["warnings"] and pl["coverage"]["exceptions"] == 1 and "evidence forms statistical, reference, 1 exception;" in txt)
+        # planted: the exception gone from a finding that holds an item outside the forms
+        rec11 = load_all(c11)[e1]
+        saved11 = dict(rec11.fm)
+        rec11.fm.pop("exception")
+        rec11.path.write_text(render(rec11.fm, rec11.body), encoding="utf-8")
+        rc, pl = say(["check"])
+        expect("planted: a finding with an item outside [evidence] forms and no exception fails V6, once for each such item",
+               rc == 1 and len([x for x in pl["problems"] if x["code"] == "V6" and x["id"] == e1 and "carries no exception" in x["msg"]]) == 2
+               and pl["coverage"]["exceptions"] == 0)
+        rc, pl = say(["set", e1, "exception", why])
+        expect("flow set sets the exception on a standing finding, in its place, and the check is green again",
+               rc == 0 and load_all(c11)[e1]["exception"] == why and say(["check"])[0] == 0)
+        again = "Reworded on the person's direction of 2026-12-02: the benchmark's run is the proof meanwhile."
+        rc, pl = say(["set", e1, "exception", again])
+        body11 = load_all(c11)[e1].body
+        expect("flow set rewords it, the old words kept in a dated note", rc == 0 and load_all(c11)[e1]["exception"] == again and f"{today} — exception reworded; it read: " in body11 and why in body11)
+        rc, pl = say(["set", e1, "exception", "none"])
+        expect("set exception none is refused while an item is outside [evidence] forms, naming the item and the forms",
+               rc == 1 and "stated:papers/note.md#row-counts" in pl["problems"][0]["msg"] and "statistical, reference" in pl["problems"][0]["msg"] and load_all(c11)[e1]["exception"] == again)
+        rc, pl = say(["set", e1, "exception", ""])
+        expect("set exception with no words is refused", rc == 1 and "never empty" in pl["problems"][0]["msg"])
+        # show, find, the index and the dashboard's face carry the note
+        expect("flow show prints the note", again in text_of(c11, ["show", e1]))
+        found = text_of(c11, ["find", "--exception"])
+        expect("find --exception lists the findings that carry one, each with its note, and no other",
+               e1 in found and plain not in found and f"  exception: {again}" in found and "1 record(s)" in found)
+        expect("the index's line of the finding carries the note", f"exception: {again}" in c11.index.read_text(encoding="utf-8"))
+        card11 = [x for x in say(["find", "--exception"])[1]["records"]][0]
+        expect("the dashboard's face of the finding says the exception on a line of its own", {"label": "exception", "text": again} in card11["lines"])
+        # item 6: what leaves the finding with accepted forms alone takes the attribute with it
+        rc, pl = say(["evidence", e1, "--retire", stated11, "--reason", "the document went"])
+        expect("retiring an outside item leaves the exception, the other outside item still held",
+               rc == 0 and load_all(c11)[e1]["exception"] == again and "exceptions_removed" not in pl)
+        txt = text_of(c11, ["evidence", e1, "--replace", bench11, "reference:https://example.org/b"])
+        recs11 = load_all(c11)
+        expect("replacing the last outside item removes the exception, says so, and leaves a dated note of what it read",
+               "exception" not in recs11[e1].fm and f"removed the exception of {e1}" in txt and f"  it read: {again}" in txt
+               and f"{today} — exception removed, the items being of accepted forms alone; it read: " in recs11[e1].body and again in recs11[e1].body
+               and say(["check"])[0] == 0)
+        expect("the check's closing line counts no exception where there is none, and reads as it did",
+               "evidence forms statistical, reference; resolver" in text_of(c11, ["check"]) and not any("exception" in ln for ln in text_of(c11, ["check"]).splitlines() if ln.startswith("flow check:")))
+        # an outside item is refused without an exception, on `flow evidence` too, and taken with one
+        rc, pl = say(["evidence", e1, stated11])
+        expect("flow evidence refuses an outside item on a finding with no exception, naming `--exception`", rc == 1 and "--exception NOTE" in pl["problems"][0]["msg"])
+        say(["set", e1, "exception", why])
+        rc, pl = say(["check"])
+        expect("an exception on a finding of accepted forms alone is warned of, and fails nothing",
+               rc == 0 and any(w.startswith(f"{e1}: carries an exception, and its items are of [evidence] forms alone") for w in pl["warnings"]))
+        rc, pl = say(["evidence", e1, stated11])
+        expect("flow evidence adds an outside item to a finding that carries an exception, and the exception stays",
+               rc == 0 and load_all(c11)[e1]["exception"] == why and say(["check"])[0] == 0)
+        rc, pl = say(["evidence", e1, "--retire", stated11, "--reason", "gone"])
+        expect("retiring the last outside item removes the exception", rc == 0 and pl["exceptions_removed"] == [{"id": e1, "exception": why}] and "exception" not in load_all(c11)[e1].fm)
+        # the bulk forms: a row never carries an exception, the finding's own is read
+        rows11 = r11 / "rows.jsonl"
+        rows11.write_text(json.dumps({"id": e1, "evidence": [stated11]}) + "\n", encoding="utf-8")
+        rc, pl = say(["evidence", "--from", str(rows11)])
+        expect("evidence --from refuses an outside item on a finding with no exception, the refusal naming `--exception`",
+               rc == 1 and pl["written"] == 0 and "--exception NOTE" in pl["refused"][0]["msg"])
+        say(["set", e1, "exception", why])
+        rc, pl = say(["evidence", "--from", str(rows11)])
+        expect("evidence --from takes it where the finding carries an exception", rc == 0 and pl["written"] == 1 and load_all(c11)[e1]["exception"] == why)
+        rows11.write_text(json.dumps({"id": e1, "old": stated11, "new": "reference:https://example.org/c"}) + "\n", encoding="utf-8")
+        txt = text_of(c11, ["evidence", "--replace-from", str(rows11)])
+        expect("evidence --replace-from that leaves accepted forms alone removes the exception and says so, the note kept",
+               "exception" not in load_all(c11)[e1].fm and f"removed the exception of {e1}" in txt and f"exception removed, the items being of accepted forms alone; it read: " in load_all(c11)[e1].body)
+        # set --from
+        say(["set", e1, "exception", why])
+        rows11.write_text(json.dumps({"id": plain, "field": "exception", "value": why}) + "\n" + json.dumps({"id": e1, "field": "exception", "value": "none"}) + "\n", encoding="utf-8")
+        rc, pl = say(["set", "--from", str(rows11)])
+        expect("set --from takes the field: it sets one, and `none` clears a finding of accepted forms alone", rc == 0 and pl["written"] == 2
+               and load_all(c11)[plain]["exception"] == why and "exception" not in load_all(c11)[e1].fm)
+        say(["set", plain, "exception", "none"])
+        # a composite
+        o1 = say(["finding", "Outside one", "--evidence", stated11, "--exception", why])[1]["created"][0]
+        o2 = say(["finding", "Outside two", "--evidence", bench11, "--exception", why])[1]["created"][0]
+        rc, pl = say(["finding", "Both", "--compose", o1, o2])
+        expect("a composite whose parts' evidence holds an item outside [evidence] forms is refused without --exception, naming the part and the item",
+               rc == 1 and o1 in pl["problems"][0]["msg"] and stated11 in pl["problems"][0]["msg"] and "--exception NOTE" in pl["problems"][0]["msg"])
+        rc, pl = say(["finding", "Both", "--compose", o1, o2, "--exception", why])
+        expect("--compose with --exception takes them", rc == 0 and load_all(c11)[pl["created"][0]]["evidence"] == [stated11, bench11])
+        rc, pl = say(["finding", "Both and a plain one", "--compose", plain, o2, "--exception", why])
+        expect("a composite of parts of accepted forms and one outside needs and takes the exception too", rc == 0)
+        # planted: a note the check cannot read
+        rec11 = load_all(c11)[o1]
+        rec11.fm["exception"] = ""
+        rec11.path.write_text(render(rec11.fm, rec11.body), encoding="utf-8")
+        rc, pl = say(["check"])
+        expect("planted: an empty exception fails V3", rc == 1 and any(x["code"] == "V3" and x["id"] == o1 and "exception is a note" in x["msg"] for x in pl["problems"]))
+        rec11.fm["exception"] = why
+        rec11.path.write_text(render(rec11.fm, rec11.body), encoding="utf-8")
+        rc, pl = say(["doctor"])
+        expect("the doctor skips a finding's exception as it skips a value: a tree with and without it is clean", rc == 0 and say(["check"])[0] == 0)
     # the card's face: `place` and `lines` from one function, `flow table`, and the manifest's `card`, `home` and routes
     with tempfile.TemporaryDirectory() as t9:
         r9 = Path(t9)
@@ -10318,6 +10552,8 @@ def build_parser():
     p.add_argument("--compose", action="extend", nargs="+", metavar="ID", help="a composite of two standing findings or more: each is added to its references, "
                    "their evidence items, once each, in their order, to its own, and --evidence items follow")
     p.add_argument("--answers", metavar="Q", help="the open question it settles, which closes answered")
+    p.add_argument("--exception", metavar="NOTE", help="on a person's direction alone: lets its items be of any form the flow knows, beside the ones `[evidence] forms` lists; "
+                   "NOTE, one paragraph, says whose direction it is, the day, and why this finding has no evidence of an accepted form")
     p.add_argument("--value", help="what it gives toward the open goals and the directions after them, one of `[card] values`; judged at the mint, never required, "
                    "set later by `flow set ID value V --note WHY`")
     mint("goal", "the owner's goal: the title names the outcome, the body what reached means and how far out it lies")
@@ -10399,6 +10635,7 @@ def build_parser():
     p.add_argument("--by-value", action="store_true", help="with --type finding: the findings in the order of their value, highest first, then the records naming each in `references`, "
                    "then newest first, the findings not judged last")
     p.add_argument("--form", action="append", help="a finding's evidence form; repeatable, a finding listed when it carries every one given")
+    p.add_argument("--exception", action="store_true", help="the findings that carry an exception, each with its note on the line after it")
     p.add_argument("--only", action="store_true", help="with --form: the findings whose evidence carries those forms and no other")
     p.add_argument("--refers", metavar="ID|PATH", help="the records naming ID or PATH by a link, an evidence item, a source that is a path or a body link")
     p.add_argument("--deep", action="store_true", help="with --refers: the records naming those, and so on, with no bound")
@@ -10545,7 +10782,7 @@ def card_lines(cfg, recs, r, today):
     """What a card says beside its summary, as `{"label", "text"}`, only the ones that hold something, in this order: `waits`
     (each item of a block that holds today, a record by its title, a date and words as written, then the reason), `parked`
     (the reason), `due`, `for` (a task's questions), `serves` (a question's goals and directions), `answered by`, `answers`
-    (the questions a finding settles), `evidence` (a finding's forms), `fresh` (an open idea that produced nothing) or
+    (the questions a finding settles), `evidence` (a finding's forms), `exception` (its note, where it carries one), `fresh` (an open idea that produced nothing) or
     `produced`, `served by` (the open questions a goal or a direction has).  A record is named by its title."""
     out = []
 
@@ -10577,6 +10814,7 @@ def card_lines(cfg, recs, r, today):
     if r.type == "finding":
         add("answers", titles(recs, sorted(x.id for x in recs.values() if x.type == "question" and x["answered_by"] == r.id)))
         add("evidence", ", ".join(forms_of(r)) if r["state"] != "removed" else "")
+        add("exception", r["exception"] if r["state"] != "removed" and isinstance(r["exception"], str) else "")
     if r.type == "idea":
         made = consumed_list(r)
         if made:
@@ -10980,6 +11218,7 @@ def _dispatch(cfg, a, today, as_json, quiet):
                 {"written": 0, "added" if a.from_file is not None else "replaced": 0, "refused": []}
             out.update(keys)  # on every path, a refusal of the whole file's too
             _JOURNAL.clear()
+            _LIFTED.clear()
             try:
                 res = batch_move(cfg, recs, a.move, a.move_from, today) if moving \
                     else batch_evidence(cfg, recs, a.from_file, today) if a.from_file is not None \
@@ -10993,6 +11232,7 @@ def _dispatch(cfg, a, today, as_json, quiet):
             out.update({k: res[k] for k in keys})
             out["changed"] = [r.id for r in res["changed"]]
             out["records"] = [summary_of(cfg, r, recs, today) for r in res["changed"]]
+            out["exceptions_removed"] = [{"id": i, "exception": e} for i, e in _LIFTED] if not res["refused"] else []
             if res["refused"]:
                 out["ok"] = False
             run = next((f"{flag} {source}" for flag, source in (("--from", a.from_file), ("--replace-from", a.replace_from), ("--move-from", a.move_from))
@@ -11011,6 +11251,9 @@ def _dispatch(cfg, a, today, as_json, quiet):
                 emit(f"flow evidence {run}: {res['written']} row(s) written, 0 refused; {done} {len(res['changed'])} record(s){refreshed}")
                 for r in res["changed"]:
                     emit(f"changed {r.id} ({changed_words(cfg, recs, r, today)}; {rel(cfg, r.path)}){dash_title(recs, r.id)}")
+            for i, e in (_LIFTED if not res["refused"] else []):
+                emit(f"removed the exception of {i} (its items are of accepted forms alone){dash_title(recs, i)}")
+                emit(f"  it read: {e}")
             if moving:
                 named = [(x["old"], x["new"]) for x in res["refused"] if "id" not in x]  # a pair its refusal's line already names
                 for x in res["unmatched"]:
@@ -11029,6 +11272,7 @@ def _dispatch(cfg, a, today, as_json, quiet):
             _RETURNED.clear()
             _RETURNED_BY.clear()
             _UNTAGGED.clear()
+            _LIFTED.clear()
             before = {i: json.dumps([r.fm.get(k) for k in NOTICED], sort_keys=True, default=str) for i, r in recs.items()}
             try:
                 created, changed = TRANSITIONS[a.cmd](cfg, recs, a, today)
@@ -11100,6 +11344,11 @@ def _dispatch(cfg, a, today, as_json, quiet):
             out["reranked"] = [{"id": i, "from": f, "to": n} for i, f, n in _RERANKED]
             for i, f, n in _RERANKED:
                 emit(f"re-ranked {i} ({f} → {n}){dash_title(recs, i)}")
+            if _LIFTED:  # an evidence change left a finding with items of accepted forms alone: its exception goes, its words kept in a dated note
+                out["exceptions_removed"] = [{"id": i, "exception": e} for i, e in _LIFTED]
+                for i, e in _LIFTED:
+                    emit(f"removed the exception of {i} (its items are of accepted forms alone){dash_title(recs, i)}")
+                    emit(f"  it read: {e}")
             if (a.cmd in ("answer", "impossible") or (a.cmd == "finding" and a.answers)) and changed:  # the question is changed[0], ideas after it
                 emit(f"closed {changed[0].id} ({changed[0]['state']}){dash_title(recs, changed[0].id)}")
                 emit(f"  by {with_title(recs, changed[0]['answered_by'])}")
@@ -11120,6 +11369,8 @@ def _dispatch(cfg, a, today, as_json, quiet):
             for rec, r in zip(out["records"], hits):
                 rec.update(sigs.get(r.id, {}))
                 emit(f"{r.id} | {row_state(cfg, recs, r, today)} | {r['title']}")
+                if a.exception:
+                    emit(f"  exception: {r['exception']}")
                 for ln in signal_lines(sigs[r.id]) if a.signals else []:
                     emit(ln)
             emit(f"{len(hits)} record(s)")
@@ -11338,8 +11589,9 @@ def _dispatch(cfg, a, today, as_json, quiet):
                 emit(f"{p['path'] or p['id'] or '-'}: {p['code']} {p['msg']}")
             for w in warnings:
                 emit(f"warning: {w}")
+            counted = f", {cov['exceptions']} exception{'' if cov['exceptions'] == 1 else 's'}" if cov["exceptions"] else ""  # none counted, none said
             emit(f"flow check: {len(recs)} records of the kinds {', '.join(cov['kinds'])}; {len(problems)} problem(s), {len(warnings)} warning(s); "
-                 + (f"evidence forms {', '.join(cov['forms'])}; resolver{'s' if len(cov['resolvers']) > 1 else ''} {', '.join(f'{f} {w}' for f, w in cov['resolvers'].items()) or 'none asked'}; "
+                 + (f"evidence forms {', '.join(cov['forms'])}{counted}; resolver{'s' if len(cov['resolvers']) > 1 else ''} {', '.join(f'{f} {w}' for f, w in cov['resolvers'].items()) or 'none asked'}; "
                     f"probe evidence {f'via {cfg.probes}' if cov['probes'] else f'unchecked (register {cfg.probes} not found)' if cfg.probes else 'unchecked (no register bound)'}; " if cfg.has("finding") else "")
                  + f"reflow via {cov['reflow']}; markdownlint {'present' if cov['markdownlint'] else 'ABSENT'}")
             lc = cov["library"]
