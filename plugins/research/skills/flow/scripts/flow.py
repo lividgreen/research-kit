@@ -911,6 +911,8 @@ _MDLINT_ROOT_CONFIGS = (".markdownlint.jsonc", ".markdownlint.json", ".markdownl
 
 _MDLINT_TEMP = [None]
 _MDLINT_SAID = set()  # what mdlint_cmd said on the standard error already, once to a run
+_MDLINT_STATS = [0, 0.0]  # the times a run started the linter, and the seconds spent in it: the selftest prints both
+_MDLINT_STANDIN = [False]  # the selftest's: a linter that starts no process and reports no violation, so the cases that do not test linting spend nothing on it
 
 
 def mdlint_builtin(cfg):
@@ -944,6 +946,8 @@ def mdlint_cmd(cfg):
     holds a `.markdownlint-cli2.*` file and none of the plain `.markdownlint.*` ones, with no bound configuration, is linted
     by `markdownlint-cli2` where it is installed, which reads that file; otherwise `markdownlint` runs with the flow's built-in
     rules, and one line on the standard error says the file is not read by it."""
+    if _MDLINT_STANDIN[0]:
+        return ["standin-markdownlint"]
     exe = shutil.which("markdownlint")  # the path itself, so a Windows `markdownlint.cmd` runs too
     bound = bool(cfg.mdlint_config and (cfg.root / cfg.mdlint_config).is_file())
     has = lambda names: [c for c in names if (cfg.root / c).is_file()]
@@ -970,12 +974,24 @@ def mdlint_cmd(cfg):
     return cmd
 
 
+def mdlint_run(cfg, cmd, paths):
+    """One start of the linter over `paths`, counted and timed in _MDLINT_STATS."""
+    began = time.monotonic()
+    _MDLINT_STATS[0] += 1
+    try:
+        return subprocess.run(cmd + [str(p) for p in paths], capture_output=True, text=True, cwd=cfg.root)
+    finally:
+        _MDLINT_STATS[1] += time.monotonic() - began
+
+
 def mdlint(cfg, path):
     cmd = mdlint_cmd(cfg)
     if not cmd:
         return None
+    if _MDLINT_STANDIN[0]:
+        return Counter(), ""
     try:
-        r = subprocess.run(cmd + [str(path)], capture_output=True, text=True, cwd=cfg.root)
+        r = mdlint_run(cfg, cmd, [path])
     except OSError:  # on PATH and yet not runnable: as absent
         return None
     finally:
@@ -1000,6 +1016,8 @@ def mdlint_many(cfg, paths, chunk=20000, unread=None):
     if not cmd:
         return None
     found = {p: (Counter(), []) for p in paths}
+    if _MDLINT_STANDIN[0]:
+        return found
     groups, size = [[]], 0
     for p in paths:
         if groups[-1] and size + len(str(p)) + 1 > chunk:
@@ -1010,7 +1028,7 @@ def mdlint_many(cfg, paths, chunk=20000, unread=None):
     try:
         for group in groups:
             try:
-                r = subprocess.run(cmd + [str(p) for p in group], capture_output=True, text=True, cwd=cfg.root)
+                r = mdlint_run(cfg, cmd, group)
             except OSError:
                 return None
             named = stray = False
@@ -1068,6 +1086,12 @@ def record_text(cfg, rec, reflow=True):
     return render(rec.fm, rec.body)
 
 
+def save_many(cfg, recs):
+    """The records a transition changed, written as one: markdownlint once over them before and once after, and each record
+    refused for a code of its own that rose, as when it was written alone (a violation moved from one record to another is new)."""
+    write_linted(cfg, {r.path: record_text(cfg, r) for r in recs}, apart=True)
+
+
 def write_record(cfg, rec, reflow=True):
     """Write `rec` to its path: reflow the body, then refuse (and revert) on a NEW markdownlint code."""
     write_linted(cfg, {rec.path: record_text(cfg, rec, reflow)})
@@ -1079,13 +1103,12 @@ MDLINT_FIXES = {"MD032": "MD032: a list needs a blank line before it and after i
                 "MD033": "MD033: angle brackets in prose are read as HTML: put the text between backticks, as `<id>`."}
 
 
-def lint_files(cfg, paths, at_once):
-    """markdownlint over `paths`, a run a file or, `at_once`, one run over them all: {path: (a Counter of its codes, its
-    report)}, or None where markdownlint is absent.  The files of a run over many that cannot be read file by file are
-    linted again a run each, so a bulk write refuses what a single one does."""
-    found, each = {}, paths
-    if at_once and paths:
-        each = []
+def lint_files(cfg, paths):
+    """markdownlint over `paths` in one run: {path: (a Counter of its codes, its report)}, or None where markdownlint is
+    absent.  The files of a run that cannot be read file by file are linted again a run each, so a write of many refuses
+    what a single one does."""
+    found, each = {}, []
+    if paths:
         many = mdlint_many(cfg, paths, unread=each)
         if many is None:
             return None
@@ -1094,26 +1117,29 @@ def lint_files(cfg, paths, at_once):
     return None if None in found.values() else found
 
 
-def write_linted(cfg, texts, at_once=False):
+def write_linted(cfg, texts, apart=False):
     """Write each path's text, journaled, then refuse (and revert every one) when markdownlint reports more of
-    a code over the files together than before: a violation moved verbatim from one to another is not new.  `at_once`, a
-    bulk write's: markdownlint runs once over the files before and once after, and the refusal names only those whose own
-    count of such a code rose."""
+    a code over the files together than before: a violation moved verbatim from one to another is not new.  markdownlint runs
+    once over the files before and once after, however many they are, and the refusal names only those whose own count of
+    such a code rose.  `apart`, the files being records written one by one before: a code that rose in any file's own count is
+    new, whatever the others' counts did."""
     olds = {}
-    before = lint_files(cfg, [path for path in texts if path.is_file()], at_once)
+    before = lint_files(cfg, [path for path in texts if path.is_file()])
     for path, text in texts.items():
         path.parent.mkdir(parents=True, exist_ok=True)
         olds[path] = path.read_text(encoding="utf-8") if path.is_file() else None
         _JOURNAL.append(("file", path, olds[path]))
         write_whole(path, text)
-    after = lint_files(cfg, list(texts), at_once) if before is not None else None
+    after = lint_files(cfg, list(texts)) if before is not None else None
     if after is None:
         return
     was, now = (sum((codes for codes, _ in found.values()), Counter()) for found in (before, after))
     failed = sorted(k for k, v in now.items() if v > was[k])
+    if apart:
+        failed = sorted({k for path in texts for k, v in after[path][0].items() if v > (before[path][0][k] if path in before else 0)})
     if failed:
         named = [path for path in texts
-                 if not at_once or any(after[path][0][k] > (before[path][0][k] if path in before else 0) for k in failed)]
+                 if any(after[path][0][k] > (before[path][0][k] if path in before else 0) for k in failed)]
         reports = [after[path][1] for path in named if after[path][1]]
         for path, old in olds.items():
             if old is None:
@@ -2167,11 +2193,14 @@ def close_ranks(cfg, recs):
     the list stays contiguous without a hand on it.  Each move is recorded in _RERANKED."""
     ranked = sorted((r for r in recs.values() if r.type in CARDS and r["rank"] is not None),
                     key=lambda r: (r["rank"] if isinstance(r["rank"], int) else 10**9, r.id))
+    moved = []
     for n, r in enumerate(ranked, 1):
         if r["rank"] != n:
             _RERANKED.append((r.id, r["rank"], n))
             r.fm["rank"] = n
-            save(cfg, r)
+            moved.append(r)
+    if moved:
+        save_many(cfg, moved)
 
 
 def save(cfg, rec):
@@ -2234,18 +2263,23 @@ def check_due(due):
     return due
 
 
-def mirror_add(cfg, recs, rec, ids):
+def mirror_add(cfg, recs, rec, ids, unsaved=None):
     """The mirror of a reference written: `rec` appended to the consumed_by of each idea among `ids`, in any state, and
-    saved.  Returns the ideas changed, which the command reports beside the record it wrote."""
-    out = []
+    saved in one write (or, with `unsaved`, a list, appended to it for the caller to save with its own).  Returns the ideas
+    among `ids`, which the command reports beside the record it wrote."""
+    out, changed = [], []
     for i in ids or []:
         x = recs.get(i)
         if x is not None and x.type == "idea":
             held = consumed_list(x)
             if rec.id not in held:
                 x.fm["consumed_by"] = held + [rec.id]
-                save(cfg, x)
+                changed.append(x)
             out.append(x)
+    if unsaved is not None:
+        unsaved.extend(changed)
+    elif changed:
+        save_many(cfg, changed)
     return out
 
 
@@ -2515,7 +2549,7 @@ def row_said(line, key):
 def write_together(cfg, changed):
     """The findings a bulk run changed, written as one: markdownlint once over them before and once after, and a new
     violation reverts them all."""
-    write_linted(cfg, {r.path: record_text(cfg, r) for r in changed}, at_once=True)
+    write_linted(cfg, {r.path: record_text(cfg, r) for r in changed})
 
 
 def write_swapped(cfg, recs, held, swaps, today):
@@ -3166,13 +3200,14 @@ def insert_rank(cfg, recs, r, n):
     """r placed at rank n, the ranked cards from n down moved down by one, each move recorded as a re-rank."""
     others = sorted((o for o in recs.values() if o is not r and o.type in CARDS and o["rank"] is not None), key=lambda o: o["rank"])
     r.fm["rank"] = n
-    save(cfg, r)
+    moved = [r]
     _SET_RANKS.append(("ranked", r.id, n))
     for i, o in enumerate(others[:n - 1] + [None] + others[n - 1:], 1):
         if o is not None and o["rank"] != i:
             _RERANKED.append((o.id, o["rank"], i))
             o.fm["rank"] = i
-            save(cfg, o)
+            moved.append(o)
+    save_many(cfg, moved)
 
 
 def cmd_rank(cfg, recs, a, today):
@@ -3190,13 +3225,12 @@ def cmd_rank(cfg, recs, a, today):
             if r.type in CARDS and r["rank"] is not None and r not in rs:
                 _SET_RANKS.append(("unranked", r.id, r["rank"]))
                 r.fm["rank"] = None
-                save(cfg, r)
                 changed.append(r)
         for n, r in enumerate(rs, 1):  # an order only: no question's checked date moves (`flow checked` records a read)
             _SET_RANKS.append(("ranked", r.id, n))
             r.fm["rank"] = n
-            save(cfg, r)
             changed.append(r)
+        save_many(cfg, changed)
         return [], changed
     r = get(recs, a.id)
     if r.type not in CARDS:
@@ -3237,8 +3271,8 @@ def cmd_checked(cfg, recs, a, today):
     for i in a.ids:
         q = get(recs, i, "question", ("open",))
         q.fm["checked"] = today
-        save(cfg, q)
         out.append(q)
+    save_many(cfg, out)
     return [], out
 
 
@@ -3458,13 +3492,14 @@ def cmd_ref(cfg, recs, a, today):
         raise Refused(f"{r.id} references {', '.join(there)} already")
     mint_refs(recs, add, r.id)
     r.fm["references"] = [x for x in held if x not in drop] + add
-    save(cfg, r)
-    ideas = mirror_add(cfg, recs, r, add)
+    changed = [r]
+    ideas = mirror_add(cfg, recs, r, add, unsaved=changed)
     for x in drop:
         if x in recs and recs[x].type == "idea":
             recs[x].fm["consumed_by"] = [c for c in consumed_list(recs[x]) if c != r.id]
-            save(cfg, recs[x])
+            changed.append(recs[x])
             ideas.append(recs[x])
+    save_many(cfg, changed)
     return [], [r] + ideas
 
 
@@ -5746,7 +5781,16 @@ SOURCE = Path(__file__).read_text(encoding="utf-8")
 
 
 def selftest():
+    """The selftest, under the linter's stand-in, which is left off however the run ends."""
+    try:
+        return _selftest()
+    finally:
+        _MDLINT_STANDIN[0] = False
+
+
+def _selftest():
     failures = []
+    _MDLINT_STANDIN[0] = True  # the linter's stand-in, but in the cases that test linting (they say so, and are skipped where markdownlint is not on PATH)
 
     def expect(name, cond):
         print(f"  {'ok ' if cond else 'BAD'} {name}")
@@ -7046,6 +7090,7 @@ def selftest():
                    not (r2 / "records" / "directions.md").exists() and (r2 / "records" / "directions").is_dir() and (r2 / "records" / "goals").is_dir())
             mdl = shutil.which("markdownlint")
             if mdl:  # init's files and the flow's writes, under the built-in configuration (no project one here)
+                _MDLINT_STANDIN[0] = False  # the cases that test linting run the real linter
                 (r2 / "body.md").write_text("A sentence well past eighty characters, " + "and on " * 12 + "until it ends.\n", encoding="utf-8")
                 rc, _ = dispatched(c2, ["idea", "A long sentence", "--source", "t", "--body", str(r2 / "body.md")], today=today, as_json=True, quiet=True)
                 expect("a body sentence longer than 80 characters is written under the built-in configuration", rc == 0)
@@ -7084,11 +7129,13 @@ def selftest():
                 if r.returncode:
                     print("      ", (r.stdout + r.stderr).strip())
                 (r2 / "mdl.json").unlink()
+                _MDLINT_STANDIN[0] = True
             elif os.environ.get("CI"):
                 expect("markdownlint is on PATH in CI, where the built-in configuration is tested", False)
             else:
                 print("  --  the built-in markdownlint configuration not tested: no markdownlint on PATH")
             if os.name != "nt":  # the command mdlint_cmd chooses, with stand-ins for the two linters on the PATH (nothing is run)
+                _MDLINT_STANDIN[0] = False  # these ask mdlint_cmd and mdlint_many themselves
                 stubs = r2 / "stubs"
                 stubs.mkdir()
                 for name in ("markdownlint", "markdownlint-cli2"):
@@ -7142,6 +7189,7 @@ def selftest():
                     (r2 / ".markdownlint-cli2.jsonc").unlink()
                 expect("a line of markdownlint-cli2, which names a file from the root, is read as the file's own",
                        found is not None and found[r2 / "records" / "x.md"][0] == Counter({"MD012": 1}))
+                _MDLINT_STANDIN[0] = True
             expect("with no library.toml the flow asks no library and says why", c2.library_cmd == [] and "no library.toml" in c2.library_route)
             (r2 / "library.toml").write_text("", encoding="utf-8")
             c2 = Config(r2)
@@ -7842,9 +7890,13 @@ def selftest():
             go(["log", "add", str(entry)], ok=False)
         before = (root / "LOG.md").read_text(encoding="utf-8")
         if mdl:
+            _MDLINT_STANDIN[0] = False  # the cases that test linting run the real linter
             entry.write_text("## 2026-10-27 — glued\n**State.** A heading with no blank line below it.\n", encoding="utf-8")
             go(["log", "add", str(entry)], ok=False)
             expect("a log entry adding a markdownlint violation is refused and the log left as it was", (root / "LOG.md").read_text(encoding="utf-8") == before)
+            _MDLINT_STANDIN[0] = True
+        else:
+            print("  --  a log entry's lint not tested: no markdownlint on PATH")
         entry.write_text("## 2026-10-27 — a label of the project's\n\n**State (round 3).** Labelled as the project does.\n", encoding="utf-8")
         go(["log", "add", str(entry)])
         expect("log add takes a State label with a parenthesis of the project's", "**State (round 3).** Labelled" in (root / "LOG.md").read_text(encoding="utf-8"))
@@ -7907,6 +7959,7 @@ def selftest():
                "**State.** Moved, as [Both] and [the spec] say.\n\n## 2026-09-05 — earlier\n\n**State.** See [old].\n\n"
                "[old]: https://example.org/old\n[both]: https://example.org/both\n[the spec]: https://example.org/spec\n")
         if mdl:  # a violation the archive file alone would have: both files stay as they were
+            _MDLINT_STANDIN[0] = False  # the cases that test linting run the real linter
             cfg.log, cfg.log_archive = root / "L3.md", root / "L3-archive"
             cfg.log.write_text("# Log\n\n## 2026-10-20 — kept\n\n**State.** Kept.\n\n## 2026-09-12 — twice\n\n**State.** Moved.\n", encoding="utf-8")
             cfg.log_archive.mkdir()
@@ -7916,6 +7969,9 @@ def selftest():
             go(["log", "archive", "--before", "2026-10-01"], ok=False)
             expect("planted: a log archive whose archive file alone trips markdownlint (MD024) leaves the log and the file as they were",
                    files() == had)
+            _MDLINT_STANDIN[0] = True
+        else:
+            print("  --  a log archive's lint not tested: no markdownlint on PATH")
         cfg.log, cfg.log_archive = root / "LOG.md", root / "LOG-archive"
 
         # the freeze: decided where git and the log can say, and said where they cannot
@@ -8491,6 +8547,7 @@ def selftest():
         p = go(["reflow", "--as", str(root / "docs" / "a.md"), str(draft)], ok=False)
         expect("planted: reflow --as names a draft's line not one sentence per line", [x["code"] for x in p["problems"]] == ["REFLOW"])
         if mdl:
+            _MDLINT_STANDIN[0] = False  # the cases that test linting run the real linter
             draft.write_text("A line.\n## A heading glued to it\n", encoding="utf-8")
             p = go(["reflow", "--as", str(root / "docs" / "a.md"), str(draft)], ok=False)
             expect("planted: reflow --as names the markdownlint violation the draft adds at DEST, at the draft's own line",
@@ -8500,6 +8557,9 @@ def selftest():
             expect("planted: reflow --as names only the violations the draft adds, never DEST's own of the same rule",
                    [(x["code"], x["path"]) for x in p["problems"]] == [("MARKDOWNLINT", f"{draft}:2")])
             (root / "docs" / "b.md").unlink()
+            _MDLINT_STANDIN[0] = True
+        else:
+            print("  --  reflow --as's lint not tested: no markdownlint on PATH")
         draft.write_text("A clean draft.\n", encoding="utf-8")
         tr = go(["task", "a task to append to"])["created"][0]
         p = go(["reflow", "--as", tr, str(draft)])
@@ -8519,12 +8579,16 @@ def selftest():
         rc, out = dispatched(cfg, ["reflow", "--as", str(root.parent / "elsewhere.md"), str(draft)], today=today, as_json=True, quiet=True)
         expect("reflow --as with an existing-looking DEST that is another place refuses the same", rc == 2 and "outside the project" in out["problems"][0]["msg"])
         if mdl:
+            _MDLINT_STANDIN[0] = False  # the cases that test linting run the real linter
             draft.write_text("Prose first, no heading.\n", encoding="utf-8")
             p = go(["reflow", "--as", str(root / "docs" / "not-a-record.md"), str(draft)])
             expect("reflow --as with a DEST that names no minted record lints the draft with MD041 off", not p["problems"])
             p = go(["reflow", "--as", str(root / "docs" / "a.md"), str(draft)])
             expect("reflow --as with a DEST that is a file lints as appended to it, as before", not p["problems"])
             draft.write_text("A clean draft.\n", encoding="utf-8")
+            _MDLINT_STANDIN[0] = True
+        else:
+            print("  --  reflow --as's lint of a draft at a DEST that is no record not tested: no markdownlint on PATH")
         # the generated index is no prose under the one-sentence rule: left out of --check and --write, refused when named alone
         index_was = cfg.index.read_text(encoding="utf-8")
         cfg.index.write_text(index_was + "| a row | two sentences. A reason on one line. |\n", encoding="utf-8")
@@ -8566,6 +8630,7 @@ def selftest():
                "task-9999" in p["problems"][0]["msg"] and wf.read_text(encoding="utf-8") == "Two. Sentences.\n"
                and dispatched(cfg, ["reflow", "--write", str(wf), "task-9999"], today=today, as_json=True, quiet=True)[0] == 2)
         if mdl:
+            _MDLINT_STANDIN[0] = False  # the cases that test linting run the real linter
             lf = root / "docs" / "l.md"
             lf.write_text("# L\n\nFine. It is.\n", encoding="utf-8")
             wf.write_text("# W\n\nOne. Two.\n", encoding="utf-8")
@@ -8579,6 +8644,9 @@ def selftest():
                    rc == 1 and lf.read_text(encoding="utf-8") == "# L\n\nFine. It is.\n" and [x["path"] for x in p["problems"]] == ["docs/l.md"]
                    and "MD022" in p["problems"][0]["msg"] and p["written"] == ["docs/w.md"]
                    and wf.read_text(encoding="utf-8") == "# W\n\nOne.\nTwo.\n")
+            _MDLINT_STANDIN[0] = True
+        else:
+            print("  --  reflow --write's lint not tested: no markdownlint on PATH")
     # the title and the summary: the [card] bindings, a check that reads no limit, the doctor's rename and its two notes
     with tempfile.TemporaryDirectory() as t7:
         r7 = Path(t7)
@@ -9138,6 +9206,7 @@ def selftest():
             os.replace = real_replace
         expect("planted: a whole-file write that fails leaves no temporary file behind", broke and not list((r8 / "records").rglob("*.tmp")) and tree8() == before)
         if shutil.which("markdownlint"):
+            _MDLINT_STANDIN[0] = False  # the cases that test linting run the real linter
             before = tree8()
             rc, p = batch([row(i1, "value", "high"), row(i2, "title", "Block 2 shade", note="see <b>this</b>"), row(i2, "value", "none"), row(i3, "value", "high")])
             now = tree8()
@@ -9151,6 +9220,7 @@ def selftest():
                    and not list((r8 / "records").rglob("*.tmp")))
             expect("a put-back record stays out of the index",
                    (r8 / "records" / "INDEX.md").read_text(encoding="utf-8") == real_index(c8, load_all(c8)) and "see <b>" not in tree8()[load_all(c8)[i2].path])
+            _MDLINT_STANDIN[0] = True
         elif os.environ.get("CI"):
             expect("markdownlint is on PATH in CI, where the batch's lint is tested", False)
         else:
@@ -9405,6 +9475,7 @@ def selftest():
             "sys.exit(1 if bad else 0)\n", encoding="utf-8")
         real_cmd = mdlint_cmd
         globals()["mdlint_cmd"] = lambda cfg: [sys.executable, str(r10 / "fakelint.py")]
+        _MDLINT_STANDIN[0] = False  # a linter of the case's own runs, not the stand-in
         try:
             for mode, what in (("grouped", "names a file on a line of its own"), ("crash", "fails over many files and not over one")):
                 (r10 / "lint.mode").write_text(mode)
@@ -9414,7 +9485,9 @@ def selftest():
                        and tree10() == before10)
         finally:
             globals()["mdlint_cmd"] = real_cmd
+            _MDLINT_STANDIN[0] = True
         if shutil.which("markdownlint"):
+            _MDLINT_STANDIN[0] = False  # the cases that test linting run the real linter
             runs10, real_one, real_many = [], mdlint, mdlint_many
             globals()["mdlint"] = lambda *a: (runs10.append("one"), real_one(*a))[1]
             globals()["mdlint_many"] = lambda *a, **k: (runs10.append(len(a[1])), real_many(*a, **k))[1]
@@ -9431,6 +9504,7 @@ def selftest():
             expect("planted: a move the lint fails is undone whole, the refusal naming the files",
                    rc == 1 and p["replaced"] == 0 and p["changed"] == [] and "MD013" in p["problems"][0]["msg"]
                    and all(f"{i}-" in p["problems"][0]["msg"] for i in (h1, h2)) and tree10() == before10)
+            _MDLINT_STANDIN[0] = True
         elif os.environ.get("CI"):
             expect("markdownlint is on PATH in CI, where a bulk run's lint is tested", False)
         else:
@@ -9616,6 +9690,7 @@ def selftest():
         expect("a finding with no such question has no note", p["notes"] == [])
         # no markdownlint configuration left in the temporary directory
         if shutil.which("markdownlint"):
+            _MDLINT_STANDIN[0] = False  # the cases that test linting run the real linter
             was_tmp = tempfile.tempdir
             tempfile.tempdir = tmp9
             try:
@@ -9630,6 +9705,7 @@ def selftest():
             finally:
                 tempfile.tempdir = was_tmp
             expect("flow check and every write leave no flow-markdownlint file in the temporary directory", not list(Path(tmp9).glob("flow-markdownlint-*")) and run_.returncode == 0)
+            _MDLINT_STANDIN[0] = True
         elif os.environ.get("CI"):
             expect("markdownlint is on PATH in CI, where the temporary configuration is tested", False)
         else:
@@ -9955,7 +10031,51 @@ def selftest():
         (r11 / "papers" / "p.md").write_text("A one. <!-- finding-0001 --> \nB two. <!-- fnd-0001 -->\n", encoding="utf-8")
         rd = read_documents(cfg11(), None)
         expect("a label's id is shaped as the project's flow.toml shapes ids", [p["id"] for p in rd[0]["parts"]] == ["fnd-0001"])
+    # a write of several records lints them in one run before and one after, whichever the transition; the stand-in starts no process
+    with tempfile.TemporaryDirectory() as t12:
+        r12 = Path(t12)
+        do_init(r12, build_parser().parse_args(["init"]))
+        c12 = Config(r12)
+        for n in "ABC":
+            dispatched(c12, ["idea", f"Idea {n}", "--source", "t"], today=today, as_json=True, quiet=True)
+        calls12, real_one, real_many = [], mdlint, mdlint_many
+        globals()["mdlint"] = lambda *a: (calls12.append("one"), real_one(*a))[1]
+        globals()["mdlint_many"] = lambda *a, **k: (calls12.append(len(a[1])), real_many(*a, **k))[1]
+        started12 = _MDLINT_STATS[0]
+        try:
+            rc, _ = dispatched(c12, ["rank", "--set", "idea-0003", "idea-0001", "idea-0002"], today=today, as_json=True, quiet=True)
+            set_calls = list(calls12)
+            calls12.clear()
+            rc2, _ = dispatched(c12, ["ref", "idea-0003", "+idea-0001", "+idea-0002"], today=today, as_json=True, quiet=True)
+        finally:
+            globals()["mdlint"], globals()["mdlint_many"] = real_one, real_many
+        expect("rank --set over three records runs the linter once over them before and once after, never a run a file",
+               rc == 0 and set_calls == [3, 3])
+        expect("ref adding two ideas writes the record and both ideas in one lint before and one after", rc2 == 0 and calls12 == [3, 3])
+        expect("under the stand-in no process is started and no violation is reported", _MDLINT_STATS[0] == started12)
+        # a violation moved from one record of a write to another is new to the second, as when each was written alone
+        (r12 / "fakelint.py").write_text(
+            "import sys\n"
+            "bad = [f for f in sys.argv[1:] if '\\nrank: 1\\n' in open(f, encoding='utf-8').read()]\n"
+            "for f in bad:\n"
+            "    print(f + ':13 MD013/line-length too long')\n"
+            "sys.exit(1 if bad else 0)\n", encoding="utf-8")
+        real_cmd = mdlint_cmd
+        globals()["mdlint_cmd"] = lambda cfg: [sys.executable, str(r12 / "fakelint.py")]
+        _MDLINT_STANDIN[0] = False  # a linter of the case's own runs, not the stand-in
+        try:
+            tree12 = lambda: {x: x.read_text(encoding="utf-8") for x in sorted((r12 / "records").rglob("*.md"))}
+            dispatched(c12, ["rank", "--set", "idea-0001", "idea-0002", "idea-0003"], today=today, as_json=True, quiet=True)
+            before12 = tree12()
+            rc3, p3 = dispatched(c12, ["rank", "--set", "idea-0002", "idea-0001", "idea-0003"], today=today, as_json=True, quiet=True)
+        finally:
+            globals()["mdlint_cmd"] = real_cmd
+            _MDLINT_STANDIN[0] = True
+        expect("planted: a ranking that moves a violation from one record to another is refused, every record left as it was",
+               rc3 == 1 and "idea-0002-" in p3["problems"][0]["msg"] and "MD013" in p3["problems"][0]["msg"] and tree12() == before12)
     staged_selftest(expect)
+    _MDLINT_STANDIN[0] = False
+    print(f"flow selftest: markdownlint started {_MDLINT_STATS[0]} time(s), {_MDLINT_STATS[1]:.1f} s spent in it")
     print(f"flow selftest: {'OK' if not failures else str(len(failures)) + ' FAILED: ' + '; '.join(failures)}")
     return 0 if not failures else 1
 

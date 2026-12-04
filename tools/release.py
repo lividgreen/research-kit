@@ -5,7 +5,8 @@
 
 It writes X.Y.Z into every version field (both manifests of each plugin, every skill's
 `metadata.version`, `pyproject.toml`), turns the changelog's `## Unreleased` heading into
-`## vX.Y.Z — DATE` (today by default), runs `tests/run.py`, commits and tags `vX.Y.Z` (annotated),
+`## vX.Y.Z — DATE` (today by default), runs `tests/run.py --no-selftests` (the checks of the versions, the manifests
+and the documentation, no selftest: the tag's workflow is the gate of the Release), commits and tags `vX.Y.Z` (annotated),
 then opens a fresh `## Unreleased` in a second commit, so the tag's changelog, which the website
 publishes, carries no empty heading.  A failed test restores the files and commits nothing.
 It refuses unless the tree is clean, the branch is `main`, the tag is new, the version is above
@@ -107,8 +108,8 @@ def main():
         return 0
     for p, t in files.items():
         p.write_text(t, encoding="utf-8")
-    print("release: running tests/run.py")
-    r = subprocess.run([sys.executable, str(ROOT / "tests/run.py")], cwd=ROOT, capture_output=True, text=True)
+    print("release: running tests/run.py --no-selftests")
+    r = subprocess.run([sys.executable, str(ROOT / "tests/run.py"), "--no-selftests"], cwd=ROOT, capture_output=True, text=True)
     if r.returncode:
         git("checkout", "--", *[str(p.relative_to(ROOT)) for p in changed])
         print("\n".join(ln for ln in r.stdout.splitlines() if "BAD" in ln) or r.stdout[-2000:] + r.stderr[-2000:])
