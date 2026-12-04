@@ -37,7 +37,7 @@ The flow names the table, `/flow`, and the library none.
 
 ![The table of a project on its first day: the person's hand holds a task, the agent's hand two questions with two free places, and below them the open goal and the open direction](../assets/screenshots/dashboard-table.webp)
 
-Findings are in no hand and no deck and are reached from the navigation, as cards, and so are the goals and the directions that are no longer open.
+Findings are in no hand and no deck and are reached from the navigation, as cards, listed in the order of their value (`flow find --type finding --by-value`), and so are the goals and the directions that are no longer open.
 
 **A list** lays the same cards for the flow's `list` route, for the open directions and for the library, under the filter form the route names: a filter with a fixed set of values is a select, any other a text input, and a flag a checkbox.
 A component that has not told the dashboard how to lay its records on a card keeps its table of rows.
@@ -52,7 +52,7 @@ A component that has not told the dashboard how to lay its records on a card kee
 2. the title, whole and never cut, on a plate that takes the value's look;
 3. the type line, the kind's word in bold and the tags;
 4. the text box, the summary folded to six lines (a folded summary does not unfold in place, the page having no script), and at its foot the first two of the card's `lines`, one line each, with `no summary yet` where the card has a summary field and it is empty;
-5. the parameters where the kind has them, the value as three gems and the effort as three bars, each filled to its level, a parameter not judged three empty outlines in grey; an idea shows value alone, and a finding, a goal, a direction and a work show none;
+5. the parameters where the kind has them, the value as three gems and the effort as three bars, each filled to its level, a parameter not judged three empty outlines in grey; an idea and a finding show value alone (a finding's value is optional, and one not judged shows three empty outlines), and a goal, a direction and a work show none;
 6. the foot, the standing as a badge, then the place.
 
 The value is the card's strongest signal, and the only place metal goes: a card not judged has a 1 px flat frame, the lowest level the same with one gem, a middle level a silver frame and the highest a gold one; where a project's levels are more or fewer than three, the first is plain, the last gold, those between silver, and the gems fill in proportion.

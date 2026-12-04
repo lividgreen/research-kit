@@ -32,7 +32,8 @@ a removed or broken one in the graveyard; no file moves for a pile.
 
 Every record carries a `title`, a line of at most `[card] title_max` characters (100) that says what the card is, and a
 `summary`, one paragraph of at most `[card] summary_max` characters (500) that explains it, or null.  An idea, a question
-and a task carry a `value`, one of `[card] values` (low, medium, high, in rising order) or null while nobody has judged it.
+and a task carry a `value`, one of `[card] values` (low, medium, high, in rising order) or null while nobody has judged it; a finding
+carries one too, optional: a finding without the key reads as not judged.
 
 Transitions (the only writers of state and links).  Every mint takes the title as its positional, --summary S, --ref ID
 (repeatable), --tag T (repeatable), --source S and --body FILE; an idea, a question, a task and a finding are refused with
@@ -42,7 +43,7 @@ no --summary, a goal and a direction may have none:
   flow question TITLE [--serves ID]... [--size s] [--value V] [--for O]    an open question
   flow task TITLE [--size s] [--value V] [--due YYYY-MM-DD] [--after A] [--for O]  an open task, placed below the
                                  ranked question it references
-  flow finding TITLE --evidence FORM:TARGET... [--answers Q]   a standing finding; --answers Q closes Q answered by it
+  flow finding TITLE --evidence FORM:TARGET... [--answers Q] [--value V]   a standing finding; --answers Q closes Q answered by it
   flow finding TITLE --compose ID ID... [--evidence ...]       a composite: the parts in references, their evidence its own
   flow goal TITLE  |  flow direction TITLE                     the owner's, minted and closed on the owner's word
   flow draw ID --owner O         a ready idea, question or task into O's hand (hand limit from flow.toml)
@@ -73,7 +74,7 @@ no --summary, a goal and a direction may have none:
   flow checked ID...             refresh an open question's last-checked date
   flow set ID FIELD VALUE        title (every kind, the old one kept in the body, or made the summary with --to-summary),
                                  summary (every kind; none clears it), size (question, task), value (idea, question,
-                                 task; none clears it), due | after (task)
+                                 task, finding; none clears it), due | after (task)
   flow set --from FILE           many sets in one run: FILE, or `-` for the standard input, holds one JSON object a row,
                                  {"id", "field", "value"} with "note" and "to_summary": true where there are any; a row
                                  refused stops nothing, one markdownlint run and one index rebuild close the run
@@ -163,10 +164,12 @@ SCHEMA = {
     "task": ("id", "type", "state", "title", "summary", "references", "size", "value", "owner", "drawn", "started", "due", "after",
              "rank",
              "parked", "blocked_by", "closed", "origin", "source", "created", "tags"),
-    "finding": ("id", "type", "state", "title", "summary", "evidence", "references", "closed", "origin", "source", "created", "tags"),
+    "finding": ("id", "type", "state", "title", "summary", "evidence", "references", "value", "closed", "origin", "source", "created", "tags"),
     "goal": ("id", "type", "state", "title", "summary", "references", "closed", "origin", "source", "created", "tags"),
     "direction": ("id", "type", "state", "title", "summary", "references", "closed", "origin", "source", "created", "tags"),
 }
+# The fields a record may lack and read as it does today: a finding's value, absent until it is minted with one or judged.
+OPTIONAL = {"finding": ("value",)}
 LIST_FIELDS = ("references", "serves", "evidence", "consumed_by", "tags")
 # The limits of a card's title and summary, in characters, where `[card]` of flow.toml binds none.
 TITLE_MAX, SUMMARY_MAX = 100, 500
@@ -1212,7 +1215,7 @@ def new_record(cfg, type_, fields, body="", today=None):
     if fields.get("size") not in (None, *cfg.sizes):
         raise Refused(f"size {fields['size']!r} is not one of {', '.join(cfg.sizes)}")
     check_value(cfg, fields.get("value"))
-    fm = {k: None for k in SCHEMA[type_]}
+    fm = {k: None for k in SCHEMA[type_] if k not in OPTIONAL.get(type_, ()) or fields.get(k) is not None}
     for f in LIST_FIELDS:
         if f in fm:
             fm[f] = []
@@ -1221,9 +1224,10 @@ def new_record(cfg, type_, fields, body="", today=None):
     if type_ == "question":
         fm["checked"] = today
     for k, v in fields.items():
-        if k not in fm:
+        if k not in SCHEMA[type_]:
             raise Refused(f"{type_} has no field {k}")
-        fm[k] = v
+        if k in fm:
+            fm[k] = v
     fm["title"] = check_title(cfg, fm["title"])
     if fm["summary"] is None and type_ in NEEDS_SUMMARY:
         raise Refused(f"{kind_word(type_)} needs a summary: `--summary` gives a brief explanation of what it is, one paragraph of at most "
@@ -1266,6 +1270,21 @@ def read_body(path):
         raise Refused(f"body file cannot be read: {path} ({e.strerror or e})") from None
     except UnicodeDecodeError as e:
         raise Refused(f"{'the standard input' if path == '-' else path}: not UTF-8 ({e.reason} at byte {e.start})") from None
+
+
+# A badge is a tag with this prefix: the claim an outside reader would notice, its evidence a dated note of the finding's body.
+BADGE_PREFIX = "badge-"
+
+
+def dated_notes(body):
+    """The notes of a body: the text from a line that opens with a date (`YYYY-MM-DD`) to the next such line, one string each."""
+    notes = []
+    for line in body.split("\n"):
+        if re.match(r"\d{4}-\d{2}-\d{2}\b", line):
+            notes.append(line)
+        elif notes:
+            notes[-1] += "\n" + line
+    return notes
 
 
 def append_note(rec, today, text, block=""):
@@ -1861,7 +1880,7 @@ def validate(cfg, recs, today):
             bad("V21", r, f"expected under {rel(cfg, expected_dir)}")
         older = any(k in r.fm for k in MOVED_FIELDS)
         for k in SCHEMA[t]:
-            if k not in r.fm:
+            if k not in r.fm and k not in OPTIONAL.get(t, ()):
                 bad("V3", r, f"missing field {k}" + (" (`flow doctor` names the records of an older model)" if older else ""))
         for k in r.fm:
             if k not in SCHEMA[t]:
@@ -1870,7 +1889,7 @@ def validate(cfg, recs, today):
             bad("V3", r, f"state {r['state']!r} not in {STATES[t]}" + (" (`flow doctor`)" if r["state"] in OLD_STATES or (t == "task" and r["state"] in OLD_TASK_STATES) else ""))
         if t in ("question", "task") and r["size"] not in (None, *cfg.sizes):
             bad("V3", r, f"size {r['size']!r} not in {cfg.sizes}")
-        if t in CARDS and r["value"] not in (None, *cfg.values):
+        if "value" in SCHEMA[t] and r["value"] not in (None, *cfg.values):
             bad("V3", r, f"value {r['value']!r} not in {cfg.values}")
         if t in CARDS and r["owner"] not in (None, *cfg.owners):
             bad("V3", r, f"owner {r['owner']!r} not in {cfg.owners}")
@@ -1957,6 +1976,11 @@ def validate(cfg, recs, today):
                     warnings.append(f"{r.id}: {e}: {why}")
                 elif why:
                     bad("V6", r, f"evidence {e}: {why}")
+        if t == "finding" and r["state"] != "removed":  # a badge is a claim: a dated note of the body names the tag and holds its evidence
+            for tag in r["tags"] or []:
+                if str(tag).startswith(BADGE_PREFIX) and not any(re.search(re.escape(str(tag)) + r"(?![\w-])", n) for n in dated_notes(r.body)):
+                    warnings.append(f"{r.id}: the tag {tag} is a badge, and no dated note of its body names it: `flow note {r.id} --body FILE` "
+                                    "with the evidence of the claim, the note naming the tag")
         if t == "question":
             if r["state"] == "open" and not r["checked"]:
                 bad("V12", r, "open without a checked date")
@@ -2153,7 +2177,7 @@ def render_index(cfg, recs):
 
     if cfg.has("finding"):
         fnd = sorted((r for r in R if r.type == "finding" and r["state"] != "removed"), key=lambda r: r.id, reverse=True)[:cfg.recent_findings]
-        section("Recent findings", [_line(r, stat(r)) for r in fnd])
+        section("Recent findings", [_line(r, stat(r) + (f", {r['value']}" if r["value"] else "")) for r in by_value(cfg, recs, fnd)])
 
     if cfg.has("question"):
         settled = [r for r in R if r.type == "question" and (r["state"] in ("wrong", "impossible")
@@ -2399,7 +2423,7 @@ def cmd_finding(cfg, recs, a, today):
     items += [e for e in a.evidence or [] if e not in taken]
     common["references"] += [p.id for p in parts if p.id not in common["references"]]
     resolve_items(cfg, items)
-    f = new_record(cfg, "finding", {"title": a.title, "summary": a.summary, "evidence": items, **common}, read_body(a.body), today)
+    f = new_record(cfg, "finding", {"title": a.title, "summary": a.summary, "evidence": items, "value": a.value, **common}, read_body(a.body), today)
     ideas = mirror_add(cfg, recs, f, f["references"])
     if q is None:
         return [f], ideas
@@ -3280,7 +3304,7 @@ def cmd_checked(cfg, recs, a, today):
 
 # The fields a record's prose owner may change at any time, through the CLI rather than by hand: which record types
 # carry each.  State, the links and rank stay with their transitions.
-SETTABLE = {"title": TYPES, "summary": TYPES, "size": ("question", "task"), "value": CARDS, "due": ("task",), "after": ("task",)}
+SETTABLE = {"title": TYPES, "summary": TYPES, "size": ("question", "task"), "value": (*CARDS, "finding"), "due": ("task",), "after": ("task",)}
 # the way a field `set` no longer takes goes now
 SET_GONE = {**dict.fromkeys(BODY_FIELDS, "its words go in the body: `flow note ID --body FILE`"),
             **dict.fromkeys(("derived_from", "references", "parent", "requires", "depends_on", "question"), "`flow ref ID +X -Y` changes the references"),
@@ -3349,6 +3373,8 @@ def apply_set(cfg, r, field, text, note, to_summary, today, skip_standing=False)
     elif note:
         append_note(r, today, f"{field} set: {note.strip()}")
     r.fm[field] = value
+    if r.type in OPTIONAL and field in OPTIONAL[r.type]:  # a field the record lacked is written in its place in the kind's order
+        r.fm = {**{k: r.fm[k] for k in SCHEMA[r.type] if k in r.fm}, **{k: v for k, v in r.fm.items() if k not in SCHEMA[r.type]}}
     return True
 
 
@@ -3664,12 +3690,14 @@ def cmd_find(cfg, recs, a, today):
     if a.state in OLD_TASK_STATES:
         raise Refused(f"--state {a.state} went with the model's states: a task is `open` now, its standing calculated; "
                       "`flow find --ready` lists the cards a refill may draw, `--held` those in a hand, `--state open` every live card")
+    if (a.signals or a.by_value) and a.type != "finding":
+        raise Refused(f"{'--signals' if a.signals else '--by-value'} is read of the findings: flow find --type finding {'--signals' if a.signals else '--by-value'}")
     if a.pile and a.pile not in ("discard", "graveyard"):
         raise Refused(f"--pile {a.pile!r}: a pile is `discard` (a card closed with success) or `graveyard` (a removed or broken one)")
     if a.deck and a.deck != COMMON and a.deck not in cfg.owners:
         raise Refused(f"--deck {a.deck!r} is not one of {', '.join(cfg.owners)}, nor `{COMMON}`")
     if a.value and a.value != "none" and a.value not in cfg.values:
-        raise Refused(f"--value {a.value!r} is not one of {', '.join(cfg.values)}, nor `none` (the cards not judged)")
+        raise Refused(f"--value {a.value!r} is not one of {', '.join(cfg.values)}, nor `none` (the records not judged)")
     target = a.refers if not a.refers or a.refers in recs else norm_path(a.refers)  # a path is compared as the records carry it
     # a document `[documents] globs` names: the records its labels name are among those naming it
     labelled = {p["id"] for d in read_documents(cfg, None, [target]) for p in d["parts"]} if a.refers and target not in recs and target in document_files(cfg) else ()
@@ -3689,7 +3717,7 @@ def cmd_find(cfg, recs, a, today):
             continue
         if a.owner and r["owner"] != a.owner:
             continue
-        if a.value and (r.type not in CARDS or (r["value"] is not None if a.value == "none" else r["value"] != a.value)):  # a card's value, `none` the cards not judged
+        if a.value and ("value" not in SCHEMA[r.type] or (r["value"] is not None if a.value == "none" else r["value"] != a.value)):  # a card's or a finding's value, `none` those not judged
             continue
         if naming is not None and r.id not in naming:
             continue
@@ -3710,7 +3738,46 @@ def cmd_find(cfg, recs, a, today):
         if a.grep and not grep.search(render(r.fm, r.body)):
             continue
         hits.append(r)
-    return hits
+    return by_value(cfg, recs, hits) if a.by_value else hits
+
+
+def referrer_counts(recs):
+    """For each id, how many live records name it in `references` (a record naming itself, and a removed record, not counted)."""
+    n = Counter()
+    for r in recs.values():
+        if r["state"] != "removed":
+            n.update({str(x) for x in (r["references"] or []) if x != r.id})
+    return n
+
+
+def by_value(cfg, recs, findings):
+    """The findings in the order calculated, none stored: the value's level highest first, then the records naming the finding in
+    `references`, then newest first; those not judged (a word outside the levels too) last, in the same order among themselves."""
+    counts = referrer_counts(recs)
+    level = lambda r: cfg.values.index(r["value"]) if r["value"] in cfg.values else -1
+    return sorted(findings, key=lambda r: (level(r), counts[r.id], str(r["created"] or ""), r.id), reverse=True)
+
+
+def signals_of(cfg, recs, findings):
+    """The inputs of the judgment of a finding's value, one dict each, by id: `answers` (the questions it settles), `serves` (the goals and
+    directions those serve), `parts` (the parts of the documents whose label names it), `referrers` (the count of records naming it)."""
+    counts = referrer_counts(recs)
+    parts = [p for d in read_documents(cfg, None) for p in d["parts"]] if cfg.doc_globs else []
+    out = {}
+    for f in findings:
+        qs = sorted((q for q in recs.values() if q.type == "question" and q["answered_by"] == f.id and q["state"] != "removed"), key=lambda q: q.id)
+        served = list(dict.fromkeys(str(g) for q in qs for g in q["serves"] or []))
+        out[f.id] = {"answers": refs(recs, [q.id for q in qs]), "serves": refs(recs, served),
+                     "parts": [{k: p[k] for k in ("path", "line", "text")} for p in parts if p["id"] == f.id], "referrers": counts[f.id]}
+    return out
+
+
+def signal_lines(sig):
+    """A finding's signals as the lines printed under its row."""
+    named = lambda xs: "; ".join(f"{x['id']} — {x['title']}" if x["title"] else x["id"] for x in xs) or "none"
+    return [f"  answers: {named(sig['answers'])}", f"  serves: {named(sig['serves'])}",
+            "  parts: " + ("; ".join(f"{p['path']}:{p['line']} — {p['text']}" for p in sig["parts"]) or "none"),
+            f"  referrers: {sig['referrers']}"]
 
 
 def backlinks(recs, id_):
@@ -4912,7 +4979,8 @@ def pages_manifest(cfg):
         if t == "direction":  # the owner's open list, below
             continue
         live_state = {"idea": "open", "question": "open", "task": "open", "goal": "open"}.get(t)
-        nav.append({"label": t.capitalize() + "s", "path": f"/flow/list?type={t}" + (f"&state={live_state}" if live_state else "")})
+        nav.append({"label": t.capitalize() + "s", "path": "/flow/findings" if t == "finding"  # the findings in the order calculated
+                    else f"/flow/list?type={t}" + (f"&state={live_state}" if live_state else "")})
     nav.append({"label": "Directions", "path": "/flow/directions"})
     nav.append({"label": "Index", "path": "/flow/index"})
     nav.append({"label": "Artifacts", "path": "/flow/artifacts"})
@@ -4926,7 +4994,7 @@ def pages_manifest(cfg):
     link = {"column": "id", "path": "/flow/r/{id}"}
     card = {"id": "id", "title": "title", "summary": "summary", "tags": "tags", "rank": "rank", "label": "type",
             "faces": {t: t for t in cfg.kinds}, "standing": ["standing", "state"], "place": "place", "lines": "lines", "link": "/flow/r/{id}",
-            "meters": [{"label": "value", "field": "value", "scale": list(cfg.values), "kinds": list(CARDS), "frame": True},
+            "meters": [{"label": "value", "field": "value", "scale": list(cfg.values), "kinds": [*CARDS, "finding"], "frame": True},
                        {"label": "effort", "field": "size", "scale": list(cfg.sizes), "kinds": ["question", "task"]}]}
     return {
         "component": "flow", "title": "Records", "mount": "/flow", "home": "/flow", "nav": nav, "card": card,
@@ -4936,6 +5004,9 @@ def pages_manifest(cfg):
             {"path": "/flow/index", "view": "markdown", "run": ["index", "--print"], "field": "text", "title": "Index"},
             {"path": "/flow/list", "view": "list", "run": ["find"], "params": params, "flags": flags,
              "columns": columns, "link": link, "title": "Records"},
+            *([{"path": "/flow/findings", "view": "list", "run": ["find", "--type", "finding", "--by-value"],
+                "params": [p for p in params if p != "type" and not (isinstance(p, dict) and p["name"] == "type")], "flags": flags,
+                "columns": columns, "link": link, "title": "Findings"}] if cfg.has("finding") else []),
             {"path": "/flow/r/{id}", "view": "record", "run": ["show", "{id}"], "title": "{id}",
              "fields": "records.0", "body": "body", "hide": ["id", "place", "lines"],
              "sections": [{"field": "links", "title": "Links", "as": "refs"},
@@ -5364,7 +5435,7 @@ def doctor(cfg, today):
                     "(`git log` on the file): the body holds no `resolution:` note to read it from")
         renamed = {OLD_FIELDS.get(k, k) for k in fm} | writes  # a dropped field is named above, a missing one below
         for k in SCHEMA[t]:
-            if k not in renamed:
+            if k not in renamed and k not in OPTIONAL.get(t, ()):
                 # written only where still absent at its turn: an earlier fix may have put the tag or the folded question there
                 add(f"no {k}", f"{k}: {'[]' if k in LIST_FIELDS else 'null'} (a field of this model)", "field",
                     lambda fm=fm, k=k: fm.setdefault(k, [] if k in LIST_FIELDS else None))
@@ -8361,7 +8432,7 @@ def _selftest():
                    and recs["finding-0001"]["evidence"] == ["stated:papers/alpha.md#Theorem 2.1", "statistical:probes/p.py", "formal:Lib/Foo.lean#lemma_L",
                                                             "reference:papers/alpha.md#section-2"]
                    and recs["finding-0001"]["tags"] == ["refuted"] and not {"status", "paper"} & set(recs["finding-0001"].fm)
-                   and list(recs["finding-0001"].fm) == list(SCHEMA["finding"]))
+                   and list(recs["finding-0001"].fm) == [k for k in SCHEMA["finding"] if k != "value"])
             # the hand's part: the bindings and the file, the open question's answer cleared, and the direction minted; two of that name
             # leave the choice to the hand, one lets a second --fix name its id in serves
             (r2 / "flow.toml").write_text(toml0, encoding="utf-8")
@@ -8793,7 +8864,7 @@ def _selftest():
         others8 = [say(argv)[1]["created"][0] for argv in (["finding", "A claim", "--evidence", "reference:https://example.org/f"],
                                                           ["goal", "A goal"], ["direction", "A direction"])]
         recs8 = load_all(c8)
-        expect("a finding, a goal and a direction carry no value", not any("value" in recs8[i].fm for i in others8))
+        expect("a finding minted with no value, a goal and a direction carry no `value` key", not any("value" in recs8[i].fm for i in others8))
         before8 = files8()
         for kind in ("idea", "question", "task"):
             rc, pl = say([kind, f"A {kind} of a huge value", "--value", "huge"])
@@ -8820,10 +8891,12 @@ def _selftest():
                rc == 1 and "low, medium, high or none" in pl["problems"][0]["msg"] and {p: p.read_bytes() for p in r8.rglob("*.md")} == tree8)
         f8 = next(i for i, r in load_all(c8).items() if r.type == "finding")
         rc, pl = say(["set", f8, "value", "high"])
-        expect("set value is refused on a finding, which carries none", rc == 1 and "is a field of idea, question, task" in pl["problems"][0]["msg"])
+        expect("set value takes a finding: a field it lacked is written in the kind's order, and `none` clears it", rc == 0 and load_all(c8)[f8]["value"] == "high"
+               and list(load_all(c8)[f8].fm)[list(load_all(c8)[f8].fm).index("references") + 1] == "value"
+               and say(["set", f8, "value", "none"])[0] == 0 and load_all(c8)[f8]["value"] is None)
         found = lambda argv: sorted(r["id"] for r in say(argv)[1]["records"])
-        expect("find --value lists the cards of that level, and `none` the cards not judged, a finding among neither",
-               found(["find", "--value", "high"]) == sorted([i1, q0, q1]) and found(["find", "--value", "none"]) == sorted([i0])
+        expect("find --value lists the records of that level, and `none` those not judged, a finding among them, a goal and a direction never",
+               found(["find", "--value", "high"]) == sorted([i1, q0, q1]) and found(["find", "--value", "none"]) == sorted([i0, f8])
                and found(["find", "--value", "low", "--type", "task"]) == sorted([t1, t0]))
         qw = say(["question", "A question found wrong, never judged"])[1]["created"][0]
         rc, pl = say(["wrong", qw, "--reason", "it asks the wrong thing"])
@@ -8871,6 +8944,122 @@ def _selftest():
         rc, pl = say(["doctor"], c=Config(r8))
         expect("the doctor notes a flow.toml with no [card] values, the key flow init writes now, without failing",
                rc == 0 and any(n["key"] == "[card] values" and "levels" in n["reads"] for n in pl["notes"]))
+    # a finding's value: the mint, set, find, the order, the signals, the index's list, the badge's warning
+    with tempfile.TemporaryDirectory() as t10:
+        r10 = Path(t10)
+        do_init(r10, build_parser().parse_args(["init", "--log", "LOG.md"]))
+        tm10 = (r10 / "flow.toml").read_text(encoding="utf-8")
+        (r10 / "flow.toml").write_text(tm10.replace('# globs = ["papers/*.md"]', 'globs = ["papers/*.md"]'), encoding="utf-8")
+        (r10 / "papers").mkdir()
+        (r10 / "papers" / "survey.md").write_text("# Survey\n\nEleven trees stand on each block.\n<!-- finding-0001 -->\n", encoding="utf-8")
+        c10 = Config(r10)
+        say = lambda argv, day=today, c=None: dispatched(c or c10, argv, today=day, as_json=True, quiet=True)
+        ev10 = ["--evidence", "reference:https://example.org/f"]
+        d1, d2, d3 = "2026-03-01", "2026-03-02", "2026-03-03"
+        g10 = say(["goal", "Count the trees"])[1]["created"][0]
+        dr10 = say(["direction", "Seasonal shade"])[1]["created"][0]
+        q10 = say(["question", "How many trees stand on a block?", "--serves", g10, "--serves", dr10])[1]["created"][0]
+        mint10 = lambda title, *more, day=today: say(["finding", title, *ev10, *more], day=day)[1]["created"][0]
+        f1 = mint10("Eleven trees stand on a block", "--value", "high", "--answers", q10, day=d1)
+        f2 = mint10("Shade peaks in July", "--value", "medium", day=d2)
+        f3 = mint10("A row of crown widths", "--value", "medium", day=d3)
+        f4 = mint10("A helper count", "--value", "low", day=d2)
+        f5 = mint10("An unjudged early finding", day=d2)
+        f6 = mint10("An unjudged late finding", day=d3)
+        f7 = mint10("Another medium finding", "--value", "medium", day=d3)
+        say(["idea", "Compare the shade with the canopy", "--ref", f2])
+        recs10 = load_all(c10)
+        expect("a finding minted with --value carries it after its references, and one without carries no key: a record without reads as before",
+               [recs10[i]["value"] for i in (f1, f2, f4)] == ["high", "medium", "low"] and all("value" not in recs10[i].fm for i in (f5, f6))
+               and list(recs10[f1].fm)[list(recs10[f1].fm).index("references") + 1] == "value" and say(["check"])[0] == 0 and say(["doctor"])[0] == 0)
+        rc, pl = say(["finding", "A finding of a huge value", *ev10, "--value", "huge"])
+        expect("a word outside the levels is refused at a finding's mint, naming them", rc == 1 and "low, medium, high" in pl["problems"][0]["msg"]
+               and len([r for r in load_all(c10).values() if r.type == "finding"]) == 7)
+        ids10 = lambda argv: [r["id"] for r in say(argv)[1]["records"]]
+        order10 = [f1, f2, f7, f3, f4, f6, f5]
+        expect("--by-value: the level highest first, then the records naming the finding, then newest first (a later id on one day), the unjudged last in the same order",
+               ids10(["find", "--type", "finding", "--by-value"]) == order10)
+        expect("find --value reads a finding: a level, and `none` the findings not judged; `--value none --state open` lists no finding",
+               ids10(["find", "--value", "medium", "--type", "finding"]) == sorted([f2, f3, f7]) and sorted(ids10(["find", "--value", "none", "--type", "finding"])) == [f5, f6]
+               and not any(i.startswith("finding") for i in ids10(["find", "--value", "none", "--state", "open"])))
+        rc, pl = say(["find", "--type", "finding", "--signals"])
+        sig = {r["id"]: r for r in pl["records"]}
+        expect("--signals: the question a finding answers and what it serves, the document parts naming it, and the records naming it in references, under --json",
+               rc == 0 and sig[f1]["answers"] == [{"id": q10, "title": "How many trees stand on a block?"}]
+               and [x["id"] for x in sig[f1]["serves"]] == [g10, dr10] and [(x["path"], x["line"]) for x in sig[f1]["parts"]] == [("papers/survey.md", 3)]
+               and sig[f1]["referrers"] == 0 and sig[f2]["referrers"] == 1 and sig[f2]["answers"] == [] and sig[f2]["serves"] == [] and sig[f2]["parts"] == [])
+        txt10 = text_of(c10, ["find", "--type", "finding", "--signals", "--value", "high"])
+        expect("the signals' text: four lines under each row, the questions and goals with their titles, `none` where there is nothing",
+               txt10.splitlines()[1:5] == [f"  answers: {q10} \u2014 How many trees stand on a block?", f"  serves: {g10} \u2014 Count the trees; {dr10} \u2014 Seasonal shade",
+                                           "  parts: papers/survey.md:3 \u2014 Eleven trees stand on each block.", "  referrers: 0"]
+               and "answers: none\n  serves: none\n  parts: none\n  referrers: 1" in text_of(c10, ["find", "--id", f2, "--type", "finding", "--signals"]))
+        expect("no value is calculated from the signals: a value printed beside them is the record's own, and --signals alone keeps the find's order",
+               "value" not in "".join(txt10.splitlines()[1:5]) and all(k not in say(["find", "--type", "finding"])[1]["records"][0] for k in ("answers", "referrers")))
+        for flag in ("--signals", "--by-value"):
+            rc, pl = say(["find", flag])
+            rc2, pl2 = say(["find", "--type", "idea", flag])
+            expect(f"{flag} is refused where the records listed are not findings, naming the way", rc == 1 and rc2 == 1 and "flow find --type finding" in pl["problems"][0]["msg"])
+        rc, pl = say(["set", f5, "value", "low", "--note", "a measurement, nothing rests on it"])
+        recs10 = load_all(c10)
+        expect("set value on a finding writes it in its place, with the note under the date as for a card",
+               rc == 0 and recs10[f5]["value"] == "low" and f"{today} \u2014 value set: a measurement, nothing rests on it" in recs10[f5].body
+               and list(recs10[f5].fm)[list(recs10[f5].fm).index("references") + 1] == "value" and say(["check"])[0] == 0)
+        rows10 = r10 / "rows.jsonl"
+        rows10.write_text(json.dumps({"id": f6, "field": "value", "value": "medium", "note": "read from the survey"}) + "\n"
+                          + json.dumps({"id": f5, "field": "value", "value": "none"}) + "\n", encoding="utf-8")
+        rc, pl = say(["set", "--from", str(rows10)])
+        recs10 = load_all(c10)
+        expect("set --from sets a finding's value as a card's, `none` clearing it", rc == 0 and pl["written"] == 2 and recs10[f6]["value"] == "medium" and recs10[f5]["value"] is None)
+        rc, pl = say(["find", "--type", "finding", "--value", "none"])
+        expect("the finding whose value was cleared is listed as not judged", [r["id"] for r in pl["records"]] == [f5])
+        say(["index"])
+        index10 = c10.index.read_text(encoding="utf-8")
+        listed = re.findall(r"- `(finding-\d+)`", index10.split("## Recent findings")[1].split("\n## ")[0])
+        expect("the index lists the findings in the same order, a level beside each", listed == ids10(["find", "--type", "finding", "--by-value"])
+               and f"- `{f1}` \u2014 Eleven trees stand on a block [reference, high]" in index10)
+        pm10 = pages_manifest(c10)
+        expect("the dashboard frames a finding by its value as a card, and lists the findings in that order on a route of their own: no filter of the other lists offers --by-value",
+               "finding" in pm10["card"]["meters"][0]["kinds"] and pm10["card"]["meters"][0]["frame"] is True and not any("by-value" in r.get("flags", []) for r in pm10["routes"])
+               and next(r for r in pm10["routes"] if r["path"] == "/flow/findings")["run"] == ["find", "--type", "finding", "--by-value"]
+               and not any("type" in [p if isinstance(p, str) else p["name"] for p in r["params"]] for r in pm10["routes"] if r["path"] == "/flow/findings")
+               and any(n["label"] == "Findings" and n["path"] == "/flow/findings" for n in pm10["nav"]))
+        # planted: a word outside the levels on a finding, hand-edited
+        bad10 = load_all(c10)[f1]
+        bad10.fm["value"] = "huge"
+        bad10.path.write_text(render(bad10.fm, bad10.body), encoding="utf-8")
+        rc, pl = say(["check"])
+        expect("planted: V3 fails a finding's value outside the levels", rc == 1 and any(x["code"] == "V3" and "value 'huge' not in" in x["msg"] and x["id"] == f1 for x in pl["problems"]))
+        bad10.fm["value"] = "high"
+        bad10.path.write_text(render(bad10.fm, bad10.body), encoding="utf-8")
+        # the badge: a warning that fails nothing, until a dated note of the body names the tag
+        say(["tag", f1, "+badge-novel"])
+        rc, pl = say(["check"])
+        expect("planted: a finding with a `badge-` tag no dated note names is warned of, and nothing fails",
+               rc == 0 and not pl["problems"] and any(w.startswith(f"{f1}: the tag badge-novel is a badge") for w in pl["warnings"]))
+        f1rec = load_all(c10)[f1]
+        f1rec.body = "A paragraph of the body that names badge-novel with no date.\n"
+        f1rec.path.write_text(render(f1rec.fm, f1rec.body), encoding="utf-8")
+        rc, pl = say(["check"])
+        expect("planted: the tag named in an undated paragraph is not a note: the warning stands", rc == 0 and any("badge-novel is a badge" in w for w in pl["warnings"]))
+        f1rec.body = "2026-03-04 \u2014 badge-first: a note that names another badge, badge-novel-ish being no name of this one.\n"
+        f1rec.path.write_text(render(f1rec.fm, f1rec.body), encoding="utf-8")
+        rc, pl = say(["check"])
+        expect("planted: a dated note naming a different badge, or a longer word that starts with the tag, does not clear the warning",
+               rc == 0 and any("badge-novel is a badge" in w for w in pl["warnings"]))
+        note10 = r10 / "note.md"
+        note10.write_text("badge-novel: the prior-art read of 2026-03 swept the survey's bibliography and found no earlier count.\n", encoding="utf-8")
+        say(["note", f1, "--body", str(note10)])
+        rc, pl = say(["check"])
+        expect("a dated note that names the tag, written by `flow note`, clears the warning", rc == 0 and not any("badge" in w for w in pl["warnings"]))
+        q10b = say(["question", "How tall is a tree?", "--summary", "The height of one."])[1]["created"][0]
+        say(["answer", q10b, "--by", f1])
+        rc, pl = say(["find", "--type", "finding", "--signals", "--id", f1])
+        expect("--signals of a finding answering two questions lists both, in the order of their ids, and does not fail",
+               rc == 0 and [x["id"] for x in pl["records"][0]["answers"]] == sorted([q10, q10b]))
+        say(["tag", f2, "+badge-first"])
+        say(["remove", f2, "--reason", "planted: the badge's finding is dropped"])
+        rc, pl = say(["check"])
+        expect("a removed finding is not warned of", rc == 0 and not any(w.startswith(f"{f2}:") for w in pl["warnings"]))
     # the card's face: `place` and `lines` from one function, `flow table`, and the manifest's `card`, `home` and routes
     with tempfile.TemporaryDirectory() as t9:
         r9 = Path(t9)
@@ -9047,7 +9236,7 @@ def _selftest():
                card9["id"] == "id" and card9["title"] == "title" and card9["summary"] == "summary" and card9["tags"] == "tags" and card9["rank"] == "rank"
                and card9["label"] == "type" and card9["faces"] == {t: t for t in TYPES} and card9["standing"] == ["standing", "state"]
                and card9["place"] == "place" and card9["lines"] == "lines" and card9["link"] == "/flow/r/{id}"
-               and card9["meters"] == [{"label": "value", "field": "value", "scale": ["low", "medium", "high"], "kinds": ["idea", "question", "task"], "frame": True},
+               and card9["meters"] == [{"label": "value", "field": "value", "scale": ["low", "medium", "high"], "kinds": ["idea", "question", "task", "finding"], "frame": True},
                                        {"label": "effort", "field": "size", "scale": ["small", "medium", "large"], "kinds": ["question", "task"]}])
         (r9 / "flow.toml").write_text((r9 / "flow.toml").read_text(encoding="utf-8").replace('values = ["low", "medium", "high"]', 'values = ["a", "b", "c", "d"]')
                                       + "\n", encoding="utf-8")
@@ -10129,6 +10318,8 @@ def build_parser():
     p.add_argument("--compose", action="extend", nargs="+", metavar="ID", help="a composite of two standing findings or more: each is added to its references, "
                    "their evidence items, once each, in their order, to its own, and --evidence items follow")
     p.add_argument("--answers", metavar="Q", help="the open question it settles, which closes answered")
+    p.add_argument("--value", help="what it gives toward the open goals and the directions after them, one of `[card] values`; judged at the mint, never required, "
+                   "set later by `flow set ID value V --note WHY`")
     mint("goal", "the owner's goal: the title names the outcome, the body what reached means and how far out it lies")
     mint("direction", "the owner's direction, its words the body")
     p = sp.add_parser("draw", help="cards into a hand, or with --refill the hand filled by rank to its limit")
@@ -10202,7 +10393,11 @@ def build_parser():
     p = sp.add_parser("find")
     for f in ("type", "state", "tag", "owner", "grep"):
         p.add_argument("--" + f)
-    p.add_argument("--value", help="the ideas, questions and tasks of that value, one of `[card] values`; `none` every card not judged, the closed among them (`--state open` with it, the live ones)")
+    p.add_argument("--value", help="the ideas, questions, tasks and findings of that value, one of `[card] values`; `none` every one not judged, the closed among them (`--state open` with it, the live cards; a finding is `standing`)")
+    p.add_argument("--signals", action="store_true", help="with --type finding: beside each finding the question it answers and what that question serves, the parts of the documents "
+                   "whose label names it, and how many records name it in `references`; the inputs of a judgment, never its verdict")
+    p.add_argument("--by-value", action="store_true", help="with --type finding: the findings in the order of their value, highest first, then the records naming each in `references`, "
+                   "then newest first, the findings not judged last")
     p.add_argument("--form", action="append", help="a finding's evidence form; repeatable, a finding listed when it carries every one given")
     p.add_argument("--only", action="store_true", help="with --form: the findings whose evidence carries those forms and no other")
     p.add_argument("--refers", metavar="ID|PATH", help="the records naming ID or PATH by a link, an evidence item, a source that is a path or a body link")
@@ -10921,8 +11116,12 @@ def _dispatch(cfg, a, today, as_json, quiet):
         elif a.cmd == "find":
             hits = cmd_find(cfg, recs, a, today)
             out["records"] = [summary_of(cfg, r, recs, today) for r in hits]
-            for r in hits:
+            sigs = signals_of(cfg, recs, hits) if a.signals else {}
+            for rec, r in zip(out["records"], hits):
+                rec.update(sigs.get(r.id, {}))
                 emit(f"{r.id} | {row_state(cfg, recs, r, today)} | {r['title']}")
+                for ln in signal_lines(sigs[r.id]) if a.signals else []:
+                    emit(ln)
             emit(f"{len(hits)} record(s)")
         elif a.cmd == "table":
             if a.top < 1:
