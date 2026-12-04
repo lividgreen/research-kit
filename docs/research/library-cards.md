@@ -92,6 +92,9 @@ The head line is the id in bold — lowercase letters, digits and hyphens, once 
 An extract says something: it carries a `Quote:` or a `Restated:` line, and the other labels are optional; a line opening with no label continues the field above it.
 It is written by `library extract`, which refuses a block that does not read back as written, and refuses an extract on a card graded `unread` that names no `via`.
 Where the card's copy is kept and has text, every quotation must stand in that text and a numbered locator — a theorem, a proposition, an equation, a section — must occur in it, unless the extract says under `Unanchored:` why the copy cannot bear it out; an extract with no copy, no text or another edition is counted unanchored with the reason and never passes silently.
+In a TeX source an escaped dollar sign `\$` is the figure's own text.
+A PDF's line-end hyphen is read both ways, each place by itself, as one word and as two.
+A quotation's word also matches a word of the text that is it followed by digits alone, as `inputs48` is for `inputs`; this is a heuristic, made for the reference numbers a text command prints fused to the word before them.
 
 ## A copy
 

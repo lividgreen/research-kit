@@ -104,6 +104,10 @@ An extract says something: it has a quotation or a restatement, and it is writte
 It is cited as the cite prefix, the key, `#` and the id.
 The anchor check is part of `library check`: where the card's copy is kept and has text, every quotation must stand in that text and a numbered locator — a theorem, a proposition, an equation, a section — must occur in it, and an extract that fails is a failure of the check.
 A quotation is compared by its words, cut at its mathematics, its ellipses and its brackets; a TeX source is read with its own macros of no argument put back and its commands dropped, and its numbers are not looked for, being the typesetter's.
+In a TeX source an escaped dollar sign `\$` is the figure's own text, read before any mathematics is cut.
+A line-end hyphen of a PDF's text is read both ways, each place by itself: `near-` closing a line and `human` opening the next stand as `nearhuman` and as `near human`, and a quotation may begin at the second word or end at the first.
+A quotation's word also matches a word of the text that is it followed by digits alone, since a text command prints a superscript reference number fused to the word before it (`inputs48`); this is a heuristic, and a quotation of a word that really bears digits after it is matched by it too.
+The default text command, `pdftotext` with no `-layout`, prints a page's columns one after the other; `-layout` renders two columns side by side, so a quotation across a line of them fails, and a project whose `library.toml` still carries the flag drops it and runs `library check`.
 An extract is counted unanchored, with the reason, and never passes silently, where no copy is kept, the copy is not on disk, the copy has no text, or the extract was read in another edition than the kept one and says so under `Unanchored:`.
 A restatement is not judged by the check: whether it is faithful is read by a person, against the page.
 A card graded unread carries no extract unless it names the card the work is known through.

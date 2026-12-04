@@ -93,7 +93,7 @@ directories = []
 
 [copy]
 # Prints a PDF's text with a form feed between pages; `{file}` stands for the kept copy.
-text_command = ["pdftotext", "-layout", "{file}", "-"]
+text_command = ["pdftotext", "{file}", "-"]
 
 [find]
 limit = 10
