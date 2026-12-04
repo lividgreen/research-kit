@@ -15,6 +15,11 @@ The `research` plugin:
   A project's `library.toml` is not rewritten; `/research:research-init` lists a `text_command` carrying `-layout` among its proposals.
 - A line-end hyphen of a PDF's text is read both ways, each place by itself, as one word and as two: a quotation holding `near-human` anchors where the text breaks `near-` and `human`, and so does one beginning at `human` or ending at `near`.
 - A quotation's word matches a word of the text that is it followed by digits alone, for the reference number a text command prints fused to the word before it (`inputs48`); this is a heuristic.
+- The flow's selftest runs under a stand-in linter that starts no process and reports no violation; the real `markdownlint` runs only in the cases that test linting, which say so and are skipped where it is not on PATH.
+  It prints, in its last lines, the times it started the linter and the seconds spent there; with `markdownlint` on PATH it takes about a minute where it took nearly five.
+- `reflow --as` taking a record's id for DEST is tested without `markdownlint` on PATH, where it failed.
+- A write of several records (a ranking, a reference with its ideas) lints them in one run before and one after, where it linted a file at a time.
+  Nothing a user of `flow` sees changes.
 
 The `formal` plugin:
 
@@ -26,6 +31,11 @@ The `formal` plugin:
 - `land`, step 2: the cold reader says what value Lean gives outside the intended domain wherever a statement uses natural-number subtraction, a division, an infimum, supremum, sum or limit that may be of an empty or divergent object, or a numeric coercion.
 - The workspace template's bar: a proof that needs more than the default elaboration budget is decomposed before a limit is raised, an override is named in the report with its reason and a limit is never removed; its report-back list gains the overrides added, the library search before a commissioned definition, and, for a commissioned declaration that did not land, what was tried, the fact it would need and any counterexample it suspects.
 - `handoff`: a target that commissions a new definition names one to three basic properties that pin it to the document's notion, proved as small lemmas beside it, and the prover searches the library before it defines; a target walled on the proof's difficulty is next dispatched at a higher reasoning effort or on a stronger model before it is dispatched again as it was.
+
+The repository:
+
+- `tools/release.py` runs `tests/run.py --no-selftests`: the checks of the versions, the manifests and the documentation; the full tests at the tag, in the release workflow, are the gate of the Release.
+- `docs/development.md` says which run belongs to whom: the builder runs the tests once, the reviewer the selftest of the scripts a pull request touches, and the pull request's jobs and the tag's job everything.
 
 ## v0.13.1 — 2026-11-28
 

@@ -2,7 +2,8 @@
 """The kit's tests: each script's selftest, the duplicated helpers held identical, the manifests
 held in step, every skill's frontmatter in the standard's form and every CLI subcommand named in
 its skill, Getting started's shell blocks run in order, the documentation is true of the tools and its links resolve, and the plugin
-validator where the Claude CLI is on PATH.  Exit 0 when everything passes."""
+validator where the Claude CLI is on PATH.  Exit 0 when everything passes.  `--no-selftests` leaves the selftests out
+(`tools/release.py` runs the rest; the tag's workflow runs everything)."""
 
 import ast
 import datetime
@@ -52,8 +53,8 @@ def source_of(path, names):
 
 
 def main():
-    print("selftests")
-    for name, path in SCRIPTS.items():
+    print("selftests" if "--no-selftests" not in sys.argv else "selftests skipped (--no-selftests)")
+    for name, path in SCRIPTS.items() if "--no-selftests" not in sys.argv else ():
         r = subprocess.run([sys.executable, str(path), "--selftest"], capture_output=True, text=True, timeout=600)
         check(f"{name} --selftest", r.returncode == 0, (r.stdout + r.stderr).strip().splitlines()[-1] if (r.stdout + r.stderr).strip() else "")
 

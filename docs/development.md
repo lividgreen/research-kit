@@ -59,11 +59,22 @@ runs each script's `--selftest` (one planted defect per rule; `formal`'s over a 
 
 It also runs `markdownlint` over the repository's Markdown with `.markdownlint.jsonc` where it is on PATH, and `claude plugin validate --strict` where the Claude CLI is on PATH.
 Nothing the tests run asks the network: they set `RESEARCH_KIT_OFFLINE=1`, which keeps the two setup probes from asking GitHub for the latest release, and the probes' selftests answer that request with stand-ins.
-The flow's selftest writes records under its built-in markdownlint configuration where `markdownlint` is on PATH, and fails without it in CI (`CI` set), where the workflows install it.
+The flow's selftest runs under a stand-in linter that starts no process and reports no violation; the real `markdownlint`, under the built-in configuration, runs only in the cases that test linting, which print a line saying they are skipped where `markdownlint` is not on PATH (the cases that need it fail without it in CI, `CI` set, where the workflows install it).
+It ends by printing how many times it started the linter and the seconds spent there.
+`python3 tests/run.py --no-selftests` runs the rest, which is what `tools/release.py` runs.
 The workflow in `.github/workflows/tests.yml` runs the same on every push and pull request, on every Python release from 3.11, the oldest the scripts accept, to 3.15, the newest, then builds the wheel the hooks install and runs each of its four console scripts.
 A checkout's hooks are tried in a project with `prek try-repo /path/to/research-kit flow-check --all-files` (or `pre-commit try-repo`); the package is the hooks' alone, and its console scripts import the skills' scripts the wheel build carries into it, so an editable install does not work.
 A checkout's plugins are tried in Claude Code by adding the checkout as a marketplace by its path, `/plugin marketplace add /path/to/research-kit`, which takes the name `research-kit` the released marketplace has.
 A trial install can stay in `~/.claude/plugins/cache/research-kit/<plugin>/<version>/`, and Claude Code reuses a cached copy whose version matches, so a release carrying the version the trial carried would run the trial's files: after a trial, remove the marketplace (`/plugin marketplace remove research-kit`) and delete `~/.claude/plugins/cache/research-kit` before adding the released one.
+
+### Which run belongs to whom
+
+The full tests are one run among several, so each run has its owner:
+
+- the builder runs `python3 tests/run.py` once, before opening the pull request;
+- the reviewer runs the selftest of the scripts the pull request touches, not the whole tests;
+- the pull request's jobs run everything, on each Python version, and so does the job at the tag, which is the gate of the Release;
+- `tools/release.py` runs the checks of the versions and the manifests, with no selftest.
 
 ## Releases
 
@@ -75,15 +86,15 @@ git push --atomic origin main v0.2.0
 ```
 
 The script writes the version into each plugin's `.claude-plugin/plugin.json` and `plugin.json`, the `metadata.version` of each of its skills, and research-kit's `pyproject.toml`; Claude Code refreshes an installed plugin only when the manifest's `version` changes.
-It turns the changelog's `## Unreleased` heading into the tag and the date (`## v0.2.0 — 2026-11-30`, the heading opening with the tag), runs the tests, commits and tags.
+It turns the changelog's `## Unreleased` heading into the tag and the date (`## v0.2.0 — 2026-11-30`, the heading opening with the tag), runs the tests without the selftests (`tests/run.py --no-selftests`: the version fields, the manifests, the skills and the documentation), commits and tags.
 Then it opens a fresh `## Unreleased` in a second commit, after the tag, so the changelog the website publishes at the tag carries no empty heading.
-It refuses an empty `## Unreleased`, a version not above the last release, an existing tag, a dirty tree or another branch, and a failed test leaves nothing committed; it pushes nothing, and the atomic push sends both commits and the tag or none of them.
+It refuses an empty `## Unreleased`, a version not above the last release, an existing tag, a dirty tree or another branch, and a failed check leaves nothing committed; it pushes nothing, and the atomic push sends both commits and the tag or none of them.
 The tests hold the version fields equal to each other and to the changelog's last release, and every changelog heading to `## Unreleased` or `## vX.Y.Z — YYYY-MM-DD`.
 The marketplace entry carries no version of its own.
 The release workflow then moves the branch `latest` to the tag, by a fast-forward, so a marketplace at `latest` follows the releases ([Install](install.md#following-the-releases)); a resend for an older tag leaves it where it is.
 The tag is what a project's remote hooks pin (pre-commit's `rev`) and what Zenodo archives; no file names the current version outside those version fields and the changelog's headings; a past release named as history is allowed.
 
-The pushed tag starts `.github/workflows/release.yml`, which does the rest: it runs the tests at the tag, refuses a tag that is not the version the manifests carry, creates the GitHub Release titled with the tag and with the tag's section of `CHANGELOG.md` as its notes (no section, no release), and tells the website's repository, which records the release on the project card and publishes the documentation at the tag.
+The pushed tag starts `.github/workflows/release.yml`, which does the rest: it runs the full tests at the tag, which are the gate of the Release, refuses a tag that is not the version the manifests carry, creates the GitHub Release titled with the tag and with the tag's section of `CHANGELOG.md` as its notes (no section, no release), and tells the website's repository, which records the release on the project card and publishes the documentation at the tag.
 Run by hand with a tag, the workflow creates a Release that is missing and resends the announcement for one that exists.
 The announcement needs the repository secret `WWW_DISPATCH_TOKEN`, a fine-grained token with contents write on `lividgreen/www.livid.work` and nothing else.
 
