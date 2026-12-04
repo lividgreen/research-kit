@@ -20,6 +20,8 @@ The final build shows ALL diagnostics, never a success-only grep: a filter that 
 Bar: no `sorry`/`admit`/`native_decide`; the standard axioms only; statement-first (statement → fidelity review against the document's text → prove → build → guard).
 Refute first: the opening move on any commissioned statement is a bounded refutation attempt, COMPUTED at the parameters the handoff's `Refute first:` line names, in a scratch file, within a fixed budget; reported either way; a refutation is a guard-family candidate, restated as a checked guard, and no proof work is done on the statement.
 A joint-satisfiability witness is commissioned beside any theorem with two or more hypotheses (`<theorem>_nonvacuous`); if none can be built, say so in the report — a finding about the theorem, not a step to skip.
+A proof that needs more than the default elaboration budget is decomposed before a limit is raised; an override is named in the report with its reason, and a limit is never removed.
+The options are `maxHeartbeats`, `synthInstance.maxHeartbeats`, `synthInstance.maxSize`, `maxRecDepth` and `exponentiation.threshold`.
 A predecessor's statement is fixed by the sink: proving a predecessor of a landed sink theorem, its statement is the sink's hypothesis VERBATIM; if the proof needs the statement changed, report the change and stop.
 
 ## Workspace facts
@@ -63,5 +65,5 @@ The root session writes the prose from that.
 
 ## Report back — end of a handoff
 
-What landed (declarations and files) · the guard count if it moved · the manifests regenerated, yes or no · build evidence (exit code, job count, which guard modules re-elaborated) · anything statement-first REJECTED and why · the refute-first attempt (parameters, outcome) · the `_nonvacuous` witness landed, or why none could be · for a predecessor of a sink-first bundle, that its statement is the sink's hypothesis verbatim · the verbatim drift list of the root's checks · any boundary that moved · confirmation that nothing outside the workspace and the manifests was written.
+What landed (declarations and files) · the guard count if it moved · the manifests regenerated, yes or no · build evidence (exit code, job count, which guard modules re-elaborated) · anything statement-first REJECTED and why · the refute-first attempt (parameters, outcome) · the `_nonvacuous` witness landed, or why none could be · the elaboration-budget overrides added, each with its reason · for a commissioned new definition, what the library was searched for before it was defined · for a commissioned declaration that did not land, what was tried, the fact it would need, and any counterexample it suspects · for a predecessor of a sink-first bundle, that its statement is the sink's hypothesis verbatim · the verbatim drift list of the root's checks · any boundary that moved · confirmation that nothing outside the workspace and the manifests was written.
 On a `session=continue` handoff, your own earlier record of what was tried and rejected is authoritative — do not re-derive it.

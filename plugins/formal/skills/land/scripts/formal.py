@@ -43,6 +43,8 @@ package and any prover's declaration list may follow:
     instance <module> <theorem> <class>    a class one of its instance binders carries
     uses <module> <decl> <const>           a project declaration the decl's elaborated statement refers to
                                            (a definition's value too); what `readback` follows
+    axiom <module> <name>                  a counted declaration that is an axiom in the compiled
+                                           environment, beside its own row; what `handback` marks
 
 Exit codes: 0 clean; 1 problems found (each printed with its place); 2 could not run — a
 distinct code, so an exit-code reader never mistakes "did not run" for "clean".
@@ -261,7 +263,7 @@ def find_root(start=None):
 
 # --- the manifest grammar -----------------------------------------------------------------
 
-KINDS = ("module", "private", "field", "hypothesis", "instance", "uses", "decl")
+KINDS = ("module", "private", "field", "hypothesis", "instance", "uses", "axiom", "decl")
 Row = namedtuple("Row", "kind module name extra lineno raw")
 # a field of a row: a run of non-space characters, a «…» part kept whole with any spaces inside it
 FIELD = re.compile(r"(?:«[^»]*»|[^\s«])+")
@@ -292,6 +294,8 @@ def rows_from_text(text, name="manifest"):
             yield Row("instance", p[1], p[2], p[3], lineno, raw)
         elif p[0] == "uses" and len(p) == 4:
             yield Row("uses", p[1], p[2], p[3], lineno, raw)
+        elif p[0] == "axiom" and len(p) == 3:
+            yield Row("axiom", p[1], p[2], None, lineno, raw)
         elif len(p) == 2 and p[0] not in KINDS:
             yield Row("decl", p[0], p[1], None, lineno, raw)
         else:
@@ -320,6 +324,22 @@ def rows_at(cfg, rev):
         r = subprocess.run(["git", "show", f"{rev}:./{rel}"], cwd=cfg.root, capture_output=True, encoding="utf-8")
         if r.returncode == 0:
             out.extend(rows_from_text(r.stdout, f"{m.name}@{rev}"))
+    return out
+
+
+def undeclared_axiom_section(cfg, rev=None):
+    """The manifests with no `axiom` section line, which an older generator wrote and which therefore carry none, as
+    the names `formal.toml` binds: of the tree, or, with `rev`, of that git revision (a file absent there skipped)."""
+    out = []
+    for m in cfg.manifests:
+        if rev is None:
+            text = m.read_text(encoding="utf-8") if m.is_file() else None
+        else:
+            r = subprocess.run(["git", "show", f"{rev}:./{m.relative_to(cfg.root).as_posix()}"], cwd=cfg.root,
+                               capture_output=True, encoding="utf-8")
+            text = r.stdout if r.returncode == 0 else None
+        if text is not None and AXIOM_ROWS.search(text) is None:
+            out.append(m.name)
     return out
 
 
@@ -357,7 +377,7 @@ def private_only(tok, pool, private):
 RESOLVER_PROTOCOL = 1
 # the fields a row carries beside its kind, file, line and module, under the names the grammar in `--help` gives them
 ROW_FIELDS = {"module": ("count",), "decl": ("name",), "private": ("name",), "field": ("name",),
-              "hypothesis": ("theorem", "condition"), "instance": ("theorem", "class"), "uses": ("decl", "const")}
+              "hypothesis": ("theorem", "condition"), "instance": ("theorem", "class"), "uses": ("decl", "const"), "axiom": ("name",)}
 ROWS_SCHEMA = 1
 RESOLVE_SCHEMA = 1
 NAME_RX = r"(?:«[^»]*»|[^\s«»#/])+"
@@ -378,7 +398,7 @@ def rows_json(cfg):
     out = []
     for m in cfg.manifests:
         for r in rows_from_text(manifest_text(cfg, m), row_file(cfg, m)):
-            vals = (r.extra,) if r.kind == "module" else (r.name,) if r.kind in ("decl", "private", "field") else (r.name, r.extra)
+            vals = (r.extra,) if r.kind == "module" else (r.name,) if r.kind in ("decl", "private", "field", "axiom") else (r.name, r.extra)
             out.append({"kind": r.kind, "file": row_file(cfg, m), "line": r.lineno, "module": r.module,
                         **dict(zip(ROW_FIELDS[r.kind], vals))})
     return out
@@ -413,7 +433,7 @@ def name_index(all_rows):
     """The names a target can denote, as (the modules a `module` row names, the declarations each dotted suffix of a
     name reaches, the names that are public, the names that are private, the names of each module), the reaches and
     the two kinds in each module and overall (under the key None).  A `decl` or `field` row is public, a `private`
-    row private; a `hypothesis`, `instance` or `uses` row is no declaration."""
+    row private; a `hypothesis`, `instance`, `uses` or `axiom` row is no declaration."""
     modules, reach, public, private = set(), defaultdict(lambda: defaultdict(set)), defaultdict(set), defaultdict(set)
     by_module = defaultdict(set)
     for r in all_rows:
@@ -883,16 +903,36 @@ def do_handback(cfg, base, handoff):
     fld_add, fld_rm = sorted(h_fld - b_fld), sorted(b_fld - h_fld)
     mod_delta = {m: (b_mod.get(m), h_mod.get(m)) for m in set(b_mod) | set(h_mod) if b_mod.get(m) != h_mod.get(m)}
     inst = instantiations(new_pub + new_priv, b_pub)
+    # an axiom is new where it is among the new declarations or, the base manifest having the section, where the
+    # base listed none of that name: against a base of an older generator every axiom it had would read new
+    b_axioms = {r.name for r in base_rows if r.kind == "axiom"}
+    base_old = bool(undeclared_axiom_section(cfg, base))
+    new_axioms = sorted(n for n in {r.name for r in head_rows if r.kind == "axiom"}
+                        if n not in b_axioms and (n not in b_all or not base_old))
+    old_head = undeclared_axiom_section(cfg)
     print(f"handback: manifest {base} -> working tree ({len(b_all)} -> {len(h_all)} declarations, "
           f"{len(b_mod)} -> {len(h_mod)} modules)")
 
     def block(title, names):
         print(f"\n{title} ({len(names)}):")
         for n in names:
-            print(f"  {n}  [{h_module_of.get(n) or b_module_of.get(n)}]")
+            print(f"  {n}  [{h_module_of.get(n) or b_module_of.get(n)}]" + ("  <- AXIOM" if n in new_axioms else ""))
 
     block("NEW PUBLIC", new_pub)
     block("NEW PRIVATE", new_priv)
+    if new_axioms:
+        print(f"\nNEW AXIOMS ({len(new_axioms)}) — a declared `axiom` raises no build warning and this command reads no proof; "
+              "each is a new assumption, named in the log entry and held against the commission:")
+        for n in new_axioms:
+            print(f"  {n}  [{h_module_of.get(n) or b_module_of.get(n)}]")
+    if old_head:
+        print(f"\nAXIOMS not read: {', '.join(old_head)} has no `axiom` section line — the generator that wrote it predates it, "
+              "so it carries no axiom row and a new `axiom` is not marked here: copy the land skill's scripts/DeclManifest.lean "
+              f"over the workspace's and regenerate: {cfg.generate or 'the command formal.toml binds in [manifest] generate'}")
+    if base_old and not old_head:
+        print("\nAXIOMS in the base not read: the base manifest has no `axiom` section line, so an axiom among the new "
+              "declarations is marked and one a declaration already in the base turned into is not; compare against a "
+              "base regenerated with the current DeclManifest.lean for that")
     block("REMOVED", removed)
     if to_private or to_public:
         block("VISIBILITY public -> private", to_private)
@@ -1030,6 +1070,8 @@ MODIFIER_ABOVE = re.compile(r"^(?:@\[.*\]\s*$|(?:omit|include|set_option|open)\b
 OPEN_BRACKETS, CLOSE_BRACKETS = "([{⟨⦃", ")]}⟩⦄"
 # a manifest the generator wrote with its `uses` section: a row of it, or the header line that says it was written
 USES_ROWS = re.compile(r"^(?:uses\s|#\s*uses rows:)", re.M)
+# likewise a manifest the generator wrote with its `axiom` section: a row of it, or the header line that says it was written
+AXIOM_ROWS = re.compile(r"^(?:axiom\s|#\s*axiom rows:)", re.M)
 NAMESPACE_LINE = re.compile(r"^namespace\s+(\S+)")
 SECTION_LINE = re.compile(r"^(?:@\[[^\]]*\]\s*)?(?:(?:public|private|noncomputable)\s+)*section\b")
 END_LINE = re.compile(r"^end\b")
@@ -2479,6 +2521,32 @@ def handback_scenarios(root, expect):
     regenerate(base_manifest)
     code, out = run()
     case("a guard removed lowers the live total", "GUARDS: +0 -1 since HEAD; live total 2." in out, out[-600:])
+    with_ax = "# axiom rows: 1\n" + base_manifest + "Lib.A Lib.A.ax\naxiom Lib.A Lib.A.ax\n"
+    regenerate(with_ax)
+    code, out = run()
+    case("against a base manifest with no `axiom` section line, the new axiom is marked and the gap is said",
+         code == 0 and "  Lib.A.ax  [Lib.A]  <- AXIOM" in out and "AXIOMS in the base not read" in out, out[-700:])
+    case("a new axiom is marked among the new declarations and printed in a block of its own, the exit code unchanged",
+         code == 0 and "NEW AXIOMS (1)" in out and "  Lib.A.ax  [Lib.A]  <- AXIOM" in out and out.count("<- AXIOM") == 1
+         and "AXIOMS not read" not in out, out[-700:])
+    regenerate(base_manifest + "Lib.A Lib.A.ax\n")
+    code, out = run()
+    case("a manifest with no `axiom` section line is said to carry none, with the step that regenerates it",
+         code == 0 and "NEW AXIOMS" not in out and "AXIOMS not read: decls.txt has no `axiom` section line" in out
+         and "DeclManifest.lean" in out and "regenerate" in out, out[-700:])
+    regenerate(with_ax)
+    sh("add", "-A")
+    sh("commit", "-qm", "axiom", "--no-verify")
+    code, out = run()
+    case("an axiom the base manifest lists is not new", code == 0 and "NEW AXIOMS" not in out and "AXIOMS not read" not in out, out[-400:])
+    regenerate(with_ax.replace("# axiom rows: 1", "# axiom rows: 2") + "private Lib.A Lib.A.ax2\naxiom Lib.A Lib.A.ax2\n")
+    code, out = run()
+    case("only the axiom the base does not list is new, a private one too",
+         code == 0 and "NEW AXIOMS (1)" in out and "  Lib.A.ax2  [Lib.A]  <- AXIOM" in out and out.count("<- AXIOM") == 1, out[-700:])
+    regenerate(with_ax + "axiom Lib.A Lib.A.foo\n")
+    code, out = run()
+    case("a declaration of the base turned into an axiom is a new axiom, against a base that has the section",
+         code == 0 and "NEW AXIOMS (1)" in out and "  Lib.A.foo  [Lib.A]" in out and "AXIOMS in the base not read" not in out, out[-700:])
     return ok
 
 
@@ -2660,6 +2728,12 @@ def structure_scenarios(root, expect):
            code == 1 and "missing: Lib.Z" in out and "does not import Lib.Z" in out, out[-400:])
     (root / "ws" / "Lib" / "Z.lean").unlink()
     umbrella.write_text(full + "import Lib.Gone\n", encoding="utf-8")
+    manifest.write_text(FIXTURE_MANIFEST + "axiom Lib.A Lib.A.KB\n", encoding="utf-8")
+    code, out = quiet(do_check, Config(root))
+    expect("check: an `axiom` row is read as a kind, counted in the coverage line", "axiom 1" in out and "matches no known row kind" not in out, out[-400:])
+    manifest.write_text(FIXTURE_MANIFEST + "axiom Lib.A\n", encoding="utf-8")
+    code, out = quiet(do_check, Config(root))
+    expect("check: an `axiom` row without its declaration's name is a problem", code == 1 and "matches no known row kind" in out and "axiom Lib.A" in out, out[-400:])
     manifest.write_text(FIXTURE_MANIFEST + "module Lib.Old 0\n", encoding="utf-8")
     code, out = quiet(do_check, Config(root))
     expect("check: an umbrella importing a module not in the tree, and a manifest module not in it, are problems",
@@ -3094,23 +3168,24 @@ def resolve_scenarios(root, expect):
     out = run("rows", "--json")
     expect("rows --json: a row matching no kind is exit 1 with its file and line, and no JSON",
            out.returncode == 1 and out.stdout.strip().startswith(f"formal rows: scripts/decls.txt:{FIXTURE_MANIFEST.count(chr(10)) + 1} matches no known row kind") and "{" not in out.stdout.split("matches", 1)[0], out.stdout)
-    manifest.write_text(FIXTURE_MANIFEST + "private Lib.B Lib.B.helper_lemma\n", encoding="utf-8")
+    manifest.write_text(FIXTURE_MANIFEST + "private Lib.B Lib.B.helper_lemma\naxiom Lib.A Lib.A.KB\n", encoding="utf-8")
     out = run("rows", "--json")
     doc = json.loads(out.stdout)
     by_kind = {}
     for r in doc["rows"]:
         by_kind.setdefault(r["kind"], r)
     expect("rows --json: the schema number and every row in the manifest's order, with kind, file, line and module",
-           out.returncode == 0 and doc["schema"] == ROWS_SCHEMA and len(doc["rows"]) == 15
+           out.returncode == 0 and doc["schema"] == ROWS_SCHEMA and len(doc["rows"]) == 16
            and doc["rows"][0] == {"kind": "module", "file": "scripts/decls.txt", "line": 4, "module": "Lib", "count": 0}
            and [r["line"] for r in doc["rows"]] == sorted(r["line"] for r in doc["rows"]), out.stdout[:300])
     expect("rows --json: each kind's own fields under the grammar's names",
            by_kind["decl"]["name"] == "Lib.A.KB" and by_kind["private"]["name"] == "Lib.B.helper_lemma"
            and (by_kind["hypothesis"]["theorem"], by_kind["hypothesis"]["condition"]) == ("Lib.A.kb_le", "Lib.B.Cond")
            and (by_kind["instance"]["theorem"], by_kind["instance"]["class"]) == ("Lib.A.kb_le", "DecidableEq")
-           and (by_kind["uses"]["decl"], by_kind["uses"]["const"]) == ("Lib.A.kb_le", "Lib.A.KB") and by_kind["module"]["count"] == 0, str(by_kind))
+           and (by_kind["uses"]["decl"], by_kind["uses"]["const"]) == ("Lib.A.kb_le", "Lib.A.KB") and by_kind["module"]["count"] == 0
+           and by_kind["axiom"]["name"] == "Lib.A.KB" and by_kind["axiom"]["module"] == "Lib.A" and "count" not in by_kind["axiom"], str(by_kind))
     out = run("rows")
-    expect("rows: each manifest's count per kind", out.returncode == 0 and "scripts/decls.txt: decl 6, hypothesis 1, instance 1, module 4, private 1, uses 2" in out.stdout, out.stdout)
+    expect("rows: each manifest's count per kind", out.returncode == 0 and "scripts/decls.txt: axiom 1, decl 6, hypothesis 1, instance 1, module 4, private 1, uses 2" in out.stdout, out.stdout)
     manifest.write_text(FIXTURE_MANIFEST, encoding="utf-8")
 
 
@@ -3452,6 +3527,7 @@ def selftest_cases():
         expect("handoff: a word that only contains a meta name is not one", not problems, "; ".join(problems)[:200])
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
+        expect("--help: the grammar names the `axiom` row", "axiom <module> <name>" in __doc__)
         expect("handback: the landing scenarios", handback_scenarios(root, expect))
     with tempfile.TemporaryDirectory() as tmp:
         package_scenarios(Path(tmp), expect)

@@ -203,6 +203,18 @@ statement; an instance the elaborator synthesizes for a binder that is not writt
 and appears only in a value.  The line `# uses rows: N` in the header says the section was written,
 so a package whose declarations refer to none of each other is not mistaken for a manifest of an
 older generator.
+
+## The axiom section
+
+A trailing `axiom <module> <declaration>` row names, for a counted declaration, one that is an
+AXIOM in the compiled environment: its constant is `ConstantInfo.axiomInfo`, read from the
+environment and never from a source line.  The declaration keeps its own row beside it, public or
+`private`, so the section adds a kind of fact and no declaration.  `formal handback` reads it to mark a
+new axiom among the new declarations, since a declared `axiom` raises no build warning and the
+`#print axioms` guards live in the workspace the prover may edit.  A `theorem` that depends on an
+axiom is not listed: the row is for the declaration that IS one.  The line `# axiom rows: N` in the
+header says the section was written, so a package that declares no axiom is not mistaken for a
+manifest of an older generator.
 -/
 
 open Lean
@@ -452,6 +464,10 @@ def usesOf (own : List Name) (env : Environment) (self : Name) (ci : ConstantInf
   (usedConstants env ci ++ defaultConstants env self).filterMap (standsFor own env)
     |>.filter (· != self)
 
+/-- Is this constant an axiom in the compiled environment? -/
+def isAxiomDecl (ci : ConstantInfo) : Bool :=
+  match ci with | .axiomInfo _ => true | _ => false
+
 /-- Every `(module, declaration)` pair of the package recorded in `env`, split
 into the public pairs and the `private` pairs (see the module docstring's
 "private section"); every `(module, field)` pair (citable, not counted — see
@@ -461,10 +477,12 @@ of 0); every `(module, theorem, condition)` triple a PUBLIC theorem's
 binders carry (see "the hypothesis section"); and every `(module, theorem,
 class)` triple a PUBLIC theorem's instance binders carry (see "the instance
 section"); and every `(module, declaration, constant)` triple of the declarations a counted
-declaration's elaborated statement refers to (see "the uses section"). -/
+declaration's elaborated statement refers to (see "the uses section"); and every `(module,
+declaration)` pair of the counted declarations that are axioms (see "the axiom section"). -/
 def packagePairs (roots own : List Name) (env : Environment) :
     Array (Name × Name) × Array (Name × Name) × Array (Name × Name) × Array Name ×
-      Array (Name × Name × Name) × Array (Name × Name × Name) × Array (Name × Name × Name) := Id.run do
+      Array (Name × Name × Name) × Array (Name × Name × Name) × Array (Name × Name × Name) ×
+      Array (Name × Name) := Id.run do
   let mods := env.header.moduleNames
   let data := env.header.moduleData
   let mut pubPairs := #[]
@@ -474,6 +492,7 @@ def packagePairs (roots own : List Name) (env : Environment) :
   let mut hyps := #[]
   let mut insts := #[]
   let mut uses := #[]
+  let mut axioms := #[]
   for i in [0 : mods.size] do
     let m := mods[i]!
     if inRoots roots m then
@@ -481,6 +500,8 @@ def packagePairs (roots own : List Name) (env : Environment) :
       for n in data[i]!.constNames do
         if let some ci := env.find? n then
           if counts env n ci then
+            if isAxiomDecl ci then
+              axioms := axioms.push (m, userName n)
             if isPrivateDecl n then
               privPairs := privPairs.push (m, userName n)
             else
@@ -506,7 +527,7 @@ def packagePairs (roots own : List Name) (env : Environment) :
             else if let some (.opaqueInfo _) := env.find? o then
               for c in usesOf own env o ci do
                 uses := uses.push (m, userName o, userName c)
-  return (pubPairs, privPairs, fields, seen, hyps, insts, uses)
+  return (pubPairs, privPairs, fields, seen, hyps, insts, uses, axioms)
 
 /-- Sort the lines and drop adjacent duplicates. -/
 def sortedNub (xs : Array String) : Array String := Id.run do
@@ -540,7 +561,8 @@ environment imported without them answers `false` to all three — the filter
 would silently stop filtering rather than fail. -/
 unsafe def scanRoots (roots own : List Name) :
     IO (List Name × Array (Name × Name) × Array (Name × Name) × Array (Name × Name) × Array Name ×
-      Array (Name × Name × Name) × Array (Name × Name × Name) × Array (Name × Name × Name)) := do
+      Array (Name × Name × Name) × Array (Name × Name × Name) × Array (Name × Name × Name) ×
+      Array (Name × Name)) := do
   enableInitializersExecution
   let env ← importModules (roots.toArray.map ({ module := · })) {} (loadExts := true)
   let own ← if own.isEmpty then workspaceRoots env roots else pure own
@@ -574,7 +596,7 @@ unsafe def main (args : List String) : IO Unit := do
     unless ← dir.pathExists do
       throw <| IO.userError s!"output directory does not exist: {dir}"
 
-  let (own, pubPairs, privPairs, fields, mods, hyps, insts, uses) ← scanRoots roots own
+  let (own, pubPairs, privPairs, fields, mods, hyps, insts, uses, axioms) ← scanRoots roots own
 
   let pubDeclLines := sortedNub <| pubPairs.map fun (m, n) => s!"{m} {n}"
   let privDeclLines := sortedNub <| privPairs.map fun (m, n) => s!"{m} {n}"
@@ -583,11 +605,12 @@ unsafe def main (args : List String) : IO Unit := do
   let hypLines := sortedNub <| hyps.map fun (m, thm, cond) => s!"{m} {thm} {cond}"
   let instLines := sortedNub <| insts.map fun (m, thm, cls) => s!"{m} {thm} {cls}"
   let useLines := sortedNub <| uses.map fun (m, d, c) => s!"{m} {d} {c}"
+  let axiomLines := sortedNub <| axioms.map fun (m, n) => s!"{m} {n}"
 
   -- The combined public+private set, kept purely for counting: module counts
   -- and the header total must not move when a declaration is privatized,
   -- only its section does (see the module docstring's "private section").
-  -- Hypothesis, instance and uses rows are NOT part of this count either — they
+  -- Hypothesis, instance, uses and axiom rows are NOT part of this count either — they
   -- are a citable fact about an already-counted theorem, not a fifth or
   -- sixth kind of declaration, and the header below is left untouched by
   -- them for the same reason.
@@ -604,17 +627,20 @@ unsafe def main (args : List String) : IO Unit := do
   let ownLine := s!"# own roots: {String.intercalate "," (own.map toString)}"
   -- says the uses section was written, so an empty one is no older generator's manifest
   let usesLine := s!"# uses rows: {useLines.size}"
+  -- likewise for the axiom section: no axiom is no older generator's manifest
+  let axiomLine := s!"# axiom rows: {axiomLines.size}"
   let moduleLines := counted.map fun (m, c) => s!"module {m} {c}"
   let fieldSection := fieldLines.map fun l => s!"field {l}"
   let privSection := privDeclLines.map fun l => s!"private {l}"
   let hypSection := hypLines.map fun l => s!"hypothesis {l}"
   let instSection := instLines.map fun l => s!"instance {l}"
   let usesSection := useLines.map fun l => s!"uses {l}"
+  let axiomSection := axiomLines.map fun l => s!"axiom {l}"
   IO.FS.writeFile out <|
     String.intercalate "\n"
-      (header :: ownLine :: usesLine :: (moduleLines ++ pubDeclLines ++ fieldSection ++ privSection
-                    ++ hypSection ++ instSection ++ usesSection).toList) ++ "\n"
+      (header :: ownLine :: usesLine :: axiomLine :: (moduleLines ++ pubDeclLines ++ fieldSection ++ privSection
+                    ++ hypSection ++ instSection ++ usesSection ++ axiomSection).toList) ++ "\n"
 
   IO.eprintln s!"wrote {out}: {modules.size} modules, {declLines.size} declarations \
     ({privDeclLines.size} private), {fieldLines.size} fields, {hypLines.size} hypothesis rows, \
-    {instLines.size} instance rows, {useLines.size} uses rows"
+    {instLines.size} instance rows, {useLines.size} uses rows, {axiomLines.size} axiom rows"

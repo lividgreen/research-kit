@@ -29,7 +29,9 @@ Against HEAD (or `--base REV`) it prints:
 Everything the report names must be there; everything the diff shows that the report omits is the surplus that makes a document boundary stale.
 It exits 1 on a document citing a name that is now private or removed.
 A cited name that left the manifests and is in `[documents] upstream` is not a failure: it is printed in a block of its own, `MOVED UPSTREAM`, one line a site (document, line, token), and the exit code does not count it; a name gone private is not moved upstream.
-It reads no proof: a `sorry`, an `admit`, a `native_decide` or a new `axiom` is the build's warnings and the project's `#print axioms` guards to catch, so quote both in the landing.
+It reads no proof: a `sorry`, an `admit` or a `native_decide` is the build's warnings and the project's `#print axioms` guards to catch, so quote both in the landing.
+A new `axiom` is in the diff, since a declared `axiom` raises no build warning and the guards live in the workspace the prover may edit: the generator writes an `axiom` row, beside its own row, for each counted declaration that is an axiom in the compiled environment, and `formal handback` marks each new one among the new declarations and prints the new ones in a block of their own, `NEW AXIOMS`, the exit code unchanged; name each in the log entry.
+A manifest with no `axiom` section line is an older generator's and carries none: `formal handback` says so and that a new `axiom` is not marked, and the step is to copy `scripts/DeclManifest.lean` over the workspace's and regenerate.
 Name each ABSENT commissioned declaration in the log entry under what did not land, whatever the report says; a PRIVATE one is in the tree but not citable, so no row names it.
 Each manifest is compared with the edited modules of its own package only, so regenerating one package's manifest does not refuse on another's, and an edited umbrella that holds only imports and guards needs no regeneration; a proof-only edit elsewhere still does, since the text cannot tell it from a changed statement.
 
@@ -48,11 +50,14 @@ A name the manifests do not list is counted unresolved, so `formal readback` exi
 Then one fresh subagent, given the packet and nothing else — no document, no record, no other source file — writes out in plain prose what each declaration literally asserts: every binder and its role, the conclusion exactly as strong as written, what is NOT claimed; "as defined elsewhere" where a name has no definition in the packet.
 Where the packet is too large for one cold reader, build one per commissioned declaration (`formal readback NAME -o PACKET` each) and give each its own fresh subagent; a subagent never reads two halves of one statement.
 Compare that prose to the document's statement sentence by sentence and quantifier by quantifier, and record the verdict per declaration in the log entry, quoting any mismatch verbatim.
+Wherever a statement uses natural-number subtraction, a division, an infimum, supremum, sum or limit that may be of an empty or divergent object, or a numeric coercion, the reader says what value Lean gives outside the intended domain.
 A mismatch is resolved by changing the ROW or sending the statement back — never by reading the document into the Lean.
 
 ## 3. Open every commissioned declaration at its binders, and TIER every binder
 
 The manifest resolves a NAME; the statement behind it is read in the source — quantifiers, hypotheses, what is existential and what is universal, the guard's own axiom line — copied from the file, never from the report and never from the design record that commissioned it.
+Each landed statement is held against the signature the handoff quoted, and a difference is named in the log entry with the prover's reason.
+Where a landing edits an existing definition, the cited theorems in other modules that use it are listed from the manifest's `uses` rows (`formal rows --json`) and their rows re-read.
 Every binder is one of four tiers: VERBATIM (the document's statement carries it); ADAPTER (an encoding the document has no counterpart for — a typeclass instance, a decidability, finiteness or measurability witness, a carrier's encoding; the packet's instance-binder line is where this tier starts, not where it ends); IMPLIED (a regularity the document assumes globally and states once); UNANCHORED (a proof-route convenience with no counterpart).
 "Implied" is never the sole justification for a binder that changes the statement's strength, and an UNANCHORED binder is not written into the document's statement as mathematics until the landing has said why it is there.
 Guards commissioned together — one refuting instance per hypothesis, described in parallel — are read one by one, each at its own statement, since parallel prose is not evidence of parallel binders: whether its witness is in the statement or only built in the proof (an `∃` over worlds names none), at which stage or parameters it is stated, and whether it proves a value or only a bound; each row is written from its own guard.
@@ -98,11 +103,11 @@ Where the research plugin is set up, and the landing rewired a cross-document im
 
 `scripts/DeclManifest.lean` beside the CLI writes a Lean package's manifest in the row grammar the CLI reads (the research flow asks `formal resolve`, below, and reads no manifest): from the workspace, after a genuine build, `lake env lean --run DeclManifest.lean --roots Root1,Root2 --out ../scripts/decls.txt`, with `--own` naming the roots whose Prop-valued definitions count as named conditions, by default every root built in the workspace's own packages — a package required by path among them, a dependency's checkout under `.lake/packages/` and the toolchain left out — printed and written as the manifest's `# own roots:` line, which `formal check` holds against `[packages]`, so a command passes `--own` only where the default is not the project's (the project copies the file into its workspace, once, and binds one command per package in `formal.toml`'s `generate`).
 It walks the compiled environment, so it needs the build current, and its counting rule is stated in its own header: what counts as a declaration, what is a field, what is private, which binders are named conditions, which instance classes a theorem carries and which declarations a statement refers to.
-Another prover writes the same seven row kinds with its own tool.
+Another prover writes the same eight row kinds with its own tool.
 
 ## The manifests' readers
 
-`formal rows --json` prints `{"schema": 1, "rows": […]}`: every row of the bound manifests in their order, with its `kind`, `file`, `line` and `module`, and the kind's own fields under the names the grammar in `formal --help` gives them (`count` for `module`; `name` for `decl`, `private` and `field`; `theorem` and `condition` for `hypothesis`; `theorem` and `class` for `instance`; `decl` and `const` for `uses`).
+`formal rows --json` prints `{"schema": 1, "rows": […]}`: every row of the bound manifests in their order, with its `kind`, `file`, `line` and `module`, and the kind's own fields under the names the grammar in `formal --help` gives them (`count` for `module`; `name` for `decl`, `private` and `field`; `theorem` and `condition` for `hypothesis`; `theorem` and `class` for `instance`; `decl` and `const` for `uses`; `name` also for `axiom`).
 It is the one read of the manifests outside the plugin, so a project's own script reads the rows here and filters them by the kinds it knows: a new kind is a new value of `kind` under the same schema number, which moves only when a kind's fields change, and an old reader ignores it.
 Without `--json` it prints each manifest's count per kind.
 It exits 1, with the file and line and no JSON, where a row matches no kind, since a row is never absorbed into another kind, and 2 where `formal.toml` or a manifest is missing; `formal check` stays the strict validator of a manifest.

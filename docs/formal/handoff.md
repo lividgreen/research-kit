@@ -7,7 +7,7 @@ The [`handoff`](../../plugins/formal/skills/handoff/SKILL.md) skill, `/formal:ha
 ## What a handoff carries
 
 - One title line saying what the bundle is, inside literal `<prompt session=fresh>` or `<prompt session=continue>` tags, a `continue` stating its reason after the title, with nothing after the closing tag.
-- Numbered targets, each with the goal, its sources (the record, the document section or row quoted, the modules) and its own bar; a target with two or more hypotheses commissions a `<theorem>_nonvacuous` witness beside it, and a bundle of more than one piece lands sink-first, its `Bundle shape:` line saying so or why not.
+- Numbered targets, each with the goal, its sources (the record, the document section or row quoted, the modules) and its own bar; a target with two or more hypotheses commissions a `<theorem>_nonvacuous` witness beside it, and a target that commissions a new definition names one to three basic properties that pin it to the document's notion, proved as small lemmas beside it, and the prover searches the library for an existing notion before it defines; a bundle of more than one piece lands sink-first, its `Bundle shape:` line saying so or why not.
 - Target-specific warnings only — a known trap of the workspace, a refactor's byte-identical set, the docstring-register warning wherever a record is named as a source — since the standing rules live in the workspace's instructions and load in every prover session.
 - The close, a `Refute first:` line naming the smallest parameters at which the commissioned statement can be computed, and a `Commissioned:` line listing every declaration the prompt commissions, which the landing looks up in the manifests.
 
@@ -16,6 +16,7 @@ The turn has two parts and nothing after them: first the records, the gates and 
 Where the research plugin is set up, the work is among the records, in the flow, as the prover's task in the agent's hand: where the hand already holds the task it is handed over as it is, and where the hand holds the question the task is minted into the agent's deck (`flow task "…" --summary "…" --ref Q --tag research --for agent`).
 Its draw for a prover that runs in parallel while the session works on something else is a deviation from the session, so the agent proposes it and draws on your word (`flow draw T --owner agent`), a project's instructions possibly carrying your standing ruling for it.
 The drawn task is held in the agent's hand while the prover works and counts toward the hand's limit, the handoff's log entry says where it went, and the landing closes it.
+A target that came back walled on the proof's difficulty, its statement not in doubt, is next dispatched at a higher reasoning effort or on a stronger model before it is dispatched again as it was.
 One handoff is in flight at a time, since the prover session leaves its work uncommitted in the shared tree: the log's top State paragraph says whether one is.
 
 ## The prover agent
