@@ -45,15 +45,18 @@ These are one project's rules, earned over a research programme that pairs writt
   The landing names the clause that fired, or why none did, so that reversing it costs the owner one word; the owner is asked first only when the result needs a new section or document, changes an abstract or a headline, or meets a clause while a clear reason keeps it in the library.
 - A published document points only at what its reader can open: no path into the development repository, no record id, no note that scripts are kept there; the development's computation may be stated as provenance, which asks the reader to open nothing.
 - A document for an outside reader posts fresh, with no "updated since" note and no version diary; the development dates in an artifact's rows are provenance and stay.
+- A document for an outside reader says how AI was used in it.
 - A class claim is kept apart from an instance claim, and each sentence says which it makes.
 - A document reviewed whole is iterated by draft, rigorous review and full rewrite, not by incremental patches.
-- No file names a version or a version DOI except where the version is its subject — release notes, a changelog, a comparison, a dated record — and the rest point at the releases page and the concept DOI, since a version DOI exists only after its tag and is always one behind.
+- No file names a version or a version DOI except where the version is its subject — release notes, a changelog, a comparison, a dated record — and the rest point at the releases page and the concept DOI, since a version DOI exists only after its tag and is always one behind; a document that goes out names the released version its results were checked at, which is where the version is its subject.
 - A release's title and notes say what the release changes and nothing the front page already promises, and a commit names the version only when it is the bump.
 
 ## Evidence
 
 - Where the work needs something found out that the records do not hold, a question is minted first, before the act that finds it out (a probe of the machine, a read, a search), and then goes the usual way, drawn and answered by a finding with its evidence; the question "what are the parameters of this computer?" comes before the probe of the machine, and the figures are the finding's, never prose in another record's body.
 - A probe is owed by a claim's shape, not by a clock: a committed self-asserting check is owed where a claim is load-bearing (a statement, a row, a decision or a design resolution rests on it), is established only numerically and is not re-derivable in a line, and always for a sentence characterizing what remains open; none is owed to re-confirm a machine-checked statement, for a sanity check no record cites, or for arithmetic a reader redoes in their head.
+- A finding resting on a probe states only what the probe asserts, at the scope it asserts; what the probe only prints is a reading and is called one, and the range covered is said in the summary.
+- A survey of the literature follows the `library` skill's part "A survey": its list and criteria are written before the first search, and what each search and each near miss was is kept.
 - A counting or closed-form claim gets its planted-defect probe in the same round it is made.
 - A check asserts both that it bites where it should (a planted defect fails it) and that it passes where it should; an instrument that cannot fail tests nothing.
 - A refutation is a counterexample, and a counterexample outlives the statement it killed: it is kept at the parameters that break it, a standing candidate for a checked guard beside the reformulated statement.
@@ -105,6 +108,7 @@ These invariants keep that honest.
 - A question carries what the decision rests on, since the question tool's dialog covers what the turn wrote before it: the facts, the options with what each leads to, and the recommendation are in the question itself.
 - A review of content, a text to read or a design to change, is asked in prose and answered in the person's own words; the question tool is kept for a choice among options.
 - A decision still open at the turn's end becomes a task in the owner's deck whose title names the decision, and the card that waits on it is blocked on that task; the log's State paragraph names the task, and the decision is never left as prose alone in a record's body or the log.
+- Every log entry carries a paragraph labelled `**Decided alone.**` of what the agent decided without the owner, `nothing` where it decided nothing, so that a reversal costs the owner one word.
 - The owner's items are what only they can do (a send, a registration) and what only they should decide; the rest is the agent's.
 - Before a question is put to the owner, or a piece of work handed to them as their decision (in the flow, a task in their deck), the agent asks whether a test settles it: what each option does for the goal, or whether the object meets the criterion as written.
   Where there is such a test the agent runs it, decides, and records the decision with the test; what is correct is never the owner's choice.

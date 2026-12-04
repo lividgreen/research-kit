@@ -9,6 +9,7 @@ The tool is `scripts/library.py` of the [`library`](../../plugins/research/skill
 A work is registered when it is first read or first cited, and its card records the reading: a grade that is a claim about the reader, never about the work, so a resolver's answer, a search engine's snippet or a subagent's report moves no grade.
 The reference list of each document the project binds is tied to the cards, so citing a work that has no card, or one graded unread without naming the work it is known through, fails the check; `library citecheck` ties the document's text to its own reference entries, closing the chain from a sentence to a card.
 An extract records what a work states at a named place, with the rule on what may be claimed of it, and is held to the kept copy's text where one is kept.
+A survey of a subject is a search with a record of its own: the list of works and the criteria written before the first search, each search noted with its source, its query and its date, a near miss set aside with its reason, a list of what was not obtained, and a subagent's report read as a candidate and never as a read.
 Online lookups — arXiv, Crossref, OpenAlex and others — fill in a card's fields, find open copies and watch for new citing works; they run on demand and never from the check.
 
 ## The commands
