@@ -454,6 +454,21 @@ def file_proposals(proj):
     return out
 
 
+def text_command_proposal(root):
+    """A proposal where the project's library.toml binds a text command carrying `-layout`, which renders two columns
+    side by side: the flag is to go.  The file is not rewritten by the probe or by a check; this lists it."""
+    try:
+        cmd = tomllib.loads((root / "library.toml").read_text(encoding="utf-8")).get("copy", {}).get("text_command", ())
+    except (OSError, ValueError):
+        return []
+    parts = cmd.split() if isinstance(cmd, str) else cmd if isinstance(cmd, list) else []
+    if "-layout" not in parts:
+        return []
+    return [{"item": "library.toml text_command", "need": "proposed",
+             "commands": ["drop `-layout` from `[copy] text_command` (the kit's default is now `pdftotext {file} -`), run `library check`,",
+                          "and re-quote an extract that anchored only in the layout rendering"]}]
+
+
 def externally_managed():
     """Whether this interpreter refuses `pip install --user` (PEP 668): a system's Python its packages manage."""
     return sys.prefix == sys.base_prefix and Path(sysconfig.get_path("stdlib"), "EXTERNALLY-MANAGED").is_file()
@@ -980,7 +995,7 @@ def probe(root, flow=FLOW):
     pins = next(it for it in proj if it["item"] == "pins at one tag")
     return {"root": str(root), "environment": env, "project": proj, "facts": facts,
             "kit": {"version": version, "tag": f"v{version}" if version else None, "layout": kind, "path": where},
-            "proposals": proposals(env, hook_runner, installers) + file_proposals(proj),
+            "proposals": proposals(env, hook_runner, installers) + file_proposals(proj) + text_command_proposal(root),
             "upgrade": {"flow": str(flow), "steps": upgrade(root, pins, flow, facts), "formal": formal_pointer(root)}}
 
 
@@ -1493,6 +1508,18 @@ def selftest():
         (root / "flow.toml").write_text("", encoding="utf-8")
         expect("the proposed file is JSON with comment lines, and holds the flow's rules", MARKDOWNLINT_TEXT.startswith("//")
                and json.loads("".join(l for l in MARKDOWNLINT_TEXT.splitlines(True) if not l.startswith("//")))["MD013"] is False)
+        lt = lambda body: (root / "library.toml").write_text(body, encoding="utf-8")
+        lt('[copy]\ntext_command = ["pdftotext", "-layout", "{file}", "-"]\n')
+        tp = [p for p in probe(root)["proposals"] if p["item"] == "library.toml text_command"]
+        expect("a library.toml binding a text command with -layout is listed among the proposals, the file left as it was",
+               len(tp) == 1 and "drop `-layout`" in tp[0]["commands"][0] and "-layout" in (root / "library.toml").read_text(encoding="utf-8")
+               and "library.toml text_command [proposed]:" in render(probe(root)))
+        for body in ('[copy]\ntext_command = ["pdftotext", "{file}", "-"]\n', "", "not toml ["):
+            lt(body)
+            expect("planted: a text command without -layout, no [copy] and an unreadable file propose nothing", text_command_proposal(root) == [])
+        lt('[copy]\ntext_command = "pdftotext -layout {file} -"\n')
+        expect("a text command bound as one string is read too", len(text_command_proposal(root)) == 1)
+        (root / "library.toml").unlink()
         # the documents compiled from findings: information only, never a required item
         docs_item = lambda r: next(it for it in project(r)[0] if it["item"] == "documents compiled from findings")
         expect("a project with no numbered statement reports the documents item as none, ok", docs_item(root)["need"] == "none" and docs_item(root)["ok"])

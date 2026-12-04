@@ -23,7 +23,8 @@ Writers (the only writers of key, state, read, related and copy):
   library extract KEY ID --at LOCATOR [--quote TEXT]... [--says TEXT] [--caveat TEXT] [--rule TEXT]
              [--on DATE] [--edition TEXT] [--unanchored WHY] [--replace]
                                        an addressed extract, cited as key#id and anchored by `check`
-                                       in the kept copy's text
+                                       in the kept copy's text (a line-end hyphen read both ways; a number
+                                       fused to a word, a heuristic, matched with the word)
   library type KEY [--title T] [--author A]... [--year Y] [--venue V]   a field corrected by the hand, and marked
   library relate KEY KEY [--drop]      a symmetric, non-transitive link
   library exclude KEY --reason R | --undo
@@ -1596,9 +1597,13 @@ def render_extract(e):
     return "\n".join([head] + [f"{f}: {v}" for f, v in e["fields"]])
 
 
+HYPHEN = "\x01"  # in a text's words, the place of a hyphen that closed a line: its two readings both stand
+
+
 def text_words(t, tex):
     """A text as the anchor check compares it: lowercase words, diacritics folded; a TeX source loses its
-    mathematics, its commands and its braces first, and a PDF's line-end hyphens are closed."""
+    mathematics, its commands and its braces first (an escaped dollar sign is the figure's own text, read
+    before any mathematics is cut), and a PDF's line-end hyphen is marked, not closed: see `in_words`."""
     if tex:
         # the source's own macros of no argument stand for words: they are put back before the commands go
         macros = dict(re.findall(r"\\(?:re)?newcommand\*?\{?\\([a-zA-Z]+)\}?\{((?:[^{}]|\{[^{}]*\})*)\}", t))
@@ -1606,22 +1611,38 @@ def text_words(t, tex):
         for _ in range(2):
             for name, body in macros.items():
                 t = re.sub(r"\\%s(?![a-zA-Z])" % name, lambda m: " " + body + " ", t)
-        t = re.sub(r"\$[^$]*\$|\\\([^)]*\\\)|\\\[[^\]]*\\\]", " ", t)
-        t = re.sub(r"\\[a-zA-Z]+\*?|\\.", "", t).replace("~", " ")
+        t = t.replace("\\\\", "\x03").replace("\\$", "\x02")
+        t = re.sub(r"\$\$.*?\$\$|\$[^$]*\$|\\\([^)]*\\\)|\\\[[^\]]*\\\]", " ", t, flags=re.S)
+        t = re.sub(r"\\[a-zA-Z]+\*?|\\.", "", t).replace("~", " ").replace("\x02", " ").replace("\x03", " ")
         t = re.sub(r"[{}]", "", t)
     else:
-        t = re.sub(r"(?<=\w)-\s*\n\s*(?=\w)", "", t)
-    return " " + " ".join(re.findall(r"[^\W_]+", fold(t))) + " "
+        t = re.sub(r"(?<=\w)-\s*\n\s*(?=\w)", HYPHEN, t)
+    return " " + " ".join(re.findall(r"[^\W_]+|" + HYPHEN, fold(t))).replace(f" {HYPHEN} ", HYPHEN) + " "
 
 
 def quote_pieces(q):
     """The stretches of a quotation that must stand whole in the text: it is cut at its mathematics, its
     ellipses and its brackets, and a stretch under three words is too short to look for."""
-    q = re.sub(r"[{}]", "", re.sub(r"\\[a-zA-Z]+\*?", "", q.strip().strip('"“”')))  # a quotation typed from a TeX source
+    q = re.sub(r"[{}]", "", re.sub(r"\\[a-zA-Z]+\*?", "", q.strip().strip('"“”').replace("\\$", " ")))  # a quotation typed from a TeX source
     parts = re.split(r"`[^`]*`|\$[^$]*\$|…|\.\.\.|\[[^\]]*\]|\*\*", q)
     pieces = [" ".join(re.findall(r"[^\W_]+", fold(x))) for x in parts]
     long = [x for x in pieces if len(x.split()) >= 3]
     return long or [x for x in [" ".join(w for x in pieces for w in x.split())] if x]
+
+
+def in_words(words, piece):
+    """Whether a quotation's piece stands in the words `text_words` made.  A line-end hyphen is read both
+    ways, each place by itself: `near-` and `human` are the one word `nearhuman` or the two words `near human`,
+    and a piece may begin at the second or end at the first.  A heuristic, for a text command that prints a
+    reference number fused to the word before it (`inputs48`): a piece's word made of letters matches a word
+    of the text that is it followed by digits alone."""
+    if f" {piece} " in words:
+        return True
+    if HYPHEN not in words and not re.search(r" [^\W\d_]+\d+(?= )", words):
+        return False
+    word = lambda w: (HYPHEN + "?").join(map(re.escape, w)) + (r"\d*" if w.isalpha() else "")
+    edge = f"[ {HYPHEN}]"
+    return re.search(f"(?<={edge})" + edge.join(word(w) for w in piece.split()) + f"(?={edge})", words) is not None
 
 
 def anchor(cfg, c, e):
@@ -1646,7 +1667,7 @@ def anchor(cfg, c, e):
     words = text_words("\n".join(t for _, t in units), tex)
     for q in ex_get(e, "Quote"):
         for piece in quote_pieces(q):
-            if f" {piece} " not in words:
+            if not in_words(words, piece):
                 return "fail", f"the quotation is not in the kept text: “{piece[:70]}”"
     unchecked = 0
     for kind, num in LOC_NUM.findall(e["at"]):
@@ -1654,12 +1675,12 @@ def anchor(cfg, c, e):
         if tex:
             unchecked += 1  # a TeX source carries its numbers nowhere: they are the typesetter's
         elif kind in ("§", "section"):
-            if f" {' '.join(num.split('.'))} " not in words:
+            if not in_words(words, " ".join(num.split("."))):
                 return "fail", f"the locator names section {num}, which is not in the kept text"
         else:
             names = {"eq": ("eq", "equation"), "equation": ("eq", "equation")}.get(kind, (kind,))
             num_w = " ".join(num.split("."))
-            if not any(f" {n} {num_w} " in words for n in names) and not (kind in ("eq", "equation") and f" {num_w} " in words):
+            if not any(in_words(words, f"{n} {num_w}") for n in names) and not (kind in ("eq", "equation") and in_words(words, num_w)):
                 return "fail", f"the locator names {kind} {num}, which is not in the kept text"
     return "anchored", "the quotation" + ("" if not unchecked else "; a numbered locator cannot be checked in a TeX source") \
         if ex_get(e, "Quote") else ("the locator alone, nothing being quoted" if LOC_NUM.search(e["at"]) and not unchecked else "nothing to check: restated, and no number the copy can show")
@@ -3103,7 +3124,7 @@ directories = [{internal}]
 
 [copy]
 # Prints a PDF's text with a form feed between pages; `{{file}}` stands for the kept copy.
-text_command = ["pdftotext", "-layout", "{{file}}", "-"]
+text_command = ["pdftotext", "{{file}}", "-"]
 
 [find]
 limit = 10
@@ -3373,7 +3394,9 @@ def selftest():
                [(h["key"], h["unit"], h["label"]) for h in pl["hits"]] == [(s2, 2, "p. 2")] and "aperiodicity" in pl["hits"][0]["snippet"])
         tex = root / "paper.tex"
         tex.write_text("\\documentclass{article}\n\\begin{document}\nAn abstract. % a remark to ourselves\n"
-                       "\\section{Preliminaries}\nWe fix notation.\n\\section*{The main theorem}\nEvery column is periodic.\n\\end{document}\n")
+                       "\\section{Preliminaries}\nWe fix notation.\n\\section*{The main theorem}\nEvery column is periodic.\n"
+                       "Each idea costs less than \\$15 per paper. The reviewer is near-human and the system runs \\$0.50 per review; later text stands here. "
+                       "Where $a plus b equals c$ it holds. A break \\\\$ hidden words appear here $ and $$display words stay hidden$$ end of it.\n\\end{document}\n")
         p = run(["keep", s3, str(tex), "--from", "https://example.org/paper.tex", "--version", "v2", "--on", "2026-09-01"])
         cp = p["records"][0]["copy"] if p["records"] else {}
         rc, pl = dispatch(cfg, ["page", s3], today=today, as_json=True, quiet=True)
@@ -3397,7 +3420,7 @@ def selftest():
         expect("planted: a kept copy changed on disk → L6", any(pr["code"] == "L6" and pr["key"] == s2 for pr in problems))
         kept.write_bytes(saved)
         # extracts: addressed, and borne out by the kept text where a copy is kept
-        hand.write_bytes(b"%PDF\nTheorem 4. the first page states the lemma on columns\fthe second page proves aperi-\nodicity of every column\f")
+        hand.write_bytes(b"%PDF\nTheorem 4. the first page states the lemma on columns\fthe second page proves aperi-\nodicity of every column and the reviewer is near-\nhuman when it reads the inputs48 closely\fTheo-\nrem 5 holds here\f")
         victim = cfg.root / "not-a-copy.txt"
         victim.write_text("the project's own file")
         edit(s2, lambda fm: fm["copy"].update(path="not-a-copy.txt"))
@@ -3418,6 +3441,25 @@ def selftest():
         expect("a quotation and a numbered locator found in the kept text anchor the extract, a line-end hyphen closed",
                not problems and cov["extracts"] == 1 and cov["extracts_anchored"] == 1)
         run(["extract", s2, "thm4", "--at", "Theorem 4", "--says", "again"], ok=False)
+        # a line-end hyphen read both ways, a reference number fused to its word
+        anchored_of = lambda _: not [pr for pr in validate(cfg, *load_all(cfg), today)[0] if pr["code"] == "L15"]
+        run(["extract", s2, "fuse", "--at", "Theorem 4", "--quote", "the reviewer is near human when it reads",
+             "--quote", "human when it reads the inputs closely", "--quote", "and the reviewer is near"])
+        expect("a hyphen at a line's end is read as one word and as two, from either side of it", anchored_of(0))
+        run(["extract", s2, "fuse", "--at", "Theorem 4", "--quote", "the reviewer is nearhuman when it reads", "--replace"])
+        expect("the hyphen closed is read too", anchored_of(0))
+        run(["extract", s2, "fuse", "--at", "Theorem 4", "--quote", "the reviewer is nearly human when it reads", "--replace"])
+        expect("planted: a word the text lacks beside a hyphen → L15", not anchored_of(0))
+        run(["extract", s2, "fuse", "--at", "Theorem 4", "--quote", "when it reads the inputs closely", "--replace"])
+        expect("a number fused to a word of the text is no part of the word a quotation matches", anchored_of(0))
+        run(["extract", s2, "fuse", "--at", "Theorem 4", "--quote", "when it reads the input closely", "--replace"])
+        expect("planted: a word that is the text's only with letters added → L15", not anchored_of(0))
+        run(["extract", s2, "fuse", "--at", "Theorem 4", "--says", "A restatement.", "--replace"])
+        run(["extract", s2, "split", "--at", "Theorem 5", "--says", "A locator across a line-end hyphen."])
+        expect("a locator whose words cross a line-end hyphen is found", anchored_of(0))
+        run(["extract", s2, "split", "--at", "Theorem 6", "--says", "A locator the text lacks.", "--replace"])
+        expect("planted: a locator absent beside a line-end hyphen → L15", not anchored_of(0))
+        run(["extract", s2, "split", "--at", "Theorem 5", "--says", "A restatement.", "--replace"])
         run(["extract", s2, "thm9", "--at", "Theorem 9", "--says", "It restates the lemma."])
         problems, _ = validate(cfg, *load_all(cfg), today)
         expect("planted: a theorem number absent from the kept text → L15",
@@ -3430,6 +3472,18 @@ def selftest():
              "--unanchored", "read in the journal's version; the kept copy is the scan of the preprint"])
         run(["extract", s3, "main", "--at", "§2, the main theorem", "--quote", "Every column is periodic."])
         run(["extract", s3, "none", "--at", "§5", "--says", "A fifth section."])
+        run(["extract", s3, "dollar", "--at", "§2", "--quote", "The reviewer is near-human and the system runs"])
+        run(["extract", s3, "maths", "--at", "§2", "--quote", "a plus b equals c"])
+        run(["extract", s3, "bslash", "--at", "§2", "--quote", "hidden words appear here"])
+        run(["extract", s3, "display", "--at", "§2", "--quote", "display words stay hidden"])
+        run(["extract", s3, "after", "--at", "§2", "--quote", "and end of it"])
+        problems, _ = validate(cfg, *load_all(cfg), today)
+        expect("an escaped dollar sign is the figure's text, so a quotation across it anchors, and one from inside true mathematics → L15",
+               [(pr["code"], "maths" in pr["msg"]) for pr in problems if "dollar" in pr["msg"] or "maths" in pr["msg"]] == [("L15", True)])
+        expect("planted: mathematics after an escaped backslash, and display mathematics, are not text; the text after them is → L15",
+               sorted("bslash" in pr["msg"] or "display" in pr["msg"] for pr in problems if any(k in pr["msg"] for k in ("bslash", "display", "after"))) == [True, True])
+        for xid in ("maths", "bslash", "display"):
+            run(["extract", s3, xid, "--at", "§2", "--says", "Mathematics is not text.", "--replace"])
         run(["extract", s3, "wrong", "--at", "§2", "--quote", "Every column is aperiodic."])
         run(["read", "aside", "--grade", "skimmed"])
         run(["extract", "aside", "blank", "--at", "page 1", "--says", "Nothing can be read on it."])
@@ -3437,11 +3491,11 @@ def selftest():
         cards, broken = load_all(cfg)
         problems, cov = validate(cfg, cards, broken, today)
         expect("another edition, a copy with no text and a copy not on disk are counted unanchored with their reasons; in a TeX source a quotation is looked for and a number is not",
-               [(pr["code"], "wrong" in pr["msg"]) for pr in problems] == [("L15", True)] and cov["extracts_anchored"] == 3
+               [(pr["code"], "wrong" in pr["msg"]) for pr in problems] == [("L15", True)] and cov["extracts_anchored"] == 10
                and cov["extracts_unanchored"] == {"declared": 1, "the copy has no text in it": 1, "the copy is not on disk": 1})
         run(["extract", s3, "wrong", "--at", "§2", "--says", "The second section.", "--replace"])
         rc, pl = dispatch(cfg, ["keys"], today=today, as_json=True, quiet=True)
-        expect("keys answers a consumer with each card's extract ids", pl["cards"][s3]["extracts"] == ["main", "none", "wrong"])
+        expect("keys answers a consumer with each card's extract ids", sorted(pl["cards"][s3]["extracts"]) == sorted(["main", "none", "dollar", "maths", "bslash", "display", "after", "wrong"]))
         (root / "records" / "r.md").write_text(f"As lib:{s3}#main states, and lib:{s3}#nowhere does not.\n")
         add = cfg.cards / "citer.md"
         run(["register", "A card citing an extract", "--kind", "web", "--key", "citer", "--note", f"See lib:{s3}#nowhere."])

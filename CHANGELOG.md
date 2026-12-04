@@ -4,6 +4,17 @@ Each release is a tag; the version is read from the tag and the version fields `
 
 ## Unreleased
 
+**Upgrading**: a project whose `library.toml` binds `text_command` with `-layout` drops the flag, runs `library check` and re-quotes the extracts that fail; an extract that anchored only in the layout rendering, a quotation across a table's cells for one, fails then.
+
+The `research` plugin:
+
+- `library check`'s anchor check reads a TeX source's escaped dollar sign `\$` as the figure's own text before it cuts any mathematics, so a quotation between two `\$` anchors and one from inside true mathematics, inline or display, still does not.
+  An escaped backslash `\\` before a mathematical dollar sign is read first, so the dollar still opens the mathematics.
+- The default `text_command` `library init` writes is `["pdftotext", "{file}", "-"]`: `-layout` rendered two columns side by side.
+  A project's `library.toml` is not rewritten; `/research:research-init` lists a `text_command` carrying `-layout` among its proposals.
+- A line-end hyphen of a PDF's text is read both ways, each place by itself, as one word and as two: a quotation holding `near-human` anchors where the text breaks `near-` and `human`, and so does one beginning at `human` or ending at `near`.
+- A quotation's word matches a word of the text that is it followed by digits alone, for the reference number a text command prints fused to the word before it (`inputs48`); this is a heuristic.
+
 ## v0.13.1 — 2026-11-28
 
 **Upgrading**: nothing is to be done in a project beyond moving the plugins and the hooks' `rev` as [Install](docs/install.md#following-the-releases) says.
