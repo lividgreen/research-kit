@@ -33,6 +33,7 @@ The task's id stands in the log entry that records the handoff and never in the 
 
 `session=fresh` is the default: a new prover session, always for review- or verification-shaped work, where reading the exporting statements cold is what catches things.
 `session=continue` resumes the previous session, only when iterating on the same module where its earned context (tactics tried, walls hit, approaches rejected) would otherwise be rediscovered; the body states the reason in one clause right after the title (`session=continue — <why>`).
+A target that came back walled on the proof's difficulty, its statement not in doubt, is next dispatched at a higher reasoning effort or on a stronger model before it is dispatched again as it was.
 
 ## What a handoff never does
 
@@ -50,6 +51,7 @@ Its record (the bar it states: axiom-clean, guard, scope); the document section 
 1. One title line saying what the bundle is.
 2. Numbered targets, each with the goal, its sources (record, document, module pointers) and its own bar.
    A target with two or more hypotheses commissions `<theorem>_nonvacuous` beside it: a witness that all hold at once — a fixed instance by default, the asymptotic form when the theorem is a bound — guarded as the guard families are; a theorem whose hypotheses cannot be met at once is the finding a witness exists to surface, and the session reports that rather than proving on.
+   A target that commissions a new definition names one to three basic properties that pin it to the document's notion, proved as small lemmas beside it, as a theorem with two hypotheses has its witness; the prover looks for an existing notion in the library before it defines, and the report says what it searched.
    A bundle of more than one piece lands SINK-FIRST: the first handoff commissions the bundle's sink — the composite theorem the lemmas feed, which nothing in the bundle depends on — with every predecessor's statement as its hypotheses (each a `Prop` definition, the sink proved from them), the read-back runs on the sink at its landing, and the predecessors are then commissioned as independent fresh sessions with their binders fixed by the sink's.
    Name the pieces `Piece N` and write `Bundle shape: sink-first — sink <name>, predecessors <names>`; a bundle that cannot be sink-first says `Bundle shape: sequential — <why>`; a one-piece prompt may say `Bundle shape: single piece`.
 3. Target-specific warnings only, chosen by what the work touches:
