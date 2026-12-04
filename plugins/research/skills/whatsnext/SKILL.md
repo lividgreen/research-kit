@@ -73,6 +73,18 @@ It works no card: a card is read to be ranked, and what an idea holds, a goal, a
 
 **On a wall**, in the round an item commissions: change whatever reaches the goal — the statement, the definition, the object or the currency — under the `method` skill's "Changing the target honestly" invariants, the statement before and after written in the round's record, the question's body and the log entry; a result about the changed statement is never registered as settling the original.
 
-**Output.** The inbox items with what each became, what each held card became, the refreshed ranks, both hands after the refill, the agent's as `3 of 4` and the person's, `flow check` green, a log entry (`flow log add FILE`), the project's offline gates by exit code.
-The report ends with one line, the go-word the person types to have the session work the agent's hand: `Work the hand.`
+**Output.** Run `flow report whatsnext` at the end, once the ranks, the refill and the log entry are written, and answer with its output: the script prints the tables and the lines it can compute exactly, and leaves a line, or a part of one, opening with `AGENT:` for each part that is the agent's, which the agent replaces with its words, none left in the report.
+`--since REV` names the base the statuses are computed against (`HEAD` where it is not given), `--top N` the cards `Next by rank` lists (five where not given); without git the view prints the present state and says which comparison it did not make, and nothing is refused.
+A title is the record's, whole, and a card is backticked; every section is printed, an empty one as one short line (`Inbox: empty`, `Needs you: nothing`), and a status or a change is never reworded, only completed where the list says so.
+The report, in this order:
+
+1. a lead line, the agent's: what was done, and whether anything is committed;
+2. `Agent's hand: N of M`, a table of card, title and status, the status the script's (`drawn now`, or `held since DATE (N days)`) with the rank; under it, printed where cards left the hand since the base, a table of card, title, where it went and why, the why the first sentence of the note the transition wrote; then one line of plan, the agent's, where there is one;
+3. `Owner's hand: N held`, the same table; then the owner's deck as a table of card, title and status, the status the script's (`passed now`, `new`, its standing) which the agent completes with what was proposed and what the person answered;
+4. `Next by rank`, the script's: the first five cards in no hand, each with its rank, title, standing and change (`new`, `up from 8`, `down from 1`, `unchanged`), then one line counting the rest;
+5. `Needs you`, the agent's;
+6. `Watching`, a list: the ranked cards the refill passes over with why, and the due dates, the script's, then what was found and not fixed and what the agent decided alone, the agent's;
+7. `Housekeeping`, one line each: the inbox's count and whether the log's top entry was added since the base, the script's, and the checks by exit code (`flow check` and the project's offline gates), the agent's;
+8. `Work the hand.`, the script's: the go-word the person types to have the session work the agent's hand.
+
 The skill stops there, a ranking and a refill, and works no card; the commit is the session's, made at its freeze or when the person asks, and this skill commits nothing by itself.

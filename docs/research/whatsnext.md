@@ -22,12 +22,77 @@ A focus may follow the command, `/research:whatsnext let's focus on the proofs`,
 7. The refill: `flow draw --refill --owner agent` draws by rank from the top every ready card of the common deck and the agent's own, of the three kinds, until the hand's limit, and prints each card drawn, each ranked card it passed over with why, and the hand as `3 of 4` with the room left; a card is worked as it stands, a question or an idea included, and a hand left under its limit is explained in the log entry from those lines.
 8. Your side: your deck named in rank order and read against the `method` skill's test, a card a test of the agent's settles taken back to the agent's deck with a note, without asking, and not proposed; what your hand holds, and the cards the agent proposes for your hand, asked with the agent's question tool where it has one and in the turn otherwise, in a form the tool accepts: with several cards a multi-select question, a card to an option, and where the deck holds more cards than the tool takes options (at most four) the fewest such questions the tool allows, their sizes as even as the count allows, so that none has one option and no card is left out; with one card a question of two options, draw it and leave it in the deck; with none no question; a card is drawn into your hand only on your answer.
 
-It ends with what each inbox item became, what each held card became, the refreshed ranks and both hands after the refill, `flow check` green and a log entry, and one line for you to type to have the session work the agent's hand, `Work the hand.`; the skill stops there, a ranking and a refill, and works no card; the commit is the session's, made at its freeze or when you ask.
+It ends with its report, whose frame the script prints: `flow report whatsnext` computes the tables and the statuses from the records now against the records at a base revision (`HEAD`, or `--since REV`), and leaves a line opening with `AGENT:` for each part that is the agent's, which the agent replaces with its words.
+The skill stops there, a ranking and a refill, and works no card; the commit is the session's, made at its freeze or when you ask.
+
+## The report
+
+The script prints a title as the record's, whole, a card backticked, and a status as one of its fixed words: `drawn now`, `held since DATE (N days)`, `new`, `passed now`, and for a card that left the hand `answered`, `done`, `consumed`, `returned`, `passed to owner`, `blocked`, `parked`, or a closing state's own word; a rank change is `new`, `up from 8`, `down from 1` or `unchanged`.
+Every section is printed, an empty one as one short line, and `--top N` sets how many cards `Next by rank` lists (five where not given).
+Without git the report prints the present state and says which comparison it did not make.
+The agent's lines are the lead, the plan, the completion of the owner's deck's statuses, `Needs you`, what was found and not fixed, what the agent decided alone, and the checks by exit code.
+One report, its titles invented:
+
+```markdown
+Reviewed the hand, read the inbox, ranked and refilled; nothing is committed.
+
+**Agent's hand: 2 of 4**
+
+| Card | Title | Status |
+| --- | --- | --- |
+| `question-0004` | Does every A have the property B? | drawn now, rank 1 |
+| `task-0012` | Write up the table of cases | held since 2026-03-02 (3 days), rank 2 |
+
+Left the hand since the base:
+
+| Card | Title | Went | Why |
+| --- | --- | --- | --- |
+| `task-0010` | Send the note to the list | passed to owner | the send is the owner's |
+
+The plan: the table of cases first, then the survey.
+
+**Owner's hand: 0 held**
+
+Owner's deck:
+
+| Card | Title | Status |
+| --- | --- | --- |
+| `task-0010` | Send the note to the list | passed now, ready; proposed for the hand, not answered |
+
+**Next by rank**
+
+| Rank | Card | Title | Standing | Change |
+| --- | --- | --- | --- | --- |
+| 3 | `question-0006` | Is the bound sharp at rank two? | blocked on `question-0004` | unchanged |
+| 4 | `task-0010` | Send the note to the list | in owner's deck | unchanged |
+| 5 | `task-0016` | Refresh the pins | ready | down from 4 |
+| 6 | `task-0018` | Check the lockfile | ready | unchanged |
+| 7 | `idea-0003` | Try a smaller grid | ready | new |
+
+9 more ranked cards (8 unchanged, 1 up).
+
+**Needs you:** nothing.
+
+**Watching**
+
+- Passed over at the refill: `question-0006`, blocked on `question-0004`
+- Due: `task-0021` Reply to the reviewer, 2026-03-09 (in 4 days)
+- Decided alone: `task-0015` ranked above the upkeep.
+
+**Housekeeping**
+
+- Inbox: empty
+- Log entry: added (top entry: 2026-03-05 — the table of cases)
+- Checks: `flow check` exit 0
+
+Work the hand.
+```
 
 ## What it reads and writes
 
 - `INBOX.md` at the project root, or the file `flow.toml`'s `[paths] inbox` names: it reads it, and removes each item it acted on.
 - The records, through the flow's transitions only: `idea`, `question`, `task`, `rank`, `serves`, `park`, `unpark`, `block`, `unblock`, `draw`, `return`, `pass`, `checked`; `goal`, `reach`, `giveup`, `direction` and `drop` on your word alone.
+- `flow report whatsnext` at the end, which reads the records now and at the base revision and writes nothing.
 - The log, one entry through `flow log add`; the goals and the directions are read, and minted or closed only when you say so.
 
 ## Words
