@@ -31,6 +31,14 @@ The `research` plugin:
   The index's `Recent findings` are in that order, a finding's level beside its forms, and the dashboard frames a finding by its value as it frames a card and lists the findings in that order.
 - Badges, in the `flow` skill under "Evidence and trust": a tag with the prefix `badge-`, awarded by the agent together with a dated note of the finding's body that holds its evidence and names the tag (`badge-novel`, `badge-open-problem`, `badge-first`; a project adds its own).
   A badge moves no order and sets no value; `flow check` warns, and fails nothing, on a finding with a `badge-` tag that no dated note of its body names.
+- A finding carries an optional `exception`, a note of one paragraph for a finding whose evidence the person directs outside `[evidence] forms`; the rule is one clause added to today's, every item's form being one of `forms` unless the finding carries it.
+  `flow finding … --exception NOTE` mints a finding whose items may be of any form the flow knows, the shipped five and any form bound under `[evidence.resolvers]`, each resolved as it is; an empty note and an unknown form are refused, and without the flag a form outside `forms` is refused as before, the refusal now naming the accepted forms and `--exception`.
+  `flow set F exception NOTE` sets or rewords it (the old words kept in a dated note), `none` clears it and is refused while an item is outside `forms`, and `flow set --from FILE` takes the field; `--compose` refuses parts holding such an item without `--exception`.
+  `flow check` fails an item outside `forms` on a finding with no exception, passes one the exception covers, warns on an exception whose finding holds accepted forms alone, and counts the exceptions in its closing line where there are any (`… 3 exceptions`).
+  A `flow evidence` command that leaves the finding with items of accepted forms alone (adding, replacing, retiring, and the bulk forms) removes the attribute, says so and leaves a dated note of what it read.
+  `flow find --exception` lists the findings carrying one; `flow show`, the index's `Recent findings` and the dashboard's face of the finding show the note.
+  A record without the field reads as before, and no doctor step adds one.
+- The `flow` skill's "Evidence and trust" says that the attribute is written on the person's direction alone, the agent asking before it mints or sets one and the note saying whose direction it was, and that the level of proof is `forms` with the exceptions counted; "Questions in practice" says a working-value finding rests on `stated` where the project accepts it and is an exception where it does not; `whatsnext` step 4 reads an exception whose note says what would give it evidence as work waiting; `research-init` asks which forms the project rests results on as a matter of course and says an exception covers the rare finding outside them.
 
 The `formal` plugin:
 
@@ -42,6 +50,7 @@ The `formal` plugin:
 - `land`, step 2: the cold reader says what value Lean gives outside the intended domain wherever a statement uses natural-number subtraction, a division, an infimum, supremum, sum or limit that may be of an empty or divergent object, or a numeric coercion.
 - The workspace template's bar: a proof that needs more than the default elaboration budget is decomposed before a limit is raised, an override is named in the report with its reason and a limit is never removed; its report-back list gains the overrides added, the library search before a commissioned definition, and, for a commissioned declaration that did not land, what was tried, the fact it would need and any counterexample it suspects.
 - `handoff`: a target that commissions a new definition names one to three basic properties that pin it to the document's notion, proved as small lemmas beside it, and the prover searches the library before it defines; a target walled on the proof's difficulty is next dispatched at a higher reasoning effort or on a stronger model before it is dispatched again as it was.
+- The `land` skill's mint adds the document's row as a `stated` item where the project's `[evidence] forms` accepts `stated`, and leaves it out where it does not, minting no exception for it.
 
 The repository:
 
