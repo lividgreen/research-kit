@@ -204,6 +204,7 @@ class Config:
         # The command that prints a PDF's text with a form feed between pages; `{file}` stands for the copy.
         tc = raw.get("copy", {}).get("text_command", ())
         self.text_command = tuple(shlex.split(tc)) if isinstance(tc, str) else tuple(tc)
+        self.rederived = set()  # the keys of the copies whose kept text a read derived again, the record being absent or stale
         # The documents whose reference entries are tied to cards, and the heading their entries stand under.
         ent = raw.get("entries", {})
         self.entry_docs = as_tuple(ent.get("documents", ()))
@@ -897,6 +898,7 @@ def validate(cfg, cards, broken, today):
     problems = list(broken)
     grades, copies, origins = Counter(), Counter(), Counter()
     idents, stamps, by_hand, anchors = defaultdict(list), [], [], Counter()
+    cfg.rederived = set()
 
     def bad(code, c, msg):
         problems.append({"code": code, "key": c.key if c else None, "path": rel(cfg, c.path) if c else None, "msg": msg})
@@ -999,6 +1001,10 @@ def validate(cfg, cards, broken, today):
                     bad("L6", c, f"copy {cp['path']} does not match its recorded hash")
                 else:
                     copies["present"] += 1
+                    try:
+                        read_units(cfg, c)  # the text follows the bound command: a stale one is derived again here, once
+                    except Refused:
+                        pass  # the anchor check says the text could not be read, where an extract needs it
                 if not cp.get("from"):
                     by_hand.append(c.key)
                 if cp.get("text") == "none":
@@ -1112,7 +1118,7 @@ def validate(cfg, cards, broken, today):
                 "registered": {g: grades[("registered", g)] for g in GRADES if grades[("registered", g)]},
                 "excluded": sum(n for (s, _), n in grades.items() if s == "excluded"),
                 "copies_present": copies["present"], "copies_absent": copies["absent"],
-                "copies_no_text": copies["no_text"], "copies_by_hand": sorted(by_hand),
+                "copies_no_text": copies["no_text"], "copies_by_hand": sorted(by_hand), "text_rederived": len(cfg.rederived),
                 "internal": len(files), "internal_dirs": list(cfg.internal_dirs),
                 "extracts": sum(anchors.values()), "extracts_anchored": anchors["anchored"],
                 "extracts_unanchored": {k[len("unanchored: "):]: n for k, n in sorted(anchors.items()) if k.startswith("unanchored: ")},
@@ -1388,7 +1394,9 @@ def extract_units(cfg, path):
     return form, units, sum(ch.isalnum() for _, t in units for ch in t) >= TEXT_FLOOR * len(units)
 
 
-def write_text(cfg, key, units):
+def write_text(cfg, key, units, form):
+    """The kept text of a copy, with the record of what made it: the copy's form and, for a PDF, the
+    text command as the project binds it."""
     d = cfg.store / key / "text"
     if d.is_dir():
         shutil.rmtree(d)
@@ -1396,11 +1404,30 @@ def write_text(cfg, key, units):
     for i, (_, t) in enumerate(units, 1):
         (d / f"{i:04d}.txt").write_text(t, encoding="utf-8")
     (d / "units.json").write_text(json.dumps([lab for lab, _ in units], ensure_ascii=False), encoding="utf-8")
+    (d / "record.json").write_text(json.dumps({"form": form, "command": list(cfg.text_command) if form == "pdf" else None}), encoding="utf-8")
+
+
+def kept_text_stale(cfg, key, form):
+    """Whether the kept text of a store copy is to be derived again: it is absent, it has no record of what
+    made it, or it is a PDF's and the command it records is not the one bound now.  A copy of another form
+    is derived again for the absent record alone: a command is not what made its text."""
+    d = cfg.store / key / "text"
+    if not (d / "units.json").is_file():
+        return True
+    if form == "pdf" and not cfg.text_command:
+        return False  # no command bound, nothing to follow: the text already kept is read as it was before the record
+    try:
+        rec = json.loads((d / "record.json").read_text(encoding="utf-8"))
+        made, command = rec["form"], rec["command"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return True
+    return made != form or (form == "pdf" and command != list(cfg.text_command))
 
 
 def read_units(cfg, c):
-    """The kept text of a card's copy, unit by unit; extracted now where the store holds the copy and
-    not yet its text, the text being derived and never recorded."""
+    """The kept text of a card's copy, unit by unit, the one gate every reader of the derived text goes
+    through: derived now where the store holds the copy and not yet its text, or where the text has no
+    record of what made it or a PDF's was made by another command than the bound one."""
     f = copy_file(cfg, c)
     if f is None:
         raise Refused(f"{c.key} has no recorded copy")
@@ -1415,8 +1442,14 @@ def read_units(cfg, c):
     if not cfg.store:
         raise Refused(f"{c.key}: a copy is recorded and the project names no store ([paths] store)")
     d = cfg.store / c.key / "text"
-    if not (d / "units.json").is_file():
-        write_text(cfg, c.key, extract_units(cfg, f)[1])
+    with f.open("rb") as fh:
+        head = fh.read(1024)
+    if kept_text_stale(cfg, c.key, form_of(head, f.name)):
+        had = (d / "units.json").is_file()
+        form, units, _ = extract_units(cfg, f)
+        write_text(cfg, c.key, units, form)
+        if had:
+            cfg.rederived.add(c.key)
     labels = json.loads((d / "units.json").read_text(encoding="utf-8"))
     return [(lab, (d / f"{i:04d}.txt").read_text(encoding="utf-8")) for i, lab in enumerate(labels, 1)]
 
@@ -1443,7 +1476,7 @@ def store_copy(cfg, c, data, name, today, source, version):
             and any(h and old.resolve().is_relative_to(h.resolve()) for h in (cfg.store, cfg.kept))):
         old.unlink()
     os.replace(tmp, f)
-    write_text(cfg, c.key, units)
+    write_text(cfg, c.key, units, form)
     c.fm["copy"] = {"path": rel(cfg, f), "sha256": hashlib.sha256(data).hexdigest(), "fetched": today, "version": version,
                     "from": source, "pages": len(units), "text": "yes" if has else "none"}
     write_card(cfg, c)
@@ -2585,8 +2618,7 @@ def cmd_restore(cfg, cards, a, today):
                 ok = False
             else:
                 tally["on disk"] += 1
-                if not (cfg.store / c.key / "text" / "units.json").is_file():
-                    read_units(cfg, c)
+                read_units(cfg, c)
             continue
         if not cp.get("from"):
             lines.append(f"{c.key}: obtained by hand, no address to fetch it from ({cp['path']}); "
@@ -2607,7 +2639,8 @@ def cmd_restore(cfg, cards, a, today):
         else:
             f.parent.mkdir(parents=True, exist_ok=True)
             f.write_bytes(data)
-            write_text(cfg, c.key, extract_units(cfg, f)[1])
+            form, units, _ = extract_units(cfg, f)
+            write_text(cfg, c.key, units, form)
             lines.append(f"{c.key}: restored from {cp['from']}")
             tally["restored"] += 1
     lines.append("restore: " + (", ".join(f"{n} {k}" for k, n in tally.items()) or "nothing to do"))
@@ -4026,6 +4059,87 @@ def selftest():
         run(["read", "brummitt2012", "--grade", "unread", "--via", "kneser1953"])
         run(["check"])
 
+    # the kept text follows the bound text command: a stub command that counts its runs
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root / "records").mkdir()
+        counts = root / "runs.txt"
+        stub = ["PYTHON", "-c", "import sys; open(sys.argv[1], 'a').write('x'); d = open(sys.argv[2], 'rb').read()[5:]; "
+                "sys.stdout.buffer.write(d.replace(b'OLDONLY ', b'') if len(sys.argv) > 3 else d)", str(counts), "{file}"]
+        stub[0] = sys.executable
+        tomls = [SELFTEST_TOML.replace(SELFTEST_TOML[SELFTEST_TOML.index("text_command"):], "text_command = " + json.dumps(stub + extra) + "\n")
+                 for extra in ([], ["strip"])]
+        (root / "library.toml").write_text(tomls[0])
+        today = "2026-10-13"
+        cfg = Config(root)
+
+        def go(argv, ok=True):
+            rc, payload = dispatch(cfg, argv, today=today, as_json=True, quiet=True)
+            expect(" ".join(argv[:2]) + (" refused" if not ok else ""), (rc == 0) == ok)
+            return payload
+
+        runs = lambda: len(counts.read_text()) if counts.is_file() else 0
+        p = go(["register", "A layout paper", "--kind", "article", "--author", "Ames, T.", "--year", "1999", "--read", "full", "--read-on", today])
+        k1 = p["created"][0]
+        p = go(["register", "A TeX paper", "--kind", "article", "--author", "Bell, U.", "--year", "2003", "--read", "full", "--read-on", today])
+        k2 = p["created"][0]
+        pdf = root / "two.pdf"
+        pdf.write_bytes(b"%PDF\nthe page says OLDONLY layout words stand here in full and more\fa second page of plain words stands here too\f")
+        go(["keep", k1, str(pdf)])
+        tex = root / "t.tex"
+        tex.write_text("\\documentclass{article}\n\\begin{document}\n\\section{One}\nOLDONLY words of a TeX source stand here.\n\\end{document}\n")
+        go(["keep", k2, str(tex)])
+        rec = json.loads((cfg.store / k1 / "text" / "record.json").read_text())
+        expect("the kept text records its form and, for a PDF, the bound command",
+               rec == {"form": "pdf", "command": list(cfg.text_command)}
+               and json.loads((cfg.store / k2 / "text" / "record.json").read_text()) == {"form": "source", "command": None})
+        base = runs()
+        go(["page", k1, "1"])
+        go(["page", k1, "2"])
+        expect("the same command read twice runs once, the keep having run it", runs() == base)
+        go(["extract", k1, "old", "--at", "p. 1", "--quote", "OLDONLY layout words stand here"])
+        go(["extract", k2, "old", "--at", "§1", "--quote", "OLDONLY words of a TeX source"])
+        p = go(["check"])
+        expect("a check with the command unchanged derives nothing again", p["coverage"]["text_rederived"] == 0 and runs() == base)
+        card_before = (cfg.cards / f"{k1}.md").read_text()
+        (root / "library.toml").write_text(tomls[1])
+        cfg = Config(root)
+        go(["page", k1, "1"])
+        go(["page", k1, "2"])
+        expect("a changed command runs again, once", runs() == base + 1)
+        expect("a read rewrites no card", (cfg.cards / f"{k1}.md").read_text() == card_before)
+        rc, pl = dispatch(cfg, ["page", k1, "1"], today=today, as_json=True, quiet=True)
+        expect("the new command's text is the one kept", "OLDONLY" not in pl["text"] and "layout words" in pl["text"])
+        expect("a TeX source's copy is not derived again for a changed command", runs() == base + 1
+               and "OLDONLY" in (cfg.store / k2 / "text" / "0002.txt").read_text())
+        (cfg.store / k1 / "text" / "record.json").unlink()
+        (cfg.store / k2 / "text" / "record.json").unlink()
+        go(["page", k1, "1"])
+        go(["page", k2])
+        expect("a text directory with no record is derived once, a source's too", runs() == base + 2
+               and (cfg.store / k1 / "text" / "record.json").is_file() and (cfg.store / k2 / "text" / "record.json").is_file())
+        (root / "library.toml").write_text(tomls[0])
+        cfg = Config(root)
+        go(["page", k1, "1"])
+        k3 = go(["register", "A paper with no extract", "--kind", "article", "--author", "Cole, V.", "--year", "2005", "--read", "full", "--read-on", today])["created"][0]
+        go(["keep", k3, str(pdf)])
+        shutil.rmtree(cfg.store / k2 / "text")
+        (root / "library.toml").write_text(tomls[1])
+        cfg = Config(root)
+        p = go(["check"], ok=False)
+        expect("planted: an extract that anchors in the old command's text and not the new one's fails the first check after the change → L15",
+               any(pr["code"] == "L15" and pr["key"] == k1 for pr in p["problems"]))
+        expect("the check reads every kept copy: the one with no extract is derived again too, and a text directory that was gone is derived, not derived again",
+               p["coverage"]["text_rederived"] == 2 and (cfg.store / k2 / "text" / "record.json").is_file())
+        expect("the check says how many copies' text it derived again, and a second check none",
+               go(["check"], ok=False)["coverage"]["text_rederived"] == 0)
+        n = runs()
+        (root / "library.toml").write_text(SELFTEST_TOML[:SELFTEST_TOML.index("[copy]")])
+        cfg = Config(root)
+        rc, pl = dispatch(cfg, ["page", k1, "1"], today=today, as_json=True, quiet=True)
+        expect("with no text command bound the kept text of a PDF is read as it stands, as before the record",
+               rc == 0 and "layout words" in pl["text"] and runs() == n and go(["check"], ok=False)["coverage"]["text_rederived"] == 0)
+
     # the kept directory: a copy with no address is tracked there, a copy with an address stays in the store
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -4239,7 +4353,8 @@ def build_parser():
     p = sp.add_parser("citecheck"); p.add_argument("docs", nargs="*", metavar="DOC", help="the bound documents where none is given")
     sp.add_parser("keys")
     p = sp.add_parser("index"); p.add_argument("--check", action="store_true")
-    p = sp.add_parser("check")
+    p = sp.add_parser("check", description="the check; it derives a kept copy's text again where the text command bound now is not the one that made it, "
+                                           "and says how many copies it did so for (`--json`: `coverage.text_rederived`)")
     p.add_argument("--staged", action="store_true", help="check what a commit will hold, the git index, not the working tree (the commit hook's entry)")
     sp.add_parser("pages")
     p = sp.add_parser("init"); p.add_argument("--dir", default="library"); p.add_argument("--kept", action="store_true")
@@ -4591,6 +4706,9 @@ def _dispatch(cfg, a, today, as_json, quiet):
                  + (f" ({', '.join(cov['copies_by_hand'])})" if cov["copies_by_hand"] else "")
                  + f"; store {cov['store'] or 'no store bound'}; kept {cov['kept'] or 'not named: a copy obtained by hand goes to the store'}; "
                  f"reflow via {cov['reflow']}; citing sites are computed from: {', '.join(cov['scan']) or 'no path bound'}")
+            if cov["text_rederived"]:
+                emit(f"kept text: derived again for {cov['text_rederived']} cop{'y' if cov['text_rederived'] == 1 else 'ies'}, "
+                     "the record of what made it being absent or another text command being bound")
             emit(f"fields: {cov['from_resolver']} card(s) written by a resolver, {cov['from_hand']} typed by hand; "
                  + (f"{cov['verified']} verified against a resolver, the oldest on {cov['verified_oldest']}" if cov["verified"]
                     else "none verified against a resolver")

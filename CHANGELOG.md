@@ -4,6 +4,17 @@ Each release is a tag; the version is read from the tag and the version fields `
 
 ## Unreleased
 
+**Upgrading**: a release that asks one step of a project that dropped `-layout` at v0.14.0.
+Move the plugins and the hooks' `rev` as [Install](docs/install.md#following-the-releases) says, `research` and, where the `formal` plugin is set up, `formal` to the same release, and restart.
+A project that dropped `-layout` from `text_command` at v0.14.0 runs `library check` again, the first run deriving every copy's text anew, and re-quotes the extracts that fail; the v0.14.0 run proved nothing, the kept text having stayed what the layout rendering made it.
+
+The `research` plugin:
+
+- The library's kept text follows the bound text command.
+  The store records beside each copy's `units.json` the copy's form and, for a PDF, the command that made the text; a read derives a PDF's text again where the record is absent or names another command, and a copy of another form (a TeX source) again where the record is absent alone.
+  A store written before this release is derived once at its first read, and a changed `[copy] text_command` once more; every reader of the text goes through that one gate, and a read rewrites no card.
+  `library check` reads every kept copy, prints `kept text: derived again for N copies` where it derived any, and carries the count under `--json` as `coverage.text_rederived`.
+
 ## v0.14.0 — 2026-12-05
 
 **Upgrading**: a release that asks one step of every project with findings, one where the library's text command carries the layout flag, and one where the `formal` plugin is set up.

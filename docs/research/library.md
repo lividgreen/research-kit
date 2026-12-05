@@ -42,7 +42,7 @@ The [skill](../../plugins/research/skills/library/SKILL.md) names every flag, an
 - The cards, `cards/<key>.md` under the library's directory, one per work; [Library cards](library-cards.md) specifies them.
 - The index, `INDEX.md` beside them, written by `library index` and never by hand, one line per card.
   It is generated, not prose, and a card's line may run past a hundred characters: a project's line-length checks leave it out, as the flow's index is left out of the reflow.
-- The store, ignored by version control, holding the copies that can be fetched again with the address each came from and the derived full-text index; and the kept directory, tracked, holding the copies nothing can fetch again, which `library keep` writes only with `--redistributable`, since a copy there is redistributed with the repository.
+- The store, ignored by version control, holding the copies that can be fetched again with the address each came from and the derived full-text index and the kept text, which follows the project's bound text command (below); and the kept directory, tracked, holding the copies nothing can fetch again, which `library keep` writes only with `--redistributable`, since a copy there is redistributed with the repository.
 - The watches file and the candidates file, written by `library watch` and `library candidates`: what each watch has already seen, and the works surfaced that nobody has registered.
 - The documents the project binds are read and never written: each entry of their `## References` section is tied to exactly one card at every check.
 
@@ -105,9 +105,13 @@ limit = 10
 Every check exits 0 when clean, 1 when it found problems, each printed with its place, and 2 when it could not run: no bindings file at the root, or one that does not parse.
 The 2 is its own code so that a hook or a CI job never reads "did not run" as "clean".
 `library citecheck` given a file that is not there, or with no document given and none bound, exits 2 as well, and so does `library check --staged` outside a git repository.
-`library check` ends with six coverage lines — the cards by grade and the copies by state, the cards a resolver wrote and the verify stamps, the internal documents, the extracts and how many a kept copy bears out, the watches, the reference entries read — so a green says what it did not look at, and that it asked no resolver; `library.py --selftest` plants one defect per code and fails when a code it can report is planted nowhere, and the kit's tests hold the table below to the script.
+`library check` ends with six coverage lines — the cards by grade and the copies by state, the cards a resolver wrote and the verify stamps, the internal documents, the extracts and how many a kept copy bears out, the watches, the reference entries read — so a green says what it did not look at, and that it asked no resolver; a line of its own precedes them where a read derived a copy's kept text again, `kept text: derived again for N copies`, and `--json` carries the count as `coverage.text_rederived`; `library.py --selftest` plants one defect per code and fails when a code it can report is planted nowhere, and the kit's tests hold the table below to the script.
 
 ### `library check`
+
+The kept text of a PDF follows the command `[copy] text_command` binds: the store records, with the text, the copy's form and the command that made it, and a read of a PDF's text derives it again where the record is absent or names another command; a copy of another form, a TeX source for one, is derived again where the record is absent alone, a command not being what made its text.
+A store written before the record is derived once at its first read, and the check, which reads every kept copy, does it at its first run; an extract that anchored only in the old command's text fails that run.
+A read rewrites no card.
 
 `library check --staged` is the same check on what a commit will hold, the git index: a temporary checkout of it (`git checkout-index -a`, from the repository's top level) with the project's counterpart as the root, the output printed with the paths shown as the project's own, the exit code the check's, the directory removed however it ends.
 A tracked path is read from the index only, and a path git ignores, a kept copy among them, is read from the working tree, since the index holds none.
