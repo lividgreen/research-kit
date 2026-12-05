@@ -102,12 +102,14 @@ check; `pages` (the dashboard's page manifest); `--json` on every command.
                                  (each with the items that would go) and those left with none (each with the question it answers); --plan
                                  FILE (`-`, the standard output) the first group as the rows of `flow evidence --retire-from`
   flow state --check             what a machine sees of a freeze: the log's top entry today's where the tree
-                                 changed since the newest committed entry, every record changed since then named;
+                                 changed since the newest committed entry and, where it is dated today, holding a
+                                 Freeze paragraph, every record changed since then named;
                                  the cards each hand holds printed, each with its drawn date and its age
   flow doctor [--fix] [--all]    every record and binding written in an older model's words, and what it reads
                                  now; --fix writes every edit whose line states it, the rest left to the hand,
                                  and adds one log entry naming each class and the records it wrote
-  flow log add FILE              one entry at the top of the log, reflowed and linted as a record is
+  flow log add FILE [--freeze]   one entry at the top of the log, reflowed and linted as a record is; --freeze adds the entry's
+                                 Freeze paragraph, `**Freeze.** TODAY.`, at its end where FILE holds none
   flow log archive --before DATE the older entries moved verbatim, one file per month, into `[paths] log_archive`
   flow reflow --check PATH...    the lines of the project's other prose that are not one sentence per line (the
                                  generated index is left out)
@@ -4730,7 +4732,12 @@ def state_lines(cfg, skip=0, budget=14000, recs=None, today=None):
     """The inbox, the index's due list, open goals and directions (their top-level lines), ranked list and hands,
     the dates that have passed, and the log's top entry, every line carrying its FILE:LINE, under a byte budget; returns (lines, next_from).
     The project's parameters, one line and a blank one, open the bundle: a page that starts after them (`skip`) does not print them."""
-    out = [parameters_line(parameters(cfg), getattr(cfg, "script_version", None)), ""]
+    out = [parameters_line(parameters(cfg), getattr(cfg, "script_version", None))]
+    if cfg.log and cfg.log.is_file():  # the day of the newest Freeze paragraph, the log's entries first and its archive files after them
+        day = newest_freeze(log_texts(cfg))
+        day = day[0] if day else None
+        out.append(f"{rel(cfg, cfg.log)}: the newest Freeze paragraph is of {day}" if day else f"{rel(cfg, cfg.log)}: the log holds no Freeze paragraph")
+    out.append("")
     if cfg.inbox.is_file():
         ls = cfg.inbox.read_text(encoding="utf-8").rstrip("\n").split("\n")
         # an inbox holding only its heading (and the comment `flow init` writes under it) holds no item: nothing is printed
@@ -4898,6 +4905,11 @@ def close_check(cfg, recs, today):
         fails.append({"code": "STATE", "id": None, "path": path, "msg": msg})
 
     why, ls, entries, named, base, base_date = freeze_base(cfg)
+    if entries and entries[0][2] == today:  # the freeze's mark, which needs the log alone
+        checked.append("the Freeze paragraph")
+        if freeze_day(ls, entries[0][0], entries[0][1]) is None:
+            fail(f"{rel(cfg, cfg.log)}:{entries[0][0] + 1}", f"the top entry is dated today ({today}) and holds no Freeze paragraph: add the line "
+                 f"`**Freeze.** {today}.` as a paragraph of the entry, or write the entry with `flow log add FILE --freeze`")
     if why is not None:
         undecided.append(f"the log's date and the records it names: {why}")
         return fails, checked, undecided
@@ -4975,9 +4987,19 @@ REPORT_MARK = "AGENT:"
 REPORT_TOP = 5  # the cards `Next by rank` lists where --top is not given
 
 
+def freeze_compare(cfg):
+    """(why not, base commit, how the report says it): the previous freeze, the commit in which the newest committed Freeze
+    paragraph first appeared; else, a log with none marked yet, the commit of the log's newest committed entry."""
+    marked = marked_base(cfg) if git(cfg, "rev-parse", "--is-inside-work-tree") is not None else None
+    if marked:
+        return None, marked[0], f"the freeze of {marked[1]}"
+    why, _, _, _, base, base_date = freeze_base(cfg)
+    return (why, None, None) if why is not None else (None, base, f"the commit of the log's entry of {base_date}, no freeze being marked yet")
+
+
 def report_base(cfg, since, freeze):
     """(base commit, None), or (None, why no comparison was made): the commit --since names (an unknown one is refused);
-    else the commit of the log's newest committed entry for the freeze, and HEAD for whatsnext."""
+    else, for the freeze, the previous freeze (see `freeze_compare`), and HEAD for whatsnext."""
     if git(cfg, "rev-parse", "--is-inside-work-tree") is None:
         return None, f"git is absent, or {cfg.root} is not in a work tree"
     if since:
@@ -4986,7 +5008,7 @@ def report_base(cfg, since, freeze):
             raise Refused(f"--since {since}: no such commit")
         return base, None
     if freeze:
-        why, _, _, _, base, _ = freeze_base(cfg)
+        why, base, _ = freeze_compare(cfg)
         return (base, None) if why is None else (None, f"the base is the commit of the log's newest committed entry, and {why}")
     base = (git(cfg, "rev-parse", "--verify", "--quiet", "HEAD^{commit}") or "").strip()
     return (base, None) if base else (None, "the repository has no commit yet, so HEAD names none")
@@ -5045,18 +5067,36 @@ def tick(id_):
 
 
 def clause_of(r, was):
-    """The first sentence of the newest dated note of r's body that its body at the base lacked, the note the transition wrote
-    (the words `returned:`, `passed from X to Y:`, `resolution:` and `note:` after the date left off); None where there is none."""
+    """The first sentence of the newest dated note of r's body that its body at the base lacked and that belongs to the transition
+    which produced the state now (the words `returned:`, `passed from X to Y:`, `resolution:` and `note:` after the date left off):
+    a closed card's closing, a returned or passed card's return or pass, and, where the card is held, not a reopening's;
+    None where there is none.  A card with two transitions since the base reads the last one's: a question reopened and then
+    removed reads the removal's reason, the reopening's note being the earlier transition's."""
     old = set(dated_notes(was.body)) if was is not None else set()
     fresh = [n for n in dated_notes(r.body) if n not in old]
-    if not fresh:  # a transition that writes no note: its reason, or what it closed by, or the draw
+    said = lambda n: re.sub(r"^\d{4}-\d{2}-\d{2} — ", "", n)
+    closed_now = r.type in CARDS and r["state"] != "open"
+    if closed_now:  # the closing's own note (a resolution); a reopening's, a return's or a pass's was an earlier transition's
+        fresh = [n for n in fresh if said(n).startswith("resolution:")]
+    elif is_held(r):  # drawn: the draw writes no note, and the notes of a reopening, a return, a pass, an unparking belong to transitions before it
+        fresh = [n for n in fresh if not said(n).startswith(("reopened:", "returned:", "passed from ", "unparked:", "unblocked"))]
+    else:  # a card parked or blocked now: the park's or the block's reason, written in no note, is the last transition's
         for field in ("parked", "blocked_by"):
             v = r[field] if r.type in ("question", "task") else None
             if isinstance(v, dict) and v.get("reason") and v != (was[field] if was is not None else None):
                 return first_sentence(str(v["reason"])).rstrip(".") or None
-        closed = r["closed"] if r.type in CARDS and r["state"] != "open" else None
-        if isinstance(closed, dict) and closed.get("reason") and (was is None or closed != was["closed"]):
-            return first_sentence(str(closed["reason"])).rstrip(".") or None  # `abort`, `remove`, `wrong` and `impossible` write the reason, no note
+        if was is not None and is_held(was):  # returned or passed
+            own = [n for n in fresh if said(n).startswith(("returned:", "passed from "))]
+            fresh = own or fresh
+    if not fresh:  # a transition that writes no note: its reason, or what it closed by, or the draw
+        if closed_now:  # `abort`, `remove`, `wrong` and `impossible` write the reason, no note
+            closed = r["closed"]
+            if isinstance(closed, dict) and closed.get("reason") and (was is None or closed != was["closed"]):
+                return first_sentence(str(closed["reason"])).rstrip(".") or None
+        for field in ("parked", "blocked_by"):
+            v = r[field] if r.type in ("question", "task") else None
+            if isinstance(v, dict) and v.get("reason") and v != (was[field] if was is not None else None):
+                return first_sentence(str(v["reason"])).rstrip(".") or None
         by = r["answered_by"] if r.type == "question" and r["state"] == "answered" else None
         into = r["consumed_by"] if r.type == "idea" and r["state"] == "consumed" else None
         if by or into:
@@ -5348,9 +5388,9 @@ def report_freeze(cfg, recs, a, today):
     L = [f"{REPORT_MARK} the lead line: frozen, the commit, pushed or not, the tree", ""]
     L += ["## Cards since the last freeze", ""]
     if compared:  # the base said, so that a run after the freeze's commit, which compares with that commit, is not read as a freeze with no change
-        fb = freeze_base(cfg)
-        dated = fb[5] if base == fb[4] else None
-        L += [f"Compared with `{base[:7]}`" + (f", the commit of the log's entry of {dated}" if dated else f" (`--since {a.since}`)" if a.since else "") + ".", ""]
+        fc = freeze_compare(cfg)
+        said = fc[2] if base == fc[1] else None
+        L += [f"Compared with `{base[:7]}`" + (f", {said}" if said else f" (`--since {a.since}`)" if a.since else "") + ".", ""]
     if not compared:
         L += [f"Not compared: {data['not_compared']}; the cards held now are listed, and no change is computed.", ""]
     if rows:
@@ -5432,6 +5472,81 @@ def is_date(s):
         return False
 
 
+# The freeze's mark: a paragraph of a log entry opening `**Freeze.**` and the day, `**Freeze.** 2026-03-02.`; what else it holds
+# is the agent's.  `flow log add FILE --freeze` writes it, `flow state --check` asks for it in today's entry, and
+# `flow report freeze` compares with the commit in which the newest committed one first appeared.
+FREEZE_MARK = re.compile(r"^\*\*Freeze\.\*\* (\d{4}-\d{2}-\d{2})\b")
+
+
+def freeze_day(lines, start, end):
+    """The day of the Freeze paragraph of the entry `lines[start:end]`, outside code fences; None where it holds none."""
+    fence = None
+    for i in range(start + 1, end):
+        was, fence = fence, fence_after(fence, lines[i])
+        m = None if was or fence else FREEZE_MARK.match(lines[i])
+        if m and is_date(m.group(1)) and not lines[i - 1].strip():
+            return m.group(1)
+    return None
+
+
+def newest_freeze(texts):
+    """(day, the entry's heading line) of the newest Freeze paragraph of the texts, read in order, each text's entries from the top down;
+    None where none holds one."""
+    for text in texts:
+        ls = text.split("\n")
+        for s, e, _ in log_entries(ls):
+            day = freeze_day(ls, s, e)
+            if day:
+                return day, ls[s]
+    return None
+
+
+def log_texts(cfg, at=None):
+    """The log's text, then the monthly archive files' texts, the newest month first, as the tree holds them."""
+    if not cfg.log:
+        return []
+    found = sorted(cfg.log_archive.glob("*.md"), reverse=True) if cfg.log_archive and cfg.log_archive.is_dir() else []
+    return [p.read_text(encoding="utf-8") for p in [cfg.log] + found if p.is_file()]
+
+
+def holds_mark(cfg, at, log_path, heading, day):
+    """Whether, at the commit `at`, the entry opening `heading` holds the Freeze paragraph of `day`, in the log (at the path it had then)
+    or in the archive file of the entry's month."""
+    month = re.match(r"^## (\d{4}-\d{2})", heading)
+    names = [log_path] + ([f"{rel(cfg, cfg.log_archive)}/{month.group(1)}.md"] if cfg.log_archive and month else [])
+    for n in names:
+        text = git(cfg, "show", f"{at}:./{n}")
+        ls = text.split("\n") if text else []
+        if any(ls[s] == heading and freeze_day(ls, s, e) == day for s, e, _ in log_entries(ls)):
+            return True
+    return False
+
+
+def marked_base(cfg):
+    """(commit, day) of the previous freeze: the commit in which the newest committed Freeze paragraph first appeared.  The newest is
+    the first one of HEAD's log and archive files, never one of the tree; its entry (by its heading) is followed back through the commits
+    that touched the log, a rename of the log followed, to the oldest at which the entry holds it, so that the same paragraph in two
+    entries, an entry moved to an archive file and a log that was renamed leave the base where the paragraph first appeared.
+    None where no commit holds one."""
+    head = (git(cfg, "rev-parse", "--verify", "--quiet", "HEAD^{commit}") or "").strip()
+    texts = [t for t in [git(cfg, "show", f"HEAD:./{rel(cfg, cfg.log)}")] if t is not None] if head and cfg.log else []
+    if head and cfg.log and cfg.log_archive:
+        names = [n for n in (git(cfg, "ls-tree", "-r", "--name-only", "HEAD", "--", rel(cfg, cfg.log_archive)) or "").split("\n") if n.endswith(".md")]
+        texts += [t for t in (git(cfg, "show", f"HEAD:./{n}") for n in sorted(names, reverse=True)) if t is not None]
+    found = newest_freeze(texts)
+    if found is None:
+        return None
+    (day, heading), base = found, None
+    out = git(cfg, "log", "--follow", "--name-only", "--relative", "--format=%x00%H", "--", rel(cfg, cfg.log)) or ""
+    for chunk in out.split("\x00")[1:]:  # newest first, each commit with the log's name at it
+        sha, _, names = chunk.partition("\n")
+        path = names.strip().split("\n")[0]
+        if not path or not holds_mark(cfg, sha.strip(), path, heading, day):
+            break
+        base = sha.strip()
+    return (base or head, day)
+
+
 def bound_log(cfg):
     if not cfg.log:
         raise Refused("no log is bound: `[paths] log` in flow.toml names it")
@@ -5479,6 +5594,9 @@ def cmd_log_add(cfg, a, today):
                       "labelled `**State.**` or `**State (…).**`")
     if len(log_entries(lines)) > 1:
         raise Refused(f"{a.file} holds more than one entry; the log takes one at a time")
+    if a.freeze and freeze_day(lines, 0, log_entries(lines)[0][1]) is None:  # the mark closes the entry, above any link definitions
+        end = log_entries(lines)[0][1]
+        lines = entry_lines(lines, 0, end) + ["", f"**Freeze.** {today}."] + ([""] + lines[end:] if lines[end:] else [])
     insert_entry(cfg, log, lines, m.group(1))
     return [log], f"added {lines[0][3:]} at the top of {rel(cfg, log)}"
 
@@ -8814,10 +8932,10 @@ def _selftest():
         entry.write_text("## 2026-10-27 — a longer label\n\n**State of the art.** Not the label.\n", encoding="utf-8")
         go(["log", "add", str(entry)], ok=False)
         entry.write_text("## 2026-10-27 — the round closed\n\n**State.** The round closed. Nothing is in flight.\n", encoding="utf-8")
-        go(["log", "add", str(entry)])
+        go(["log", "add", str(entry), "--freeze"])
         log = (root / "LOG.md").read_text(encoding="utf-8")
         expect("log add writes the entry at the top under the title, reflowed, a bold label kept with its sentence",
-               log.startswith("# Log\n\n## 2026-10-27 — the round closed\n\n**State.** The round closed.\nNothing is in flight.\n\n## 2026-10-20 — set up\n")
+               log.startswith("# Log\n\n## 2026-10-27 — the round closed\n\n**State.** The round closed.\nNothing is in flight.\n\n**Freeze.** 2026-10-27.\n\n## 2026-10-20 — set up\n")
                and log.endswith(before.split("\n\n", 1)[1]))
         go(["log", "archive", "--before", "2026-10-28"], ok=False)  # the top entry stays
         go(["log", "archive", "--before", "2026-08-01"], ok=False)  # nothing older
@@ -8897,7 +9015,7 @@ def _selftest():
             for argv in (["init", "-q"], ["add", "-A"], ["commit", "-q", "--no-verify", "-m", "the log"]):
                 subprocess.run(gitc + argv, cwd=root, capture_output=True, text=True)
             p = go(["state", "--check"])
-            expect("state --check passes a clean freeze and says what it checked", not p["problems"] and len(p["checked"]) == 2 and not p["undecided"])
+            expect("state --check passes a clean freeze and says what it checked", not p["problems"] and len(p["checked"]) == 3 and not p["undecided"])
             expect("state --check lists the steps that are the session's own, the checklist the freeze's report answers",
                    p["session_steps"] == list(SESSION_STEPS) and len(SESSION_STEPS) == 4
                    and all(f"  [ ] {s}" in text_of(cfg, ["state", "--check"]) for s in SESSION_STEPS))
@@ -8914,7 +9032,7 @@ def _selftest():
             expect("planted: a top entry not dated today, the tree changed since its commit, fails the freeze",
                    any("not today (2026-10-30)" in x["msg"] for x in p["problems"]))
             entry.write_text("## 2026-10-27 — an idea\n\n**State.** The idea idea-0001 is captured.\n", encoding="utf-8")
-            go(["log", "add", str(entry)])
+            go(["log", "add", str(entry), "--freeze"])
             p = go(["state", "--check"])
             expect("an entry above the committed one naming the changed record passes the freeze", not p["problems"])
             expect("touched lists a record an entry names as named, and --unnamed leaves it out",
@@ -8925,7 +9043,7 @@ def _selftest():
             for argv in (["add", "-A"], ["commit", "-q", "--no-verify", "-m", "the idea and the entry naming it"]):
                 subprocess.run(gitc + argv, cwd=root, capture_output=True, text=True)
             entry.write_text("## 2026-10-27 — nothing new\n\n**State.** No record changed.\n", encoding="utf-8")
-            go(["log", "add", str(entry)])
+            go(["log", "add", str(entry), "--freeze"])
             for argv in (["add", "-A"], ["commit", "-q", "--no-verify", "-m", "an entry naming nothing"]):
                 subprocess.run(gitc + argv, cwd=root, capture_output=True, text=True)
             t0 = go(["touched", "--since", head0])["touched"]
@@ -8941,7 +9059,7 @@ def _selftest():
             go(["draw", t, "--owner", "owner"])
             go(["draw", "idea-0001", "--owner", "agent"])
             entry.write_text(f"## 2026-10-27 — a chore\n\n**State.** The chore {t} is in the person's hand, idea-0001 in the agent's.\n", encoding="utf-8")
-            go(["log", "add", str(entry)])
+            go(["log", "add", str(entry), "--freeze"])
             p = go(["state", "--check"])
             expect("the hands' active tasks and ideas are printed for the State paragraph, and fail nothing, whoever holds them",
                    not p["problems"] and any(h.startswith(f"owner: {t}") for h in p["hands"]) and any(h.startswith("agent: idea-0001") for h in p["hands"]))
@@ -8951,13 +9069,13 @@ def _selftest():
             go(["rank", t1, "1"])
             go(["rank", t2, "2"])
             entry.write_text("## 2026-10-27 — two ranked chores\n\n**State.** Two chores are ranked.\n", encoding="utf-8")
-            go(["log", "add", str(entry)])
+            go(["log", "add", str(entry), "--freeze"])
             for argv in (["add", "-A"], ["commit", "-q", "--no-verify", "-m", "two ranked chores"]):
                 subprocess.run(gitc + argv, cwd=root, capture_output=True, text=True)
             t3 = go(["task", "a chore ranked first"])["created"][0]
             go(["rank", t3, "1", "--insert"])
             entry.write_text(f"## 2026-10-27 — a chore ranked first\n\n**State.** The chore {t3} is ranked first.\n", encoding="utf-8")
-            go(["log", "add", str(entry)])
+            go(["log", "add", str(entry), "--freeze"])
             p = go(["state", "--check"])
             expect("a record whose only change since the base is its rank passes the freeze with no entry naming it", not p["problems"])
             p = go(["touched"])
@@ -8982,7 +9100,7 @@ def _selftest():
                     day="2026-10-26")["created"][0]
             go(["rank", qx, "4"], day="2026-10-26")
             entry.write_text(f"## 2026-10-27 — a ranked question\n\n**State.** The question {qx} and the chore {t3} are ranked.\n", encoding="utf-8")
-            go(["log", "add", str(entry)])
+            go(["log", "add", str(entry), "--freeze"])
             for argv in (["add", "-A"], ["commit", "-q", "--no-verify", "-m", "a ranked question"]):
                 subprocess.run(gitc + argv, cwd=root, capture_output=True, text=True)
             go(["rank", "--set", qx, t3, t1, t2])
@@ -9006,7 +9124,7 @@ def _selftest():
                 pth = load_all(cfg)[i].path
                 pth.write_text(pth.read_text(encoding="utf-8").replace("consumed_by: []", "consumed_by: null"), encoding="utf-8")
             entry.write_text("## 2026-10-27 — four ideas\n\n**State.** Four ideas are minted and nothing else is in flight.\n", encoding="utf-8")
-            go(["log", "add", str(entry)])
+            go(["log", "add", str(entry), "--freeze"])
             for argv in (["add", "-A"], ["commit", "-q", "--no-verify", "-m", "four ideas, consumed_by null"]):
                 subprocess.run(gitc + argv, cwd=root, capture_output=True, text=True)
             rc, pl = dispatched(cfg, ["doctor"], today=today, as_json=True, quiet=True)
@@ -9028,9 +9146,11 @@ def _selftest():
             txt = text_of(cfg, ["state"], day=today)
             expect("`flow state` shows the carried State paragraph, and not a pointer to the entry below",
                    carried in txt and "wrote 4 mechanical edits" in txt and "as the entry below this one says" not in txt)
-            p = go(["state", "--check"])
-            expect("after a commit the freeze check does not fail on the records the doctor changed, the entry naming them as a session's would",
-                   not p["problems"] and go(["touched", "--unnamed"])["touched"] == [])
+            p = go(["state", "--check"], ok=False)
+            expect("after a commit the freeze check does not fail on the records the doctor changed, the entry naming them as a session's would; "
+                   "the doctor's entry is no freeze, so its Freeze paragraph is the one thing asked",
+                   len(p["problems"]) == 1 and "holds no Freeze paragraph" in p["problems"][0]["msg"]
+                   and go(["touched", "--unnamed"])["touched"] == [])
             fixed_log = cfg.log.read_text(encoding="utf-8")
             cfg.log.write_text(log1, encoding="utf-8")
             p = go(["state", "--check"], ok=False)
@@ -11073,9 +11193,10 @@ def _selftest():
 
         # the parameters line of `flow state`, and the cut text of a length refusal
         lines, _ = state_lines(c9, recs=load_all(c9), today=today)
-        expect("flow state opens with the project's parameters, then a blank line",
+        expect("flow state opens with the project's parameters, then the day of the newest Freeze paragraph (the log holds none here), then a blank line",
                lines[0] == "flow.toml: title ≤ 100 characters, summary ≤ 500; values low, medium, high; evidence forms formal, statistical, peer-reviewed, stated, "
-                           "reference; hands agent 4, owner 0 (0 = no limit)" + (f"; flow script {c9.script_version}" if c9.script_version else "") and lines[1] == "")
+                           "reference; hands agent 4, owner 0 (0 = no limit)" + (f"; flow script {c9.script_version}" if c9.script_version else "")
+               and lines[1].endswith(": the log holds no Freeze paragraph") and lines[2] == "")
         rc, p = say9(["state"])
         expect("under --json the same as a key, the first page only", p["parameters"] == {"title_max": 100, "summary_max": 500, "values": ["low", "medium", "high"],
                "forms": list(SHIPPED_FORMS), "hand": {"agent": 4, "owner": 0}} and p["lines"][0].startswith("flow.toml: title")
@@ -11658,7 +11779,7 @@ def _selftest():
                    and kind(tags=["x"]) == ["other"] and finding_changes(base_f, None) == ["removed"])
 
             expect("the freeze's text says which commit it compares with, so a run after the commit is not read as a freeze with no change",
-                   f"Compared with `{base13[:7]}`, the commit of the log's entry of {d_old}." in ftxt)
+                   f"Compared with `{base13[:7]}`, the commit of the log's entry of {d_old}, no freeze being marked yet." in ftxt)
             # whatsnext: HEAD is the base, so the session's changes are uncommitted
             rc, wn = js13(["report", "whatsnext"])
             hand = {c["id"]: c["status"] for h in wn["hands"] for c in h["cards"]}
@@ -11715,6 +11836,123 @@ def _selftest():
                        and {c["id"] for c in ng["cards"]} == {t_["hold"], t_["fresh"]}
                        and any(c["status"].startswith("held since") for h in ng2["hands"] for c in h["cards"]))
             expect("a report writes nothing: the tree is as it was", git13("status", "--porcelain") == "")
+    # the freeze's mark: the report's base is the previous freeze, read from the commits and not from the tree
+    with tempfile.TemporaryDirectory() as t16:
+        r16 = Path(t16)
+        do_init(r16, build_parser().parse_args(["init", "--log", "LOG.md"]))
+        c16 = Config(r16)
+        d0, d1, d2, d3 = "2026-11-20", "2026-12-01", "2026-12-05", "2026-12-08"
+        js16 = lambda argv, day=d2: dispatched(c16, argv, today=day, as_json=True, quiet=True)
+        txt16 = lambda argv, day=d2: text_of(c16, argv, day=day)
+        if not shutil.which("git"):
+            if os.environ.get("CI"):
+                expect("git is on PATH in CI, where the freeze's mark is tested", False)
+            else:
+                print("  --  the freeze's mark not tested: no git on PATH")
+        else:
+            gitc = ["git", "-c", "user.name=flow", "-c", "user.email=flow@selftest", "-c", "commit.gpgsign=false"]
+            git16 = lambda *argv: subprocess.run(gitc + list(argv), cwd=r16, capture_output=True, text=True).stdout.strip()
+            commit16 = lambda msg: (git16("add", "-A"), git16("commit", "-q", "--no-verify", "-m", msg), git16("rev-parse", "HEAD"))[2]
+            put16 = lambda day, head, state, *more: ((r16 / "e.md").write_text(f"## {day} — {head}\n\n**State.** {state}\n" + "".join(f"\n{m}\n" for m in more),
+                                                     encoding="utf-8"), js16(["log", "add", str(r16 / "e.md")] + (["--freeze"] if head.endswith("(frozen)") else []), day))
+            log16 = r16 / "LOG.md"
+            git16("init", "-q")
+            log16.write_text("# Log\n", encoding="utf-8")
+            q = js16(["question", "Does every A have the property B?"], d0)[1]["created"][0]
+            js16(["wrong", q, "--reason", "the question was ill posed. Nothing was read."], d0)
+            t0 = js16(["task", "Write up the table of cases"], d0)[1]["created"][0]
+            q2 = js16(["question", "Is B bounded?"], d0)[1]["created"][0]
+            js16(["wrong", q2, "--reason", "the question was ill posed. Nothing was read."], d0)
+            t0b = js16(["task", "Check the bound"], d0)[1]["created"][0]
+            js16(["draw", t0b, "--owner", "agent"], d0)
+            put16(d0, "set up", f"Set up; {q} and {t0} are named.")
+            c0 = commit16("set up")
+            # a log with no mark takes today's base, and says so
+            t1 = js16(["task", "Check the lockfile"], d1)[1]["created"][0]
+            rc, fz = js16(["report", "freeze"], d1)
+            expect("a log with no Freeze paragraph takes today's base, the commit of its newest committed entry, and the report says so",
+                   rc == 0 and fz["base"] == c0 and {x["id"] for x in fz["cards"]} == {t1}
+                   and f"Compared with `{c0[:7]}`, the commit of the log's entry of {d0}, no freeze being marked yet." in txt16(["report", "freeze"], d1)
+                   and "the log holds no Freeze paragraph" in txt16(["state"], d1))
+            # `flow log add --freeze` writes the paragraph, once
+            put16(d1, "frozen (frozen)", f"Frozen; {t1} is named.")
+            marked = log16.read_text(encoding="utf-8")
+            expect("`flow log add --freeze` adds `**Freeze.** TODAY.` as the last paragraph of the entry, above the next entry",
+                   f"named.\n\n**Freeze.** {d1}.\n\n## {d0} — set up" in marked and marked.count("**Freeze.**") == 1)
+            put16(d1, "again (frozen)", "Frozen again.", f"**Freeze.** {d1}. The gates passed.")
+            again = log16.read_text(encoding="utf-8")
+            expect("`--freeze` adds no second paragraph where the entry holds one, and keeps what that paragraph says",
+                   again.count("**Freeze.**") == 2 and f"**Freeze.** {d1}.\nThe gates passed." in again)
+            log16.write_text(marked, encoding="utf-8")
+            f1 = commit16("freeze one")
+            # a question closed at the base, reopened and then removed in the session: the removal's reason is the clause
+            js16(["reopen", q, "--reason", "the proof had a gap"])
+            js16(["remove", q, "--reason", "duplicate of another. Nothing was started."])
+            js16(["reopen", q2, "--reason", "the proof had a gap"])
+            js16(["park", q2, "--reason", "waits for the reviewer. Nothing was read.", "--revival", "on the owner's word", "--tag", "revival-owner"])
+            js16(["return", t0b, "--note", "back in the deck. Nothing was read."])
+            js16(["draw", t0b, "--owner", "agent"])
+            t2 = js16(["task", "Draft the budget overrides rule"])[1]["created"][0]
+            put16(d2, "mid-session", f"Under way; {t2} is drafted.")
+            m = commit16("mid-session")
+            t3 = js16(["task", "Reply to the reviewer"])[1]["created"][0]
+            rc, p = js16(["state", "--check"])
+            expect("planted: a top entry dated today and holding no Freeze paragraph fails `flow state --check`, with the line to add",
+                   rc == 1 and sum("holds no Freeze paragraph" in x["msg"] for x in p["problems"]) == 1
+                   and f"`**Freeze.** {d2}.`" in p["problems"][0]["msg"] and "flow log add FILE --freeze" in p["problems"][0]["msg"])
+            rc, fz = js16(["report", "freeze"])
+            by = {x["id"]: x for x in fz["cards"]}
+            expect("an entry committed mid-session without the paragraph leaves the report's base at the freeze before: the session's cards are all listed",
+                   rc == 0 and fz["base"] == f1 != m and {t2, t3} <= set(by) and by[t2]["change"] == "new, unranked"
+                   and f"Compared with `{f1[:7]}`, the freeze of {d1}." in txt16(["report", "freeze"]))
+            expect("a card reopened and then removed in one session reads the removal's reason, not the reopening's note",
+                   by[q]["change"] == "wrong → removed" and by[q]["clause"] == "duplicate of another")
+            expect("a card reopened and then parked reads the park's reason, a card returned and drawn again the draw",
+                   by[q2]["clause"] == "waits for the reviewer" and by[t0b]["clause"] == "drawn into the hand")
+            p = js16(["touched"])[1]
+            expect("`flow touched` keeps its base, the commit of the newest committed entry, and lists what changed since it",
+                   f"since {m[:12]}, the commit of the log's entry of {d2}" in p["base"] and [x["id"] for x in p["touched"]] == [t3])
+            # the entry extended with the paragraph at the freeze: in the tree and in no commit, it is this freeze's own and no base
+            log16.write_text(log16.read_text(encoding="utf-8").replace(f"\n\n## {d1} — frozen", f"\n\n**Freeze.** {d2}. {t3} is named.\n\n## {d1} — frozen", 1), encoding="utf-8")
+            rc, p = js16(["state", "--check"])
+            expect("the entry extended with the paragraph passes `flow state --check`", rc == 0 and not p["problems"])
+            expect("`flow state` prints the day of the newest Freeze paragraph on a line of its own after its first line",
+                   txt16(["state"]).split("\n")[1] == f"LOG.md: the newest Freeze paragraph is of {d2}")
+            fz = js16(["report", "freeze"])[1]
+            expect("a Freeze paragraph in the tree and in no commit is not the base", fz["base"] == f1 and {t2, t3} <= {x["id"] for x in fz["cards"]})
+            f2 = commit16("freeze two")
+            fz = js16(["report", "freeze"])[1]
+            expect("once committed, the paragraph's commit is the base, the report run after it lists no card and says which freeze",
+                   fz["base"] == f2 and fz["cards"] == [] and f"Compared with `{f2[:7]}`, the freeze of {d2}." in txt16(["report", "freeze"]))
+            # two freezes on one day, the same paragraph text in both entries: the newest one's commit is the base
+            t5 = js16(["task", "Second pass"])[1]["created"][0]
+            put16(d2, "again (frozen)", f"Frozen again; {t5} is named.")
+            f2b = commit16("freeze two again")
+            fz = js16(["report", "freeze"])[1]
+            expect("the same paragraph text in two entries: the base is the commit of the newest entry's, not the first of that text",
+                   fz["base"] == f2b != f2 and fz["cards"] == [])
+            # the mark in an archive file: the entries archived, the newest committed Freeze paragraph read there, its first commit still the base
+            put16(d3, "after", "A later entry.")
+            commit16("a later entry")
+            js16(["log", "archive", "--before", "2026-12-07"], d3)
+            commit16("archive")
+            expect("the archive files hold the entries moved, the log's own text none of the marks", "**Freeze.**" not in log16.read_text(encoding="utf-8")
+                   and newest_freeze([log16.read_text(encoding="utf-8")]) is None and (r16 / "LOG-archive" / "2026-12.md").is_file())
+            t4 = js16(["task", "Archive the old notes"], d3)[1]["created"][0]
+            rc, fz = js16(["report", "freeze"], d3)
+            expect("the mark is found in an archive file, and its first appearance, in the log before the move, is the base",
+                   rc == 0 and fz["base"] == f2b and [x["id"] for x in fz["cards"]] == [t4]
+                   and f"the freeze of {d2}." in txt16(["report", "freeze"], d3) and txt16(["state"], d3).split("\n")[1] == f"LOG.md: the newest Freeze paragraph is of {d2}")
+            expect("`--since` stays a flag of the report", js16(["report", "freeze", "--since", c0], d3)[1]["base"] == c0)
+            # the log renamed: the paragraph's first appearance is followed under the old name
+            git16("mv", "LOG.md", "HIST.md")
+            toml16 = r16 / "flow.toml"
+            toml16.write_text(toml16.read_text(encoding="utf-8").replace('log = "LOG.md"', 'log = "HIST.md"'), encoding="utf-8")
+            c16 = Config(r16)
+            commit16("the log renamed")
+            expect("a renamed log leaves the base at the commit where the paragraph first appeared, not the rename's",
+                   js16(["report", "freeze"], d3)[1]["base"] == f2b)
+
     # `flow forms`: the forms' numbers, the plan of a dropped form, `[evidence] offered`
     with tempfile.TemporaryDirectory() as t15, tempfile.TemporaryDirectory() as out15:
         r15 = Path(t15)
@@ -11984,7 +12222,9 @@ def build_parser():
     p.add_argument("--check", action="store_true", help="what a machine can see of a freeze; exit 1 on a failure, "
                                                          "2 where a part could not be decided")
     p = sp.add_parser("log"); lp = p.add_subparsers(dest="log_cmd", required=True, metavar="{add,archive}")
-    lp.add_parser("add", help="FILE: one entry, written at the top of the log; `-` reads it from the standard input").add_argument("file")
+    p = lp.add_parser("add", help="FILE: one entry, written at the top of the log; `-` reads it from the standard input")
+    p.add_argument("file")
+    p.add_argument("--freeze", action="store_true", help="the entry closes a freeze: its Freeze paragraph, `**Freeze.** TODAY.`, is added at its end where FILE holds none")
     lp.add_parser("archive", help="--before DATE: the older entries moved, one file per month").add_argument("--before", required=True)
     p = sp.add_parser("reflow"); g = p.add_mutually_exclusive_group(required=True)
     g.add_argument("--check", nargs="+", metavar="PATH", help="exit 1 on a line the reflow changes, each printed with the lines it would become")
@@ -12001,7 +12241,7 @@ def build_parser():
     p.add_argument("--ids", action="store_true", help="the ids alone, on one line")
     p = sp.add_parser("report", help="the frame of the report of `whatsnext` or `freeze`: the tables and statuses the script computes, a marked place for each line that is the agent's")
     p.add_argument("which", choices=("whatsnext", "freeze"), help="the report")
-    p.add_argument("--since", metavar="REV", help="the base revision to compare the records with: HEAD for whatsnext, the commit of the log's newest committed entry for the freeze")
+    p.add_argument("--since", metavar="REV", help="the base revision to compare the records with: HEAD for whatsnext, the previous freeze for the freeze (the commit in which the newest committed Freeze paragraph first appeared)")
     p.add_argument("--all", action="store_true", help="freeze: a row of its own for every finding that stood at the base and changed, where there are more than "
                    f"{FINDINGS_ROWS} and they are otherwise one row a kind of change; under --json the rows are always all there")
     p.add_argument("--top", type=int, default=REPORT_TOP, help="whatsnext: the cards `Next by rank` lists (five where not given)")

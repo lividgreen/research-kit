@@ -4,9 +4,10 @@ Each release is a tag; the version is read from the tag and the version fields `
 
 ## Unreleased
 
-**Upgrading**: a release that asks one step of a project already set up.
+**Upgrading**: a release that asks one step of a project already set up, and whose freeze writes a new paragraph.
 Move the plugins and the hooks' `rev` as [Install](docs/install.md#following-the-releases) says, `research` and, where the `formal` plugin is set up, `formal` to the same release, and restart.
 A project runs `/research:research-init`, which writes `[evidence] offered`.
+A project's next freeze writes the Freeze paragraph (`flow log add FILE --freeze`, or by hand for an entry extended at the freeze), and until one is committed `flow report freeze` compares as before.
 
 The `research` plugin:
 
@@ -41,6 +42,16 @@ The `research` plugin:
   `--drop` of a form that is not in `forms` is refused, and so is `--plan` without `--drop`; under `--json` the keys `drop`, `kept`, `left` and `plan`.
 - The `flow` skill has a part on a project-level operation: the script applies no rule across the project in one command, a read computes the plan as a file of rows, the agent reads and edits it, the person sees it where the change is theirs to rule, and the all-or-none bulk command applies it.
   For a dropped form it gives the order: `flow forms --drop F --plan FILE`, each row read before it is applied, the second group put to the person with its questions, `flow evidence --retire-from FILE`, then the form leaves `[evidence] forms`.
+- The freeze's mark is a paragraph of the freeze's log entry opening `**Freeze.**` and the day, `**Freeze.** 2026-03-02.`.
+  `flow log add FILE --freeze` adds it with today's date at the entry's end where FILE holds none; an entry extended by hand takes it by hand.
+  `flow state --check` fails where the log's top entry is dated today and holds no Freeze paragraph, with the line to add, and reads the log alone, with no git.
+  `flow state` prints the day of the newest Freeze paragraph, the log's entries read first and its archive files after them, or that the log holds none, on a line of its own after its first line.
+- The default base of `flow report freeze` is the previous freeze: the commit in which the newest committed Freeze paragraph first appeared, read from the history of the log and its archive files and not from the tree.
+  A Freeze paragraph in the tree and in no commit is this freeze's own, so an entry committed in the session without it and extended with it at the freeze leaves the base at the freeze before.
+  Where no committed entry holds one, the base is the commit of the log's newest committed entry; the `Compared with` line says `the freeze of DATE` or `the commit of the log's entry of DATE, no freeze being marked yet`.
+  `flow touched` and `flow state --check` keep their base, and `--since` stays a flag of the report.
+- The `freeze` skill's step 1 says the entry closes with the Freeze paragraph and how it is added; its step 5 no longer sends a session that committed since the last freeze to `--since`.
+- A card with two transitions since the base reads the last one's clause in `flow report freeze`: a question reopened and then removed reads the removal's reason, one reopened and then parked the park's, a card returned and drawn again the draw, not the earlier note.
 
 The `formal` plugin:
 

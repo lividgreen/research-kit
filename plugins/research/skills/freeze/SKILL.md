@@ -19,6 +19,8 @@ Where the `flow` skill is not loaded, load it before the steps: no record is min
 
 1. **The records say what the session knows.**
    The log's top State paragraph is current and its next action names the card the fresh session takes first, and not the route to take it by nor what to read first; where work happened after the entry, it is extended or a new entry added with `flow log add FILE`.
+   The entry closes with the Freeze paragraph, `**Freeze.** DAY.` with the day of the freeze: `flow log add FILE --freeze` adds it at the entry's end where FILE holds none, and an entry extended by hand takes it by hand.
+   What else the paragraph holds is the agent's; its commit is the base of the next freeze's report.
    The State paragraph says where the work stands and the next move, and never the gates' result or the push, which are facts about the commit and go in the turn's report, step 7.
    A decision that waits on the person is named there by the task in their deck that holds it (step 2), and never carried as prose alone.
    `flow touched --unnamed` lists the records changed since the newest committed entry that no entry names yet, the ids the entry is to name; `--ids` prints them on one line, and a record only re-ranked by a renumbering is left out, not to be named.
@@ -51,11 +53,12 @@ Where the `flow` skill is not loaded, load it before the steps: no record is min
    An agent with no subagent says in the freeze's report that the step was not taken, and the findings stay owed.
    The read costs by the size of the evidence and not the length of the claim, some tens of thousands of tokens for a finding resting on a script and several times that for one resting on cited works, which is why one reader takes the session's findings together.
 5. **The checks and the gates, by exit code.**
-   `flow state --check` decides what a machine can see: the log's top entry dated today where the tree changed since the newest committed entry, and every record changed since then named by an entry, a range of ids read and a record only re-ranked not asked for; it prints each held card with its drawn date and its age in days, for the State paragraph, and fails on none.
+   `flow state --check` decides what a machine can see: the log's top entry dated today where the tree changed since the newest committed entry, that entry holding the Freeze paragraph where it is dated today, and every record changed since the newest committed entry named by an entry, a range of ids read and a record only re-ranked not asked for; it prints each held card with its drawn date and its age in days, for the State paragraph, and fails on none.
    It exits 1 on a failure, 2 where a part could not be decided, never read as clean; `flow check` and the project's other checks run beside it.
    It also prints the steps that are the session's own as a checklist — the conversation's inventory item by item, the sweep by meaning, the agent's memory checked, the gates by exit code — which the report answers.
-   Then run `flow report freeze` before the commit, while the tree still holds the session's changes (run after the commit it compares with that commit, and lists no card): it compares the records with the base `flow touched` reads (`--since REV` names another) and prints the report's frame, which step 7 pastes after the push.
-   Where the session committed since the last freeze, the default base, the newest committed log entry's commit, is the session's own and the table is empty: run the report with `--since` the commit before the session's first, the report's `Compared with` line showing which base it took.
+   Then run `flow report freeze` before the commit, while the tree still holds the session's changes (run after the commit it compares with that commit, and lists no card): it compares the records with the previous freeze, the commit in which the newest committed Freeze paragraph first appeared (`--since REV` names another base), and prints the report's frame, which step 7 pastes after the push.
+   The Freeze paragraph in the tree and in no commit is this freeze's own and is not the base, so a session that committed an entry before its freeze is compared whole.
+   The report's `Compared with` line shows which base it took: `the freeze of DATE`, or, where no committed entry holds a Freeze paragraph yet, the commit of the log's newest committed entry, with `no freeze being marked yet`.
    Without git, or with no committed log entry, it prints the present state and says which comparison it did not make, and refuses nothing.
 6. **A commit with named paths, then the push as the backup.**
    The session commits at its freeze, or when the person asks before it; no transition and no ranking commits by itself.
