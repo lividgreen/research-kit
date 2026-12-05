@@ -177,6 +177,14 @@ def main():
                  "uv run python3 plugins/research/skills/flow/scripts/flow.py check", "echo go\npython3 flow.py state",
                  'git commit -m "two\nlines" && flow check', "bash -c 'python3 flow.py state'", "timeout 30 python3 flow.py state", "./flow.py state", "uv run flow.py state"]
         check("each form the skill and the package give for a flow command is one", all(denied(bash(f"form{i}", c)[1]) for i, c in enumerate(forms)))
+        helps = ["python3 PATH/flow.py evidence --help", "flow -h", "python3 flow.py --help", "flow.py show -h", "bash -c 'flow check --help'"]
+        check("a flow command that only asks for help passes with the skill not loaded, and spends no refusal",
+              all(bash("s8h", c) == (0, "") for c in helps) and denied(bash("s8h", "flow check")[1]))
+        check("a command that is no help request is still refused", all(denied(bash(f"nh{i}", c)[1]) for i, c in enumerate(
+              ["python3 PATH/flow.py evidence finding-0001 --note help", "flow --helpful", "flow check; flow state -h2",
+               "flow --help && flow set task-0001 --state done", "bash -c 'flow -h; flow state'", "flow state --help-me"])))
+        check("a help word that is a flag's value is the script's own help request, argparse printing help for it, so it passes",
+              all(bash("s8q", c) == (0, "") for c in ['flow note task-0001 --body "-h"', 'flow evidence finding-0001 --retire a --reason "--help"']))
         check("with no flow.toml from the working directory up, a flow command passes, and spends no refusal",
               bash("s9", "flow check", cwd=str(bare)) == (0, "") and denied(bash("s9", "flow check")[1]))
         check("a flow.toml above the working directory counts", denied(bash("s10", "flow check", cwd=str(sub))[1]))

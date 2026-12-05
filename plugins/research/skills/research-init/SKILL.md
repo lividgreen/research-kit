@@ -74,6 +74,7 @@ Where `formal.toml` stands at the project root, the section ends with one more l
    Install nothing before the answer.
    In a run nobody can answer, write the project files with the defaults and list every proposal as left to the person.
 3. Install what was chosen, with the proposal's command as shown, then run the probe again.
+   Before the first flow command of the procedure, an upgrade step's or step 4's, the session loads the `flow` skill, whose hook refuses a flow command run before it.
 4. Write the bindings.
    `flow init --log LOG` where `flow.toml` is absent; `library init --scan RECORDS --scan LOG --documents GLOB…` where `library.toml` is absent, RECORDS the records directory `flow init` named, the globs those the probe found with a References section, `--kept` only when ruled.
    Where the probe proposes dropping `-layout` from `library.toml`'s `text_command`, it is listed with the plan and the file is edited by hand on the person's word, never rewritten by the setup.
@@ -99,6 +100,7 @@ Where `formal.toml` stands at the project root, the section ends with one more l
    Where the section exists, it is re-read whole against the project as it stands: what it lacks — `### Reviews` where it has none, an item of it a document now needs — is added on the person's word, what it says that is stale, and a sentence that restates a card, are named with the edit proposed, and nothing in it is rewritten without their word, what the file holds outside the section being the project's and left; a project with no documents yet gets `### Reviews` from a later run.
 6. Write the hooks.
    Add to `.pre-commit-config.yaml`, created or extended, the block `repo: https://github.com/lividgreen/research-kit`, `rev:` the tag the probe prints, hooks `flow-check` and `library-check`; a project working from a checkout of the kit names the checkout's path as the repo and its commit as the rev; a file already naming research-kit keeps its block, re-checked for a hook it lacks, which is added on the person's word, and one whose `repo: local` hooks run the kit's scripts (the probe's item says so, and its `pins` step names the entries) has those hooks replaced by the block on the person's word, since local hooks carry no `rev`.
+   Where a step of the upgrade re-rendered the index (`flow index`), stage the index first, the hooks' check reading the staged tree.
    Then `prek install` or `pre-commit install`, and once `prek run --all-files` or `pre-commit run --all-files`.
    Where the agent's harness refuses the write, the block is shown in the report for the person to paste.
 7. Verify.
@@ -110,6 +112,7 @@ Where `formal.toml` stands at the project root, the section ends with one more l
 9. Propose one commit.
    Name the files the setup wrote or changed, by path, and ask the person once, through the agent's question tool where it has one, whether to commit them, with the message `research-kit set up`; on a yes, stage those files alone and commit.
    Files the person had changed before the setup, or the setup left alone, are never staged.
+   Where records the setup did not write sit uncommitted, the index committed with the setup is the one rendered from the committed records, by the detached-worktree recipe of the `freeze` skill's step 6.
    The setup initialises no repository unasked: where the folder is none, say so in the report and leave the commit.
    Where the commit is declined, or the hooks fail it, the files stay written and the report names them.
 
@@ -129,6 +132,7 @@ It puts each form as an option that says what the form is, gives one example and
 - `reference` — any other source, a link or a path; `reference:https://doi.org/…`; a finding that rests on a source outside the library.
 
 A project's own word added to the list takes its place beside these.
+A part of the question left unanswered means the forms it lists stay as `flow.toml` has them, and the forms are never narrowed on silence.
 
 ## Rules
 

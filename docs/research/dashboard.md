@@ -11,7 +11,9 @@ It reads no record or card file itself, writes nothing, serves no path into the 
 
 ## The commands
 
-`dashboard` serves on port 8765 and answers only a request addressed to it by name; its flags:
+`dashboard` serves on port 8765 and answers only a request addressed to it by name.
+The person asks the agent, which runs the script by the skill's path and gives the address; no other start is offered.
+Its flags:
 
 | Flag | What it does |
 | --- | --- |

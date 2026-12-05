@@ -14,6 +14,13 @@ The `research` plugin:
   The store records beside each copy's `units.json` the copy's form and, for a PDF, the command that made the text; a read derives a PDF's text again where the record is absent or names another command, and a copy of another form (a TeX source) again where the record is absent alone.
   A store written before this release is derived once at its first read, and a changed `[copy] text_command` once more; every reader of the text goes through that one gate, and a read rewrites no card.
   `library check` reads every kept copy, prints `kept text: derived again for N copies` where it derived any, and carries the count under `--json` as `coverage.text_rederived`.
+- `research-init` says, each once and in its step, that the session loads the `flow` skill before the first flow command of the procedure; that an index re-rendered by an upgrade step is staged before the hooks run over all files; that, where records the setup did not write sit uncommitted, the index committed with the setup is rendered from the committed records by the `freeze` skill's detached-worktree recipe; and that a part of the evidence-forms question left unanswered leaves the forms as `flow.toml` has them.
+- The skill hook lets a flow command that only asks for help (`-h` or `--help` among its arguments) through before the `flow` skill is loaded; a script named through a shell variable is still not seen.
+- The `dashboard` skill, its page and its `--help` say that the agent starts the dashboard, by the skill's path, and that no other start is offered.
+
+The `formal` plugin:
+
+- `formal probe`'s proposals `generator of DIR` and `manifest of DIR` print the commands `formal.toml` binds in `[manifest] generate`, as bound, and the default ones only where none is bound.
 
 ## v0.14.0 — 2026-12-05
 

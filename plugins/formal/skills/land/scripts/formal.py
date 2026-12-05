@@ -3592,7 +3592,23 @@ def selftest_cases():
         rep = probe(root)
         expect("the skill's copy in the workspace is present and not stale",
                not next(w for w in rep["workspaces"] if w["dir"] == "ws")["generator_stale"] and not any(p["item"] == "generator of ws" for p in rep["proposals"]))
+        (root / "formal.toml").write_text('[manifest]\nfiles = ["scripts/mine.txt"]\ngenerate = ["gen-one", "gen-two"]\n', encoding="utf-8")
+        (root / "ws" / "DeclManifest.lean").write_text("-- an older release's generator\n", encoding="utf-8")
+        rep = probe(root)
+        gen = [p for p in rep["proposals"] if p["item"] == "generator of ws"][0]["commands"]
+        expect("probe's generator proposal prints the bound commands as bound, and none naming a default file",
+               gen[1:] == ["gen-one", "gen-two"] and not any("decls.txt" in c for c in gen[1:]), str(gen))
+        (root / "formal.toml").write_text('[manifest]\nfiles = ["scripts/mine.txt"]\ngenerate = "gen-one"\n', encoding="utf-8")
+        rep = probe(root)
+        expect("probe's generator proposal prints a bound command written as one string, as `formal init` writes it for one package",
+               [p for p in rep["proposals"] if p["item"] == "generator of ws"][0]["commands"][1:] == ["gen-one"])
+        (root / "formal.toml").write_text('[manifest]\nfiles = ["scripts/mine.txt"]\ngenerate = ["gen-one", "gen-two"]\n', encoding="utf-8")
         (root / "ws" / "DeclManifest.lean").unlink()
+        rep = probe(root)
+        gen = [p for p in rep["proposals"] if p["item"] == "manifest of ws"][0]["commands"]
+        expect("probe's manifest proposal prints the bound commands as bound, and none naming a default file",
+               gen[1:] == ["gen-one", "gen-two"] and not any("decls.txt" in c for c in gen[1:]), str(gen))
+        (root / "formal.toml").unlink()
         quiet(do_init, root, "ws")
         cfg = Config(root)
         (root / "scripts").mkdir(exist_ok=True)
@@ -3765,6 +3781,12 @@ def lake_requires(ws):
 
 def has_lakefile(d):
     return (d / "lakefile.toml").is_file() or (d / "lakefile.lean").is_file()
+
+
+def bound_generate(root):
+    """The commands the project's formal.toml binds in [manifest] generate, as bound; [] where it binds none."""
+    gen = toml_of(Path(root) / "formal.toml").get("manifest", {}).get("generate", [])
+    return [c for c in as_list(gen) if isinstance(c, str) and c.strip()] if isinstance(gen, (str, list)) else []
 
 
 def manifest_commands(root, ws, packages):
@@ -4192,12 +4214,12 @@ def probe(root):
                           "commands": ['.mcp.json at the project root: {"mcpServers": {"lean-lsp": {"type": "stdio", "command": "uvx", "args": ["lean-lsp-mcp", "--lean-project-path", "' + ws0 + '"]}}}  (an absolute path where the agent runs from elsewhere)']})
     for w in workspaces:
         if not w["generator"]:
-            _, cmds = manifest_commands(root, root / w["dir"], w["packages"])
+            cmds = bound_generate(root) or manifest_commands(root, root / w["dir"], w["packages"])[1]
             proposals.append({"item": f"manifest of {w['dir']}", "need": "required",
                               "commands": [f"copy DeclManifest.lean from the land skill into {w['dir']}/ (once, in the workspace, "
                                            "never in a package inside it), then in the workspace after a build:"] + cmds})
         elif w["generator_stale"]:
-            _, cmds = manifest_commands(root, root / w["dir"], w["packages"])
+            cmds = bound_generate(root) or manifest_commands(root, root / w["dir"], w["packages"])[1]
             proposals.append({"item": f"generator of {w['dir']}", "need": "required",
                               "commands": [f"copy the land skill's scripts/DeclManifest.lean over {w['dir']}/DeclManifest.lean, which differs from it "
                                            "(a release changed the generator, unless the difference is the project's own edit, kept on purpose), "
