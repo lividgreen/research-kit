@@ -94,9 +94,13 @@ no --summary, a goal and a direction may have none:
 A transition that changes a record's state, or parks, unparks, blocks or unblocks it, names the records that refer
 to it, which may need a follow-up; it refuses nothing for them.
 
-Views: find, show, about, table (the hands, the decks and the piles as they lie), graph, state (the cold-start bundle), directions, tags, artifacts, parts, index [--check | --print],
+Views: find, show, about, table (the hands, the decks and the piles as they lie), graph, state (the cold-start bundle), directions, tags, artifacts, parts, forms, index [--check | --print],
 check; `pages` (the dashboard's page manifest); `--json` on every command.
 
+  flow forms [--drop FORM]... [--plan FILE]  a read, no record written: each evidence form with whether [evidence] forms and `offered` hold it and
+                                 how many standing findings carry it; --drop FORM the findings that keep an item of another accepted form
+                                 (each with the items that would go) and those left with none (each with the question it answers); --plan
+                                 FILE (`-`, the standard output) the first group as the rows of `flow evidence --retire-from`
   flow state --check             what a machine sees of a freeze: the log's top entry today's where the tree
                                  changed since the newest committed entry, every record changed since then named;
                                  the cards each hand holds printed, each with its drawn date and its age
@@ -416,6 +420,9 @@ class Config:
         # form not listed is refused.  Unbound, the five shipped forms.
         forms = ev.get("forms", SHIPPED_FORMS)
         self.forms = tuple(str(f) for f in ([forms] if isinstance(forms, str) else forms))
+        # The forms put to the person where the setup asked which to accept: read by `flow forms`, and `flow check` fails one the flow does not know.
+        offered = ev.get("offered", ())
+        self.offered = tuple(str(f) for f in ([offered] if isinstance(offered, str) else offered))
         for f in self.forms:
             if not re.fullmatch(r"[a-z][a-z0-9-]*", f):
                 raise Refused(f"flow.toml: [evidence] forms names {f!r}: a form is one lowercase word (letters, digits, hyphens)")
@@ -1957,6 +1964,10 @@ def validate(cfg, recs, today):
         st = cache.get(("resolver", form))
         if st and st["error"]:
             problems.append({"code": "V6", "id": None, "path": None, "msg": f"the resolver for {form} did not answer: {st['error']}"})
+    for form in cfg.offered:
+        if form not in known_forms(cfg):
+            problems.append({"code": "V6", "id": None, "path": "flow.toml", "msg": f"[evidence] offered names {form!r}, a form the flow does not know "
+                             f"({', '.join(known_forms(cfg))}): a form the flow ships, one bound under [evidence.resolvers], or one of [evidence] forms"})
 
     for r in recs.values():
         t = r.type
@@ -4086,6 +4097,78 @@ def links(r, recs=()):
     return out
 
 
+def forms_of_standing(cfg, recs):
+    """The standing findings, by id, with their items: [(finding, [(item, its form)])]."""
+    return [(f, [(str(e), evidence_form(e)) for e in f["evidence"] or []]) for f in sorted(recs.values(), key=lambda r: r.id)
+            if f.type == "finding" and f["state"] == "standing"]
+
+
+def cmd_forms(cfg, recs, a):
+    """`flow forms`: a read, nothing written.  Returns (the forms' rows, drop) where drop is None, or {"kept", "left", "plan"} under --drop.
+    A form's row: whether [evidence] forms and `offered` hold it, how many standing findings carry an item of it (of a form outside
+    [evidence] forms, under an exception), of those how many would keep an item of another accepted form were its items gone, and
+    how many would be left with none."""
+    standing = forms_of_standing(cfg, recs)
+    carried = []
+    for _, items in standing:
+        carried += [f for _, f in items if f]
+    names = list(dict.fromkeys([*known_forms(cfg), *cfg.offered, *sorted(set(carried))]))
+    drop = list(dict.fromkeys(a.drop or []))
+    if a.plan is not None and not drop:
+        raise Refused("--plan writes the rows of --drop: flow forms --drop FORM --plan FILE")
+    for f in drop:
+        if f not in cfg.forms:
+            raise Refused(f"--drop {f}: {f!r} is no form of [evidence] forms ({', '.join(cfg.forms)}): only an accepted form is dropped")
+
+    def split(gone, f_items):
+        """Of a finding's items, those of the forms in `gone`, and whether an item of another accepted form stays."""
+        out = [e for e, form in f_items if form in gone]
+        return out, any(form in cfg.forms and form not in gone for _, form in f_items) if out else None
+
+    rows = []
+    for name in names:
+        carry = [(f, items) for f, items in standing if any(form == name for _, form in items)
+                 and (name in cfg.forms or isinstance(f["exception"], str) and f["exception"].strip())]
+        keep = sum(split({name}, items)[1] for _, items in carry)
+        rows.append({"form": name, "accepted": name in cfg.forms, "offered": name in cfg.offered, "findings": len(carry),
+                     "keep": keep, "none": len(carry) - keep})
+    if not drop:
+        return rows, None
+    kept, left = [], []
+    for f, items in standing:
+        gone, stays = split(set(drop), items)
+        if not gone:
+            continue
+        (kept if stays else left).append((f, gone, [e for e, _ in items]))
+    sig = signals_of(cfg, recs, [f for f, _, _ in left])
+    plan = [{"id": f.id, "old": e, "reason": f"the form {evidence_form(e)} is no longer accepted"} for f, gone, _ in kept for e in gone]
+    return rows, {"drop": drop,
+                  "kept": [{"id": f.id, "title": f["title"], "items": gone} for f, gone, _ in kept],
+                  "left": [{"id": f.id, "title": f["title"], "items": gone, "answers": sig[f.id]["answers"], "serves": sig[f.id]["serves"]} for f, gone, _ in left],
+                  "plan": plan}
+
+
+def form_lines(rows):
+    """The forms' rows as the lines `flow forms` prints."""
+    return [f"{r['form']}: {'in forms' if r['accepted'] else 'not in forms'}, {'offered' if r['offered'] else 'not offered'}; "
+            f"{r['findings']} standing finding(s) carry it" + (" under an exception" if not r["accepted"] else "")
+            + f"; {r['keep']} would keep an item of another accepted form, {r['none']} would be left with none" for r in rows]
+
+
+def drop_lines(d):
+    """The groups of `flow forms --drop` as lines."""
+    titled = lambda x: f"{x['id']} — {x['title']}" if x["title"] else x["id"]
+    out = [f"dropping {', '.join(d['drop'])}: {len(d['kept'])} finding(s) keep an item of an accepted form, {len(d['left'])} finding(s) are left with none"]
+    out.append("keep an item of an accepted form (the items that would go):")
+    out += [f"  {titled(x)}: {'; '.join(x['items'])}" for x in d["kept"]] or ["  none"]
+    out.append("left with none (removed, given other evidence, or given an exception, as the person rules):")
+    for x in d["left"]:
+        out.append(f"  {titled(x)}: {'; '.join(x['items'])}")
+        named = lambda xs: "; ".join(titled(y) for y in xs) or "none"
+        out += [f"    answers: {named(x['answers'])}", f"    serves: {named(x['serves'])}"]
+    return out + ([] if d["left"] else ["  none"])
+
+
 def cmd_tags(cfg, recs, a, today):
     """Every tag in use with the records carrying it, and the records carrying none; a removed record is in neither."""
     tags, untagged = defaultdict(list), []
@@ -6189,6 +6272,7 @@ BINDING_READERS = {
     "card.summary_max": "the same mints and `flow set … summary`: the longest a summary may be",
     "card.values": "`flow idea`, `flow question`, `flow task`, `flow set … value` and `flow find --value`: the levels of a card's value, in rising order",
     "question.sizes": "`flow question`, `flow task` and `flow set … size`: the sizes a question or a task takes",
+    "evidence.offered": "`flow check` and `flow forms`: the forms put to the person where the setup asked which to accept; `flow check` fails one the flow does not know",
     "evidence.statement_words": "`flow check` and the evidence mints: the words a numbered statement's anchor takes",
     "evidence.row_id": "`flow check` and the evidence mints: the pattern a table row's id matches",
     "evidence.probes": "`flow check`: the probes register statistical evidence resolves against",
@@ -6376,6 +6460,9 @@ sizes = ["small", "medium", "large"]
 # other source, a link).  Keep the ones the project accepts and add its own words; the instructions say what
 # each means here.
 forms = ["formal", "statistical", "peer-reviewed", "stated", "reference"]
+# The forms put to the person where the setup asked which to accept: `flow forms` prints each with whether it is accepted.
+# Each is a form the flow knows, which `flow check` holds it to.
+offered = ["formal", "statistical", "peer-reviewed", "stated", "reference"]
 # What a document's anchor names beside a heading (`doc.md#its-anchor`): a numbered statement, one of these
 # words then its number (`doc.md#Theorem 2.1`, `doc.md#§4.2`), and a table row, whose first cell matches
 # row_id (`doc.md#FV-1`).  Unset, the words and the id shown.
@@ -11628,6 +11715,98 @@ def _selftest():
                        and {c["id"] for c in ng["cards"]} == {t_["hold"], t_["fresh"]}
                        and any(c["status"].startswith("held since") for h in ng2["hands"] for c in h["cards"]))
             expect("a report writes nothing: the tree is as it was", git13("status", "--porcelain") == "")
+    # `flow forms`: the forms' numbers, the plan of a dropped form, `[evidence] offered`
+    with tempfile.TemporaryDirectory() as t15, tempfile.TemporaryDirectory() as out15:
+        r15 = Path(t15)
+        do_init(r15, build_parser().parse_args(["init"]))
+        toml15 = (r15 / "flow.toml").read_text(encoding="utf-8")
+        accepted15 = 'forms = ["reference", "stated"]'
+        (r15 / "flow.toml").write_text(re.sub(r'^forms = .*$', accepted15, toml15, count=1, flags=re.M), encoding="utf-8")
+        (r15 / "papers").mkdir()
+        (r15 / "papers" / "notes.md").write_text("# Notes\n\n## Method\n\nThe text.\n", encoding="utf-8")
+        c15 = Config(r15)
+        say15 = lambda argv, c=None: dispatched(c or c15, argv, today=today, as_json=True, quiet=True)
+        text15 = lambda argv: text_of(c15, argv).splitlines()
+        mk15 = lambda argv: say15(argv)[1]["created"][0]
+        tree15 = lambda: {str(x.relative_to(r15)): x.read_bytes() for x in sorted(r15.rglob("*")) if x.is_file()}
+        st15, ref15, rv15 = "stated:papers/notes.md#method", "reference:https://example.org/rate", "peer-reviewed:smith2020"
+        goal15 = mk15(["goal", "Know the rate"])
+        q15 = mk15(["question", "What is the rate?", "--summary", "The rate of the thing.", "--serves", goal15])
+        fa = mk15(["finding", "Rate by two forms", "--evidence", st15, ref15])
+        fb = mk15(["finding", "Rate by the notes alone", "--evidence", st15, "--answers", q15])
+        fc = mk15(["finding", "Rate by a link", "--evidence", ref15])
+        fd = mk15(["finding", "Rate by a paper", "--evidence", rv15, "--exception", "The person directed it on 2026-12-01: the paper is not yet in the library."])
+        fe = mk15(["finding", "Rate by a paper and the notes", "--evidence", rv15, st15, "--exception", "The person directed it on 2026-12-01."])
+        fg = mk15(["finding", "Rate found false", "--evidence", st15, ref15])
+        say15(["remove", fg, "--reason", "found false"])  # a removed finding is counted nowhere
+        expect("init writes `offered` beside `forms`, the forms it writes, and a project's flow.toml with it is read",
+               re.search(r'^offered = \["formal", "statistical", "peer-reviewed", "stated", "reference"\]$', toml15, re.M) and c15.offered == tuple(SHIPPED_FORMS)
+               and say15(["check"])[0] == 0)
+        rc, pl = say15(["forms"])
+        by15 = {x["form"]: x for x in pl["forms"]}
+        expect("flow forms: a line a form, the forms the flow knows first, whether in forms and offered, the findings carrying it and what they would keep",
+               rc == 0 and [x["form"] for x in pl["forms"]] == [*SHIPPED_FORMS]
+               and by15["stated"] == {"form": "stated", "accepted": True, "offered": True, "findings": 3, "keep": 1, "none": 2}
+               and by15["reference"] == {"form": "reference", "accepted": True, "offered": True, "findings": 2, "keep": 1, "none": 1}
+               and by15["statistical"]["findings"] == 0 and not by15["statistical"]["accepted"] and len(text15(["forms"])) == len(SHIPPED_FORMS))
+        expect("for a form outside forms the counts are of the findings carrying it under an exception: a finding with an accepted form beside keeps it",
+               by15["peer-reviewed"] == {"form": "peer-reviewed", "accepted": False, "offered": True, "findings": 2, "keep": 1, "none": 1}
+               and "peer-reviewed: not in forms, offered; 2 standing finding(s) carry it under an exception; 1 would keep an item of another accepted form, 1 would be left with none"
+               in text15(["forms"]))
+        before15 = tree15()
+        rc, pl = say15(["forms", "--drop", "stated"])
+        expect("--drop lists the findings that keep an item of an accepted form with the items that would go, and those left with none with the question and what it serves",
+               rc == 0 and pl["drop"] == ["stated"] and [(x["id"], x["items"]) for x in pl["kept"]] == [(fa, [st15])]
+               and [(x["id"], x["items"]) for x in pl["left"]] == [(fb, [st15]), (fe, [st15])]
+               and pl["left"][0]["answers"] == [{"id": q15, "title": "What is the rate?", "type": "question"}] and pl["left"][0]["serves"] == [{"id": goal15, "title": "Know the rate", "type": "goal"}]
+               and pl["left"][1]["answers"] == [] and pl["plan"] == [{"id": fa, "old": st15, "reason": "the form stated is no longer accepted"}])
+        lines15 = text15(["forms", "--drop", "stated"])
+        expect("the text of --drop: the two groups, the second with each finding's question and goal",
+               f"  {fa} \u2014 Rate by two forms: {st15}" in lines15 and f"    answers: {q15} \u2014 What is the rate?" in lines15
+               and f"    serves: {goal15} \u2014 Know the rate" in lines15 and f"    answers: none" in lines15
+               and "dropping stated: 1 finding(s) keep an item of an accepted form, 2 finding(s) are left with none" in lines15)
+        expect("--drop of two forms together: a finding keeps what neither form covers; the dropped forms are read as one set",
+               [x["id"] for x in say15(["forms", "--drop", "stated", "--drop", "reference"])[1]["kept"]] == []
+               and sorted(x["id"] for x in say15(["forms", "--drop", "stated", "--drop", "reference"])[1]["left"]) == sorted([fa, fb, fc, fe]))
+        plan15 = Path(out15) / "plan.jsonl"
+        rc, pl = say15(["forms", "--drop", "stated", "--plan", str(plan15)])
+        expect("--plan FILE writes the first group's rows for --retire-from and no row for the second group",
+               rc == 0 and [json.loads(l) for l in plan15.read_text(encoding="utf-8").splitlines()]
+               == [{"id": fa, "old": st15, "reason": "the form stated is no longer accepted"}] and fb not in plan15.read_text(encoding="utf-8"))
+        expect("--plan - prints the rows to the standard output and nothing else",
+               [json.loads(l) for l in text15(["forms", "--drop", "stated", "--plan", "-"])] == [{"id": fa, "old": st15, "reason": "the form stated is no longer accepted"}])
+        expect("flow forms writes no file of the tree, with --drop or without; the plan file is the only file a run writes",
+               before15 == tree15())
+        for argv, why in ((["forms", "--drop", "peer-reviewed"], "no form of [evidence] forms"), (["forms", "--drop", "nonesuch"], "no form of [evidence] forms"),
+                          (["forms", "--plan", str(Path(out15) / "x.jsonl")], "--plan writes the rows of --drop")):
+            rc, pl = say15(argv)
+            expect(f"planted: `flow {' '.join(argv[:3])}` is refused, saying why", rc == 1 and why in pl["problems"][0]["msg"] and before15 == tree15())
+        bad15 = (r15 / "flow.toml").read_text(encoding="utf-8")
+        (r15 / "flow.toml").write_text(bad15.replace('offered = [', 'offered = ["invented", ', 1), encoding="utf-8")
+        rc, pl = say15(["check"], c=Config(r15))
+        expect("planted: `flow check` fails an `offered` entry that is no form the flow knows, naming it",
+               rc == 1 and any("[evidence] offered names 'invented'" in x["msg"] for x in pl["problems"]))
+        (r15 / "flow.toml").write_text(re.sub(r'^offered = .*\n', '', bad15, flags=re.M), encoding="utf-8")
+        c15 = Config(r15)
+        expect("the doctor notes the absence of `offered` as it notes any key the current init writes, and `check` fails nothing for it",
+               any(n["key"] == "[evidence] offered" for n in doctor_notes(c15)) and say15(["check"], c=c15)[0] == 0)
+        (r15 / "flow.toml").write_text(bad15, encoding="utf-8")
+        c15 = Config(r15)
+        # the plan applied: the finding left with none given other evidence, the rows applied, the form dropped, the check clean
+        say15(["evidence", fb, ref15])
+        say15(["evidence", fe, ref15])
+        rc, pl = say15(["forms", "--drop", "stated", "--plan", str(plan15)])
+        expect("a finding given other evidence moves to the first group, and the plan then holds a row for each finding carrying the form",
+               [x["id"] for x in pl["left"]] == [] and sorted(x["id"] for x in pl["kept"]) == sorted([fa, fb, fe]) and len(plan15.read_text(encoding="utf-8").splitlines()) == 3)
+        rc, pl = say15(["evidence", "--retire-from", str(plan15)])
+        expect("the plan's rows are applied by --retire-from, one dated note a finding", rc == 0 and pl["retired"] == 3
+               and all(f"`{st15}` retired: the form stated is no longer accepted" in load_all(c15)[i].body for i in (fa, fb, fe)))
+        (r15 / "flow.toml").write_text(bad15.replace(accepted15, 'forms = ["reference"]'), encoding="utf-8")
+        c15 = Config(r15)
+        rc, pl = say15(["check"], c=c15)
+        expect("with the form dropped from `forms`, `flow check` is clean", rc == 0 and pl["problems"] == [])
+        rc, pl = say15(["forms", "--drop", "stated"], c=c15)
+        expect("a form dropped from `forms` is dropped no more: only an accepted form is dropped", rc == 1 and "no form of [evidence] forms" in pl["problems"][0]["msg"])
     staged_selftest(expect)
     _MDLINT_STANDIN[0] = False
     print(f"flow selftest: markdownlint started {_MDLINT_STATS[0]} time(s), {_MDLINT_STATS[1]:.1f} s spent in it")
@@ -11836,6 +12015,11 @@ def build_parser():
     p.add_argument("paths", nargs="*", metavar="PATH", help="the documents to read, each one of [documents] globs' files; all of them where none is given")
     p.add_argument("--missing", action="store_true", help="only the parts that must name a finding and carry no label")
     p.add_argument("--strict", action="store_true", help="exit 1 where a part that must carry a label has none, whatever `strict` in flow.toml says")
+    p = sp.add_parser("forms", help="each evidence form with whether the project accepts and was offered it and how many standing findings carry it; a read")
+    p.add_argument("--drop", action="append", metavar="FORM", help="repeatable: the findings that keep an item of another accepted form were these forms dropped "
+                   "(each with the items that would go), and those left with none (each with the question it answers and what that serves)")
+    p.add_argument("--plan", metavar="FILE", help="with --drop: the first group as rows for `flow evidence --retire-from`, {\"id\", \"old\", \"reason\"}, "
+                   "written to FILE or, for `-`, to the standard output; no row for the second group")
     sp.add_parser("pages")
     p = sp.add_parser("init"); p.add_argument("--records", default="records")
     p.add_argument("--log"); p.add_argument("--owner", action="append", help="repeatable"); p.add_argument("--force", action="store_true")
@@ -12729,6 +12913,24 @@ def _dispatch(cfg, a, today, as_json, quiet):
             for ln in out["lines"]:
                 emit(ln)
             emit(f"{len(arts)} path(s) referred to, {sum(not x['exists'] for x in arts)} missing")
+        elif a.cmd == "forms":
+            rows, d = cmd_forms(cfg, recs, a)
+            out["forms"] = rows
+            lines = form_lines(rows)
+            if d is not None:
+                out.update(drop=d["drop"], kept=d["kept"], left=d["left"], plan=d["plan"])
+                lines += drop_lines(d)
+            if a.plan is not None:
+                text = "".join(json.dumps(x, ensure_ascii=False) + "\n" for x in d["plan"])
+                if a.plan == "-":
+                    lines = [json.dumps(x, ensure_ascii=False) for x in d["plan"]]  # the standard output holds the rows alone
+                else:
+                    Path(a.plan).write_text(text, encoding="utf-8")
+                    out["plan_file"] = a.plan
+                    lines.append(f"{len(d['plan'])} row(s) written to {a.plan}: `flow evidence --retire-from {a.plan}` applies them once each is read")
+            out["lines"] = lines
+            for ln in lines:
+                emit(ln)
         elif a.cmd == "pages":
             out["pages"] = pages_manifest(cfg)
             if not as_json:
