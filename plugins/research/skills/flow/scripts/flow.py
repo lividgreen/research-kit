@@ -4496,7 +4496,8 @@ def render_directions(recs):
 
 
 def refs(recs, ids):
-    return [{"id": i, "title": recs[i]["title"] if i in recs else None} for i in ids]
+    """The items of a `refs` section: each id with its title and its type, both None for an id no record holds."""
+    return [{"id": i, "title": recs[i]["title"] if i in recs else None, "type": recs[i].type if i in recs else None} for i in ids]
 
 
 def standing_line(cfg, recs, r, today):
@@ -5696,6 +5697,15 @@ def cmd_reflow(cfg, a):
 # A dashboard host asks `flow --json pages` for this and renders every page from the
 # command each route names, with `--json`; it reads no record file itself.
 
+# The faces the flow's kinds are laid on, named from the dashboard's palette (protocol.md lists the names).
+PAGE_FACES = {"idea": {"word": "Idea", "sign": "bulb", "colour": "violet"},
+              "question": {"word": "Question", "sign": "query", "colour": "blue"},
+              "task": {"word": "Task", "sign": "check", "colour": "teal"},
+              "finding": {"word": "Finding", "sign": "gem", "colour": "brick"},
+              "goal": {"word": "Goal", "sign": "flag", "colour": "ink"},
+              "direction": {"word": "Direction", "sign": "compass", "colour": "bronze"}}
+
+
 def pages_manifest(cfg):
     ids = r"\b(?:%s)-\d+\b" % "|".join(re.escape(cfg.prefix[t]) for t in cfg.kinds)
     nav = [{"label": "Table", "path": "/flow"}]
@@ -5721,7 +5731,8 @@ def pages_manifest(cfg):
             "meters": [{"label": "value", "field": "value", "scale": list(cfg.values), "kinds": [*CARDS, "finding"], "frame": True},
                        {"label": "effort", "field": "size", "scale": list(cfg.sizes), "kinds": ["question", "task"]}]}
     return {
-        "component": "flow", "title": "Records", "mount": "/flow", "home": "/flow", "nav": nav, "card": card,
+        "component": "flow", "protocol": 1, "title": "Records", "workspace": "Research", "mount": "/flow", "home": "/flow", "nav": nav,
+        "faces": {t: PAGE_FACES[t] for t in cfg.kinds if t in PAGE_FACES}, "card": card,
         "links": [{"pattern": ids, "path": "/flow/r/{0}"}],
         "routes": [
             {"path": "/flow", "view": "table", "run": ["table"], "field": "zones", "params": ["top"], "list": "/flow/list", "title": "Table"},
@@ -7463,7 +7474,7 @@ def _selftest():
         p = run(["show", q])
         g_edges = run(["graph"])["graph"].splitlines()
         expect("show keys the links by field, and graph draws each link labelled by its field, consumed_by left out",
-               p["links"]["references"] == [{"id": idea, "title": "an idea"}] and p["links"]["answered_by"][0]["id"] == fa
+               p["links"]["references"] == [{"id": idea, "title": "an idea", "type": "idea"}] and p["links"]["answered_by"][0]["id"] == fa
                and p["links"]["serves"][0]["id"] == d and {x["id"] for x in p["backlinks"]["references"]} >= {t1, t2, sq}
                and f"{q} --answered_by--> {fa}" in g_edges and f"{t1} --references--> {q}" in g_edges and f"{q4} --blocked_by--> {q3}" in g_edges
                and not any("consumed_by" in e for e in g_edges))
@@ -9733,7 +9744,7 @@ def _selftest():
         rc, pl = say(["find", "--type", "finding", "--signals"])
         sig = {r["id"]: r for r in pl["records"]}
         expect("--signals: the question a finding answers and what it serves, the document parts naming it, and the records naming it in references, under --json",
-               rc == 0 and sig[f1]["answers"] == [{"id": q10, "title": "How many trees stand on a block?"}]
+               rc == 0 and sig[f1]["answers"] == [{"id": q10, "title": "How many trees stand on a block?", "type": "question"}]
                and [x["id"] for x in sig[f1]["serves"]] == [g10, dr10] and [(x["path"], x["line"]) for x in sig[f1]["parts"]] == [("papers/survey.md", 3)]
                and sig[f1]["referrers"] == 0 and sig[f2]["referrers"] == 1 and sig[f2]["answers"] == [] and sig[f2]["serves"] == [] and sig[f2]["parts"] == [])
         txt10 = text_of(c10, ["find", "--type", "finding", "--signals", "--value", "high"])
@@ -10292,6 +10303,13 @@ def _selftest():
                                       + "\n", encoding="utf-8")
         expect("the meters' scales follow the project's bindings: [card] values for the value, [question] sizes for the effort",
                pages_manifest(Config(r9))["card"]["meters"][0]["scale"] == ["a", "b", "c", "d"] and pages_manifest(Config(r9))["card"]["meters"][1]["scale"] == ["small", "medium", "large"])
+        expect("the manifest's protocol is 1, its workspace Research, and it declares a face for each kind, the word, a sign and a colour of the dashboard's palette",
+               pm["protocol"] == 1 and pm["workspace"] == "Research" and list(pm["faces"]) == list(TYPES)
+               and all(set(f) == {"word", "sign", "colour"} and f["word"] == k.capitalize() for k, f in pm["faces"].items())
+               and len({f["colour"] for f in pm["faces"].values()}) == 6 and len({f["sign"] for f in pm["faces"].values()}) == 6
+               and {k: (f["sign"], f["colour"]) for k, f in pm["faces"].items()} == {"idea": ("bulb", "violet"), "question": ("query", "blue"), "task": ("check", "teal"),
+                                                                                       "finding": ("gem", "brick"), "goal": ("flag", "ink"), "direction": ("compass", "bronze")}
+               and all(card9["faces"][t] in pm["faces"] for t in TYPES))
         expect("the manifest's home is /flow, the table, and the index moves to /flow/index",
                pm["home"] == "/flow" and routes9["/flow"]["view"] == "table" and routes9["/flow"]["run"] == ["table"] and routes9["/flow"]["list"] == "/flow/list"
                and routes9["/flow/index"]["run"] == ["index", "--print"] and routes9["/flow/index"]["view"] == "markdown")
@@ -10306,8 +10324,10 @@ def _selftest():
         expect("the navigation: Table, Ideas, Questions, Tasks, Findings, Goals, Directions, Index, Artifacts, Tags, Check",
                [n["label"] for n in pm["nav"]] == ["Table", "Ideas", "Questions", "Tasks", "Findings", "Goals", "Directions", "Index", "Artifacts", "Tags", "Check"]
                and pm["nav"][0]["path"] == "/flow" and pm["nav"][7]["path"] == "/flow/index")
-        expect("a record's page asks for the links as refs, each {id, title}",
-               all(set(x) == {"id", "title"} for x in say(["show", q_serves])[1]["links"]["serves"]))
+        expect("a record's page asks for the links as refs, each {id, title, type}, the type the kind of the record the id names",
+               all(set(x) == {"id", "title", "type"} for x in say(["show", q_serves])[1]["links"]["serves"])
+               and all(x["type"] in TYPES for x in say(["show", q_serves])[1]["links"]["serves"])
+               and refs({}, ["task-0009"]) == [{"id": "task-0009", "title": None, "type": None}])
     # `flow set --from FILE`: many sets in one run, each row validated and applied as a single `flow set` is
     with tempfile.TemporaryDirectory() as t8:
         r8 = Path(t8)

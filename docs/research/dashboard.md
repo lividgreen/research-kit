@@ -21,13 +21,16 @@ Its flags:
 | `--allow-host NAME` | another name it answers to, behind a proxy or a tunnel |
 | `--root DIR` | the project, found upward from the working directory otherwise |
 | `--component CMD…` | a command mounted by hand |
-| `--list` | what would be mounted, and nothing served |
+| `--list` | what would be mounted, each component's workspace with it, and nothing served |
 
-`dashboard.py --selftest` mounts stub components, one with a `card` and one with none, and renders every view.
+`dashboard.py --selftest` mounts stub components, one with a `card` and faces and one with none, in two workspaces, and renders every view.
 
 ## The pages
 
-`/` goes to the home page of the first mounted component that names one, and, where none does, to the mount of a lone component, or to a page listing the components.
+The header carries the workspaces as plain links, the current one marked, and the navigation under it shows the entries of the current workspace alone.
+A component's manifest names its workspace; the flow and the library are `Research`, and a component that names none is a workspace of its own under its title.
+A workspace's link goes to the home page of its first component that names one, else to the mount of its first component.
+`/` opens the first workspace, that of the first component mounted (`Research` where the flow or the library comes first), and is a page listing the components where that workspace holds several and none names a home.
 The flow names the table, `/flow`, and the library none.
 
 **The table** is the flow's home page, the zones of `flow table` in its order, each a heading in the serif, then a row of cards that wraps:
@@ -59,7 +62,9 @@ A component that has not told the dashboard how to lay its records on a card kee
 
 The value is the card's strongest signal, and the only place metal goes: a card not judged has a 1 px flat frame, the lowest level the same with one gem, a middle level a silver frame and the highest a gold one; where a project's levels are more or fewer than three, the first is plain, the last gold, those between silver, and the gems fill in proportion.
 A parked or a blocked card lies on greyer paper, with its text at the same contrast.
-The kind is told by its sign and its word as well as its colour: idea, question, task, finding, goal, direction and the library's work have a face each, and a kind the dashboard does not know has a neutral grey one with no sign.
+The kind is told by its sign and its word as well as its colour.
+The dashboard holds no kind: the flow's manifest declares the faces of idea, question, task, finding, goal and direction and the library's that of work, each a word, a sign and a colour named from the palette the dashboard owns, and an extension declares its own the same way.
+A face the manifest does not declare, or one whose sign or colour is not in the palette, is a neutral grey one with no sign.
 The ground follows the browser's light or dark setting and the paper is the same in both; nothing on a card moves.
 
 ## What it mounts
@@ -69,7 +74,9 @@ So a skill adds its pages to the one dashboard by being installed beside it — 
 
 ## Writing a component
 
-A component is any command that answers `<command> --json pages` with a page manifest — its mount, its navigation entries, the link patterns that turn an id in any text into a link across components, its home page, the `card` key that says how a record is laid on a face, and its routes with their views (`markdown`, `lines`, `list`, `table`, `record`, `tables`, `check`) — and every other page as `<command> --json <subcommand> …`.
+A component is any command that answers `<command> --json pages` with a page manifest — its mount, its navigation entries, the link patterns that turn an id in any text into a link across components, its home page, its `protocol` number, its `workspace`, the `faces` it declares, the `card` key that says how a record is laid on a face, and its routes with their views (`markdown`, `lines`, `list`, `table`, `record`, `tables`, `check`) — and every other page as `<command> --json <subcommand> …`.
+A route with a view the dashboard does not know is laid as `lines`, and a manifest of a higher protocol number than the dashboard's is mounted all the same, the page listing the components saying so.
+The palette of twelve colours and twelve signs, with their looks, is in the protocol.
 The skill's [`references/protocol.md`](../../plugins/research/skills/dashboard/references/protocol.md) is the manifest's shape; a component ships a `component.toml` beside its `SKILL.md` naming its command relative to the skill directory and the project's bindings file.
 
 ## Words
@@ -77,4 +84,5 @@ The skill's [`references/protocol.md`](../../plugins/research/skills/dashboard/r
 - **component** — a skill whose CLI answers `--json pages`, which the dashboard mounts.
 - **table** — the flow's home page: its zones laid out as hands, the goals and the directions, decks and piles of cards; also the `table` view a component's route may name.
 - **zone** — one place of the table, a hand, the goals or the directions, a deck or a pile, the dashboard laying it from the component's own `zones`: its title, its count, its note, its free places, the query that lists all of it and the cards on top.
-- **face** — what one entity looks like as a card, laid from the component's `card` key: one of seven, `idea`, `question`, `task`, `finding`, `goal`, `direction` or `work`, or a neutral one.
+- **face** — what one entity looks like as a card, laid from the component's `card` key: one the manifest declares under `faces` (a word, a sign and a colour of the dashboard's palette), or a neutral one.
+- **workspace** — a name a manifest gives its pages, so that the header shows one workspace's navigation at a time; a component with none is a workspace of its own.

@@ -3087,7 +3087,8 @@ text_command = ["PYTHON", "-c", "import sys; sys.stdout.buffer.write(open(sys.ar
 def pages_manifest(cfg):
     pre = re.escape(cfg.cite_prefix)
     return {
-        "component": "library", "title": "Library", "mount": "/library",
+        "component": "library", "protocol": 1, "title": "Library", "workspace": "Research", "mount": "/library",
+        "faces": {"work": {"word": "Work", "sign": "book", "colour": "slate"}},
         "card": {"id": "key", "title": "title", "tags": "tags", "label": "kind", "face": "work", "standing": ["read.grade"],
                  "lines": "lines", "link": "/library/{key}"},
         "nav": [{"label": "Library", "path": "/library"}, {"label": "Candidates", "path": "/library/candidates"},
@@ -4231,6 +4232,10 @@ def selftest():
         rc, pl = dispatch(cfg, ["show", "acme2021"], today=today, as_json=True, quiet=True)
         expect("show answers the citing sites as a list", rc == 0 and pl["sites"] == [])
         card = pages_manifest(cfg)["card"]
+        pm_ = pages_manifest(cfg)
+        expect("the page manifest's protocol is 1, its workspace Research, and it declares the work's face from the dashboard's palette, the one its card names",
+               pm_["protocol"] == 1 and pm_["workspace"] == "Research" and pm_["faces"] == {"work": {"word": "Work", "sign": "book", "colour": "slate"}}
+               and pm_["card"]["face"] in pm_["faces"])
         expect("the page manifest's card lays a work on a face: its key, title, tags, kind, the work's face, the read grade as its standing, its lines and its link",
                card == {"id": "key", "title": "title", "tags": "tags", "label": "kind", "face": "work", "standing": ["read.grade"],
                         "lines": "lines", "link": "/library/{key}"}
