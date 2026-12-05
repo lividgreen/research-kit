@@ -20,7 +20,7 @@ Its flags:
 | `--port N`, `--host ADDR` | another port; `--host 0.0.0.0` serves other devices under this machine's names and addresses |
 | `--allow-host NAME` | another name it answers to, behind a proxy or a tunnel |
 | `--root DIR` | the project, found upward from the working directory otherwise |
-| `--component CMD…` | a command mounted by hand |
+| `--component CMD…` | a command mounted by hand, after the kit's own components |
 | `--list` | what would be mounted, each component's workspace with it, every page of `dashboard.toml` with its command or file, and nothing served |
 | `--json pages`, `--json page PATH`, `--workspace NAME` | the project's own pages answered as a component, which the dashboard asks of itself; `--workspace` picks the workspace the manifest is of |
 
@@ -31,7 +31,10 @@ Its flags:
 The header carries the workspaces as plain links, the current one marked, and the navigation under it shows the entries of the current workspace alone.
 A component's manifest names its workspace; the flow and the library are `Research`, and a component that names none is a workspace of its own under its title.
 A workspace's link goes to the home page of its first component that names one, else to the mount of its first component.
-`/` opens the first workspace, that of the first component mounted (`Research` where the flow or the library comes first), and is a page listing the components where that workspace holds several and none names a home.
+`/` opens the first workspace, that of the first component mounted, which is `Research` wherever the flow or the library is mounted, a project's own component of another name standing after them; it is the page listing the components where that workspace holds several and none names a home.
+The page listing the components is also at `/components`, a path no component's mount may take, and the header links to it, after the navigation, only while a component reports a problem: a manifest's `problems`, a manifest of a newer protocol, or a component that did not answer its manifest.
+A component that did not answer, or whose mount is `/components` or lies under it, is not mounted, and the page names it with the reason.
+A component is asked for its manifest once, at start-up, so one left out is asked again only when the dashboard is started again.
 The flow names the table, `/flow`, and the library none.
 
 **The table** is the flow's home page, the zones of `flow table` in its order, each a heading in the serif, then a row of cards that wraps:
@@ -70,7 +73,8 @@ The ground follows the browser's light or dark setting and the paper is the same
 
 ## What it mounts
 
-Components are found in this order, the first mount of a name winning: a `--component` on the command line; `dashboard.toml` at the project root, with `[[component]]` tables naming a `command` list; the skill directories beside the dashboard's whose `component.toml` names a `command` and a `bindings` file, mounted when the bindings file exists at the project root; the `flow` and `library` commands on PATH when their bindings file exists.
+Components are mounted in this order: first the kit's own, the skill directories beside the dashboard's and the sibling plugins' whose `component.toml` names a `command` and a `bindings` file, mounted when the bindings file exists at the project root, then the `flow` and `library` commands on PATH when their bindings file exists; then a `--component` on the command line and the `[[component]]` tables of `dashboard.toml` at the project root, each naming a `command` list; then the project's `[[page]]` pages.
+A `[[component]]` that names a component the kit already has replaces it, and stands in its place, so the kit's workspace stays first.
 So a skill adds its pages to the one dashboard by being installed beside it — in the same skills directory, or as a sibling plugin of the same marketplace — and bound in the project: with `flow.toml` at the root the records are mounted, with `library.toml` the cards.
 The `formal` plugin adds a workspace, `Formal`, where `formal.toml` stands at the root and the plugin's directory is beside the research plugin's: the modules of the declaration manifests, a module's declarations, one declaration with what it uses and what uses it, and the check, at `/formal`; its [page](../formal/land.md#formal-modules-formal-decl-and-the-dashboards-pages) names the commands behind them.
 
