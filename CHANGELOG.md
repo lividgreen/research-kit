@@ -17,6 +17,15 @@ The `research` plugin:
 - `research-init` says, each once and in its step, that the session loads the `flow` skill before the first flow command of the procedure; that an index re-rendered by an upgrade step is staged before the hooks run over all files; that, where records the setup did not write sit uncommitted, the index committed with the setup is rendered from the committed records by the `freeze` skill's detached-worktree recipe; and that a part of the evidence-forms question left unanswered leaves the forms as `flow.toml` has them.
 - The skill hook lets a flow command that only asks for help (`-h` or `--help` among its arguments) through before the `flow` skill is loaded; a script named through a shell variable is still not seen.
 - The `dashboard` skill, its page and its `--help` say that the agent starts the dashboard, by the skill's path, and that no other start is offered.
+- `flow report freeze`'s clause for a record new since the base is `minted`, whatever notes it carries: a finding minted and then read by `flow crosscheck` in one session no longer reads the reader's words, cut at the colon, on every row.
+- `flow report freeze` groups the findings that stood at the base and changed where they are more than ten: one row a kind of change (`evidence changed`, `exception set`, `exception removed`, `crosscheck written`, `crosscheck cleared`, `title or summary changed`, `value changed`, `removed`, `other`), the card's cell `N findings`, and a line saying `flow report freeze --all` lists each.
+  A finding new since the base stays a row of its own; `--all` prints every finding's row, and under `--json` the rows are always all there and the key `finding_groups` carries each kind with its `count` and `ids`.
+- The `freeze` skill's checks step says that a session which committed since the last freeze runs the report with `--since` the commit before its first, the `Compared with` line showing the base; the default base is unchanged.
+  Its report step says an item of the checklist that needs its own words keeps its line, and the checklist's last line of the frame reads `AGENT: the clean items may share one line`.
+- `flow evidence --retire-from FILE` (`-` for the standard input) retires many items in one run, one JSON object a line, `{"id", "old", "reason"}`.
+  Each row is checked as `--retire OLD --reason R` checks it over the items the earlier rows left, a row that would leave a finding no evidence is a bad row, and one bad row refuses the run with every bad row reported by its number, id and reason.
+  It writes as `--replace-from` does: one dated note a finding naming each retired item with its reason, one markdownlint run before and one after, the whole run undone where a write or the lint fails, the index rebuilt once; the exception and the crosscheck are removed as the single retire removes them.
+  Under `--json` the keys `written`, `retired`, `refused`, `changed`, `exceptions_removed` and `crosschecks_cleared`.
 
 The `formal` plugin:
 
