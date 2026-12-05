@@ -3,6 +3,9 @@
 
   python3 dashboard.py [--root DIR] [--host 127.0.0.1] [--port 8765] [--component CMD...]... [--list]
 
+The agent starts it: the person asks, the agent runs this script by the skill's path and gives the address;
+no other start is offered.
+
 The dashboard is a renderer and nothing else.  A component is any command that answers
 `<command> --json pages` with a page manifest — its mount prefix, its navigation entries, the
 patterns that turn an id in any text into a link, and its routes, each naming the subcommand
@@ -1474,7 +1477,8 @@ def main():
 def _main():
     if "--selftest" in sys.argv:
         return selftest()
-    ap = argparse.ArgumentParser(prog="dashboard", description=__doc__.splitlines()[0])
+    ap = argparse.ArgumentParser(prog="dashboard", description=__doc__.splitlines()[0],
+                                 epilog="The person asks the agent, which runs this script by the skill's path and gives the address; no other start is offered.")
     ap.add_argument("--root", help="the project root (default: found above the cwd by its bindings files)")
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8765)

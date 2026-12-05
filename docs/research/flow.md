@@ -497,6 +497,8 @@ Claude Code has no way for a skill to name a skill it needs, so the `research` p
 - A Bash call that runs the flow script (`python3 PATH/flow.py …`, with an environment assignment, `uv run`, `timeout` or an interpreter's option before it, the script run by its own name, a `bash -c` over one, or the `flow` console script) in a project whose `flow.toml` stands at or above the working directory, and that finds no marker, is denied once, with the reason "load the `flow` skill (research:flow), then run this again", and the refusal is recorded.
 - The session's, or the subagent's, next flow command passes, loaded or not, so one refusal at most and a command taken for a flow command by mistake locks nobody out.
 A reading is refused as a transition is, the hook not telling one from the other.
+A flow command that only asks for help, `-h` or `--help` among its arguments, is not refused, so `python3 PATH/flow.py evidence --help` runs before the skill is loaded.
+The hook reads the command's text, so a script named through a shell variable is not seen; nothing is built for that case.
 A command that only names the script, in quotes (a commit message of several lines among them), in a comment or in a here-document, is not a flow command.
 Anything the hook cannot read, a missing data directory included, passes it with no output, and a pass prints nothing; markers older than a few days are removed when a new one is written.
 

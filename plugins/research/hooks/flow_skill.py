@@ -11,7 +11,8 @@
       A command that runs the flow script, in a project whose `flow.toml` stands at or above the working directory:
       with the marker, nothing; with no marker and no earlier refusal, the call is denied once with the way out and the
       refusal is recorded; after that, nothing.  So one refusal per session at most, and a command taken for a flow
-      command by mistake locks nobody out.
+      command by mistake locks nobody out.  A command that only asks for help (`-h` or `--help` among its arguments) is no
+      flow command here: it passes with no marker and spends no refusal.
 
 Anything unexpected (no data directory, input that is no JSON, an error) passes silently with exit 0, and a pass prints
 nothing.  Claude Code only: the other agents run no hook of this plugin.  Standard library only, one file.
@@ -47,6 +48,11 @@ def is_flow_skill(name):
     return isinstance(name, str) and name.strip().lstrip("/") in SKILL_NAMES
 
 
+def asks_help(args):
+    """Whether the arguments of a flow command ask for its help (`-h` or `--help` among them): the script prints it and writes nothing."""
+    return any(a in ("-h", "--help") for a in args)
+
+
 def runs_flow(segment):
     """Whether one simple command of a shell line runs the flow script: `python3 PATH/flow.py …` (an env assignment, `uv run`,
     `timeout N` or an option before the interpreter allowed), the script run by its own name, `bash -c 'LINE'` over such a
@@ -70,8 +76,8 @@ def runs_flow(segment):
         rest = words[1:]
         while rest and rest[0].startswith("-"):
             rest.pop(0)
-        return bool(rest) and rest[0].rsplit("/", 1)[-1] == "flow.py"
-    return first == "flow.py" or (first == "flow" and len(words) > 1)
+        return bool(rest) and rest[0].rsplit("/", 1)[-1] == "flow.py" and not asks_help(rest[1:])
+    return (first == "flow.py" or (first == "flow" and len(words) > 1)) and not asks_help(words[1:])
 
 
 def logical_line(text):
