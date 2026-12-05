@@ -22,6 +22,10 @@ It answers only a request addressed to it by name: `--host 0.0.0.0` serves other
 ## What it mounts
 
 Components are found in this order, the first mount of a name winning: a `--component CMD…` on the command line; `dashboard.toml` at the project root, with `[[component]]` tables naming a `command` list; the skill directories beside this one whose `component.toml` names a `command` and a `bindings` file, mounted when the bindings file exists at the project root; the `flow` and `library` commands on PATH when their bindings file exists.
+A project adds pages of its own with `[[page]]` tables in the same `dashboard.toml`, each a `title`, a `path`, a `view` and one of `run` and `file`: `run` is a command list started without a shell at the project root, whose standard output is the page's JSON answer, and `file` a JSON file under the project root.
+The dashboard answers them as a component of its own, `dashboard.py --json pages` (the manifest) and `dashboard.py --json page PATH` (one page), one component a workspace, `Project` for a page that names none, and mounts it like any other; `--workspace NAME` picks the workspace the manifest is of.
+A page's command is the project's own, run at each request and expected to write nothing; a command that exits non-zero, runs past 30 seconds or prints no JSON object, and a file that is absent or outside the root, show as the page's problem, and a bad entry is named by `--list` and on the components' page while the other pages are served.
+`dashboard --list` shows every page with its command or file.
 So a skill adds its pages to the one dashboard by being installed beside it — in the same skills directory, or as a sibling plugin of the same marketplace, each plugin read at its newest version — and bound in the project, and `dashboard --list` prints what would be mounted.
 
 ## Writing a component

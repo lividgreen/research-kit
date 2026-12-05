@@ -28,6 +28,7 @@ Every answer is one JSON object; an answer with `"ok": false` carries `problems`
 - `nav` is what the header shows for the component, in order; the entry of the page being read is marked.
 - `home` is the component's home page, a path under its mount.
 - `card` says how one of the component's records is laid on a card's face, below; a component with no `card` has its records shown as rows and fields.
+- `problems` is an optional list of sentences, what the component could not serve; the page listing the components shows them under it and `dashboard --list` prints them.
 - `links` are regular expressions applied to the text of every page of every component; a match becomes a link to `path`, with `{0}` the whole match and `{1}`, `{2}` its groups (an unmatched group is empty, and a trailing `#` is dropped).
   So a record citing a card links to the card, and a card's citing site links to the record, whichever component rendered the page.
 
@@ -181,3 +182,36 @@ command = ["flow"]
 ```
 
 The dashboard never reads the files behind a component; a component that wants a page to exist answers it.
+
+## A project's own pages
+
+A project adds pages of its own with `[[page]]` tables in the same `dashboard.toml`, beside its `[[component]]` tables:
+
+```toml
+[[page]]
+title = "Benchmarks"
+path = "benchmarks"
+view = "tables"
+run = ["python3", "tools/bench_report.py", "--json"]
+tables = [{title = "Timings", field = "timings"}]
+
+[[page]]
+title = "Glossary"
+path = "glossary"
+view = "markdown"
+file = "build/glossary.json"
+workspace = "Notes"
+```
+
+`title`, `path` and `view` are required, and exactly one of `run` and `file`.
+`run` is a command list, started without a shell at the project root, whose standard output is one JSON object, the page's answer; `file` is a JSON file under the project root, read as that answer.
+The command is the project's own, run at each request, and is expected to write nothing.
+`view` is one of the seven above; the other keys of a route that the view takes (`field`, `columns`, `tables`, `note` and the rest of the table of routes) are written in the same table and passed through to the route, a `tables` entry needing no `run` of its own, since each table is read from the page's one answer.
+`path` is one or more segments of letters, digits and hyphens, with no `{name}` segment.
+An optional `workspace` names the page's workspace, `Project` otherwise.
+
+The dashboard answers them as a component of its own, the same script: `dashboard.py --json pages` answers the manifest of a component `pages`, mounted at `/pages`, one route and one navigation entry a page, and `dashboard.py --json page PATH` answers one page.
+A component has one workspace, so the pages of each workspace are a component of their own: those naming `Notes` are the component `pages-notes`, mounted at `/pages-notes`, whose home is its first page.
+The dashboard mounts these components where `dashboard.toml` holds a `[[page]]`, through the same path as any other, and reads no file behind them.
+A command that exits non-zero, runs past 30 seconds or prints no JSON object, and a file that is absent or whose real path (symlinks resolved) is outside the project root, answer `"ok": false` with the reason as the problem.
+A bad entry, a key missing, an unknown view, two pages on one path, a bad `path`, both or neither of `run` and `file`, is named in the manifest's `problems`, so by `dashboard --list` and on the page listing the components, and the other pages are served.

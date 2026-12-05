@@ -21,7 +21,8 @@ Its flags:
 | `--allow-host NAME` | another name it answers to, behind a proxy or a tunnel |
 | `--root DIR` | the project, found upward from the working directory otherwise |
 | `--component CMD…` | a command mounted by hand |
-| `--list` | what would be mounted, each component's workspace with it, and nothing served |
+| `--list` | what would be mounted, each component's workspace with it, every page of `dashboard.toml` with its command or file, and nothing served |
+| `--json pages`, `--json page PATH`, `--workspace NAME` | the project's own pages answered as a component, which the dashboard asks of itself; `--workspace` picks the workspace the manifest is of |
 
 `dashboard.py --selftest` mounts stub components, one with a `card` and faces and one with none, in two workspaces, and renders every view.
 
@@ -72,6 +73,37 @@ The ground follows the browser's light or dark setting and the paper is the same
 Components are found in this order, the first mount of a name winning: a `--component` on the command line; `dashboard.toml` at the project root, with `[[component]]` tables naming a `command` list; the skill directories beside the dashboard's whose `component.toml` names a `command` and a `bindings` file, mounted when the bindings file exists at the project root; the `flow` and `library` commands on PATH when their bindings file exists.
 So a skill adds its pages to the one dashboard by being installed beside it — in the same skills directory, or as a sibling plugin of the same marketplace — and bound in the project: with `flow.toml` at the root the records are mounted, with `library.toml` the cards.
 
+## A project's own pages
+
+A project adds pages of its own with `[[page]]` tables in `dashboard.toml`, beside its `[[component]]` tables:
+
+```toml
+[[page]]
+title = "Benchmarks"
+path = "benchmarks"
+view = "tables"
+run = ["python3", "tools/bench_report.py", "--json"]
+tables = [{title = "Timings", field = "timings"}]
+
+[[page]]
+title = "Glossary"
+path = "glossary"
+view = "markdown"
+file = "build/glossary.json"
+```
+
+`title`, `path` and `view` are required, and one of `run` and `file`.
+`run` is a command list, started without a shell at the project root, whose standard output is the JSON answer; `file` is a JSON file under the project root, read as that answer.
+`view` is one of the seven views, and the other keys the view takes (`field`, `columns`, `tables`, `note` and the rest of the table in the protocol) are written in the same table.
+`path` is one or more segments of letters, digits and hyphens.
+An optional `workspace` names the page's workspace, `Project` otherwise.
+
+The dashboard answers the pages as a component of its own, one a workspace, and mounts it as it mounts any other: the pages of `Project` are at `/pages`, those of another workspace at `/pages-` and the workspace's name in lowercase.
+The command is the project's own, run at each request and expected to write nothing.
+A command that exits non-zero, runs past 30 seconds or prints no JSON object, and a file that is absent or outside the project root, show as the page's problem.
+A bad entry, a key missing, an unknown view, two pages on one path, a bad `path`, both or neither of `run` and `file`, is named by `--list` and on the page listing the components, and the other pages are served.
+`--list` shows every page with its command or file.
+
 ## Writing a component
 
 A component is any command that answers `<command> --json pages` with a page manifest — its mount, its navigation entries, the link patterns that turn an id in any text into a link across components, its home page, its `protocol` number, its `workspace`, the `faces` it declares, the `card` key that says how a record is laid on a face, and its routes with their views (`markdown`, `lines`, `list`, `table`, `record`, `tables`, `check`) — and every other page as `<command> --json <subcommand> …`.
@@ -85,4 +117,5 @@ The skill's [`references/protocol.md`](../../plugins/research/skills/dashboard/r
 - **table** — the flow's home page: its zones laid out as hands, the goals and the directions, decks and piles of cards; also the `table` view a component's route may name.
 - **zone** — one place of the table, a hand, the goals or the directions, a deck or a pile, the dashboard laying it from the component's own `zones`: its title, its count, its note, its free places, the query that lists all of it and the cards on top.
 - **face** — what one entity looks like as a card, laid from the component's `card` key: one the manifest declares under `faces` (a word, a sign and a colour of the dashboard's palette), or a neutral one.
+- **page** — a `[[page]]` table of `dashboard.toml`: a title, a path, a view and the command or the file that answers it.
 - **workspace** — a name a manifest gives its pages, so that the header shows one workspace's navigation at a time; a component with none is a workspace of its own.

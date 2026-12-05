@@ -2,6 +2,7 @@
 """dashboard — one read-only dashboard over every component installed beside it and bound in the project.
 
   python3 dashboard.py [--root DIR] [--host 127.0.0.1] [--port 8765] [--component CMD...]... [--list]
+  python3 dashboard.py --root DIR [--workspace NAME] --json pages | page PATH     (the project's own pages, as a component)
 
 The agent starts it: the person asks, the agent runs this script by the skill's path and gives the address;
 no other start is offered.
@@ -17,7 +18,11 @@ command line and the dashboard cannot disagree.
 Components are found in this order, the first of a name and then the first of a mount winning:
 
   1. `--component CMD...` on the command line;
-  2. `dashboard.toml` at the project root, `[[component]]` tables with a `command` list;
+  2. `dashboard.toml` at the project root, `[[component]]` tables with a `command` list, and the
+     `[[page]]` tables, which this script answers as a component of its own (`--json pages`, `--json page PATH`),
+     one a workspace: a page is `title`, `path`, `view` and one of `run` (a command list run at the project
+     root, no shell, its standard output the JSON answer) and `file` (a JSON file under the root), the other
+     keys being its view's own; the command is the project's, run at each request and expected to write nothing;
   3. the skill directories beside this one, then the sibling plugins of a checkout and of a
      Claude Code marketplace cache (each at its newest version) — each skill with a
      `component.toml` naming its `command` (relative to that skill directory) and the
@@ -45,11 +50,13 @@ import json
 import os
 import re
 import shutil
+import signal
 import socket
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 import tomllib
 import traceback
 import types
@@ -195,6 +202,145 @@ def sibling_components(skills):
     return out
 
 
+# --- a project's pages -------------------------------------------------------
+
+PAGE_TIMEOUT = 30  # seconds a page's command may run
+PAGE_SPACE = "Project"  # the workspace of a page that names none
+PAGE_OWN = ("title", "path", "view", "run", "file", "workspace")  # the keys of a `[[page]]` that are not the route's own
+PAGE_PATH = re.compile(r"[A-Za-z0-9-]+(?:/[A-Za-z0-9-]+)*")
+
+
+def load_pages(root):
+    """(pages, problems) from the `[[page]]` tables of `dashboard.toml`: each valid page a dict with its workspace set, each bad
+    entry named once in the problems, the others kept.  Of two pages on one path the first is kept."""
+    dt = root / "dashboard.toml"
+    entries = read_toml(dt).get("page", []) if dt.is_file() else []
+    if not isinstance(entries, list):
+        return [], ["dashboard.toml: `page` is not a list of [[page]] tables"]
+    pages, problems, paths = [], [], {}
+    for i, e in enumerate(entries, 1):
+        if not isinstance(e, dict):
+            problems.append(f"dashboard.toml: page {i} is not a table")
+            continue
+        who = f"dashboard.toml: page {i}" + (f" ({e['path']})" if isinstance(e.get("path"), str) else "")
+        bad = []
+        for k in ("title", "path", "view"):
+            if not isinstance(e.get(k), str) or not e[k].strip():
+                bad.append(f"no `{k}`")
+        if not bad:
+            if e["view"] not in VIEWS:
+                bad.append(f"view `{e['view']}` is none of {', '.join(VIEWS)}")
+            if not PAGE_PATH.fullmatch(e["path"]):
+                bad.append(f"path `{e['path']}` is not one or more segments of letters, digits and hyphens")
+            elif e["path"] in paths:
+                bad.append(f"path `{e['path']}` is page {paths[e['path']]}'s too")
+        if ("run" in e) == ("file" in e):
+            bad.append("it needs one of `run` and `file`, and not both")
+        elif "run" in e and not (isinstance(e["run"], list) and e["run"] and all(isinstance(x, str) and x for x in e["run"])):
+            bad.append("`run` is not a command list of strings")
+        elif "file" in e and not (isinstance(e["file"], str) and e["file"].strip()):
+            bad.append("`file` is not a path")
+        if "workspace" in e and not (isinstance(e["workspace"], str) and e["workspace"].strip()):
+            bad.append("`workspace` is not a name")
+        if not bad and e["view"] == "tables":
+            ts = e.get("tables")
+            if not (isinstance(ts, list) and ts and all(isinstance(t, dict) and (t.get("title") or t.get("field")) for t in ts)):
+                bad.append("view `tables` needs `tables`, each with a `title` or a `field`")
+        if bad:
+            problems.append(f"{who}: {'; '.join(bad)}; the page is not served")
+            continue
+        paths[e["path"]] = i
+        pages.append(dict(e, workspace=e["workspace"].strip() if "workspace" in e else PAGE_SPACE))
+    return pages, problems
+
+
+def page_spaces(pages, problems):
+    """The workspaces the pages are mounted in, as {name: mount}: one component each, `/pages` for the default workspace and
+    `/pages-<name>` for another.  A project whose entries are all bad still gets the default one, to carry the problems."""
+    names = list(dict.fromkeys(p["workspace"] for p in pages)) or ([PAGE_SPACE] if problems else [])
+    out = {n: "/pages" for n in names if n == PAGE_SPACE}
+    for n in names:
+        if n not in out:
+            slug = base = re.sub(r"[^a-z0-9]+", "-", n.lower()).strip("-") or "workspace"
+            k = 2
+            while f"/pages-{slug}" in out.values():
+                slug, k = f"{base}-{k}", k + 1
+            out[n] = f"/pages-{slug}"
+    return {n: out[n] for n in names}
+
+
+def pages_manifest(root, space):
+    pages, problems = load_pages(root)
+    spaces = page_spaces(pages, problems)
+    if space not in spaces:
+        raise Refused(f"no page of the workspace {space!r} in dashboard.toml")
+    mount = spaces[space]
+    mine = [p for p in pages if p["workspace"] == space]
+    routes = []
+    for p in mine:
+        rt = {k: v for k, v in p.items() if k not in PAGE_OWN}
+        if p["view"] == "tables":  # every table is a question to the page's own command
+            rt["tables"] = [dict(t, run=["page", p["path"]]) for t in p["tables"]]
+        routes.append(dict(rt, path=f"{mount}/{p['path']}", view=p["view"], run=["page", p["path"]], title=p["title"]))
+    m = {"component": mount[1:], "protocol": PROTOCOL, "title": space, "workspace": space, "mount": mount,
+         "nav": [{"label": p["title"], "path": f"{mount}/{p['path']}"} for p in mine], "routes": routes}
+    if mine:
+        m["home"] = f"{mount}/{mine[0]['path']}"
+    if space == next(iter(spaces)) and problems:  # the first component of the pages answers for the bad entries
+        m["problems"] = problems
+    return m
+
+
+def page_answer(root, path, timeout=None):
+    """One page's answer: the JSON object its command prints at the project root, or its file's; any failure is `ok: false`."""
+    timeout = timeout or PAGE_TIMEOUT
+
+    def bad(msg):
+        return {"ok": False, "problems": [{"msg": msg}]}
+
+    pages, _ = load_pages(root)
+    page = next((p for p in pages if p["path"] == path), None)
+    if page is None:
+        return bad(f"page {path} does not exist")
+    if "run" in page:
+        cmd = " ".join(page["run"])
+        try:  # a session of its own, so that the limit stops the command's children too
+            proc = subprocess.Popen(page["run"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=root, start_new_session=True)
+        except OSError as e:
+            return bad(f"`{cmd}` did not start: {e}")
+        try:
+            out, err = proc.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except OSError:
+                proc.kill()
+            proc.communicate()
+            return bad(f"`{cmd}` ran past {timeout:g} seconds")
+        r = types.SimpleNamespace(returncode=proc.returncode, stdout=out, stderr=err)
+        if r.returncode != 0:
+            tail = (r.stderr.strip().splitlines() or [""])[-1]
+            return bad(f"`{cmd}` exited {r.returncode}" + (f": {tail}" if tail else ""))
+        text, what = r.stdout, f"`{cmd}`"
+    else:
+        f = (root / page["file"]).resolve()
+        if not f.is_relative_to(root.resolve()):
+            return bad(f"file {page['file']} is outside the project root")
+        try:
+            text = f.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as e:
+            return bad(f"file {page['file']} cannot be read: {getattr(e, 'strerror', None) or e}")
+        what = f"file {page['file']}"
+    try:
+        ans = json.loads(text)
+    except ValueError:
+        ans = None
+    if not isinstance(ans, dict):
+        return bad(f"{what} holds no JSON object")
+    ans.setdefault("ok", True)
+    return ans
+
+
 def discover(root, extra=(), skills=None):
     comps, seen = [], set()
 
@@ -225,6 +371,10 @@ def discover(root, extra=(), skills=None):
     for name, bindings in KNOWN.items():
         if (root / bindings).is_file() and shutil.which(name):
             add(name, [shutil.which(name)])
+    if dt.is_file():  # last: `/` opens the kit's own workspace where the flow or the library is mounted
+        pages, problems = load_pages(root)
+        for space, mount in page_spaces(pages, problems).items():  # the pages are a component of this script's own, one a workspace
+            add(mount[1:], [sys.executable, str(Path(__file__).resolve()), "--root", str(root), "--workspace", space])
     return comps
 
 
@@ -702,9 +852,10 @@ class Site:
             items = "".join(f'<li><a href="{esc(n["path"])}">{esc(n["label"])}</a></li>' for n in m.get("nav") or [])
             newer = (f'<p class="mut small">its manifest speaks protocol {esc(c.protocol)}, newer than this dashboard\'s {PROTOCOL}: '
                      f'its pages are laid as far as this dashboard knows them</p>') if c.protocol > PROTOCOL else ""
+            bad = "".join(f'<p class="bad small">{esc(x)}</p>' for x in m.get("problems") or [])
             cards.append(f'<section class="panel"><h2><a href="{esc(c.mount)}">{esc(m.get("title") or c.name)}</a></h2>'
                          f'<p class="mut small"><code>{esc(" ".join(Path(x).name if i == 0 else x for i, x in enumerate(c.command)))}</code>'
-                         f' in the workspace {esc(c.space)}</p>{newer}<ul class="recs">{items}</ul></section>')
+                         f' in the workspace {esc(c.space)}</p>{newer}{bad}<ul class="recs">{items}</ul></section>')
         return self.page("Dashboard", f'<h1>Dashboard</h1><p class="meta">{len(self.comps)} component(s) mounted; '
                          f'every page is the component\'s own answer, through its command with <code>--json</code>.</p>'
                          f'<div class="grid">{"".join(cards)}</div>')
@@ -1002,7 +1153,7 @@ def respond(site, path):
         for c in group:
             if home_of(c):
                 return 302, home_of(c)
-        if len(group) == 1:
+        if len(group) == 1 and not (group[0].manifest.get("problems") and not group[0].manifest.get("routes")):  # not a lone one with no page, whose problems the components' page names
             return 302, group[0].mount
         return 200, site.home()
     comp = max((c for c in site.comps if u.path == c.mount or u.path.startswith(c.mount + "/")),
@@ -1918,6 +2069,304 @@ def selftest():
                all(not re.search(r"<script|<link|<img|@import|url\(|src=|<iframe", p) for p in pages) and len(pages) > 15)
         comps2 = [Component("stub", comps[0].command, root).load(), Component("other", comps[0].command, root).load()]
         expect("two components answering one mount: the first is kept", [c.name for c in first_per_mount(comps2)] == ["stub"])
+    # --- a project's pages: the `[[page]]` tables of dashboard.toml, answered by this script as a component of its own
+    with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as away:
+        proj = Path(tmp) / "proj"
+        (proj / "tools").mkdir(parents=True)
+        (proj / "build").mkdir()
+        (Path(away) / "secret.json").write_text('{"ok": true, "text": "outside"}')
+        (proj / "build" / "link.json").symlink_to(Path(away) / "secret.json")
+        (proj / "build" / "doc.json").write_text(json.dumps({"text": "# Terms\n\nA **term** and item-9."}))
+        (proj / "build" / "list.json").write_text(json.dumps({"records": [{"id": "r1", "n": 4, "x": {"y": "deep"}}, {"id": "r2", "n": 5, "x": {"y": "more"}}]}))
+        (proj / "build" / "lines.json").write_text(json.dumps({"rows": ["first line", "second line"]}))
+        (proj / "build" / "check.json").write_text(json.dumps({"ok": False, "problems": [{"msg": "a planted problem"}], "warnings": ["w"], "coverage": {"n": 1}}))
+        (proj / "build" / "rec.json").write_text(json.dumps({"records": [{"id": "r1", "title": "R one", "secret": "hide me", "doi": "10.1/x"}], "body": "the body"}))
+        (proj / "build" / "tab.json").write_text(json.dumps({"zones": [{"kind": "deck", "owner": None, "title": "a zone", "count": 1, "note": "n", "room": None, "find": {}, "cards": [{"id": "c1", "title": "a card"}]}]}))
+        (proj / "build" / "tabs.json").write_text(json.dumps({"alpha": [{"k": 1, "v": "one"}], "beta": [{"k": 2, "v": "two"}]}))
+        (proj / "tools" / "ok.py").write_text('import json, sys\nprint(json.dumps({"ok": True, "text": "from the command " + " ".join(sys.argv[1:])}))\n')
+        (proj / "tools" / "cwd.py").write_text('import json, os\nprint(json.dumps({"text": os.path.basename(os.getcwd())}))\n')
+        (proj / "tools" / "exit3.py").write_text('import sys\nprint("{}")\nsys.stderr.write("it broke\\n")\nsys.exit(3)\n')
+        (proj / "tools" / "slow.py").write_text('import time\ntime.sleep(8)\nprint("{}")\n')
+        (proj / "tools" / "text.py").write_text('print("not json at all")\n')
+        (proj / "tools" / "arr.py").write_text('print("[1, 2]")\n')
+        py = json.dumps(sys.executable)
+        toml = f"""
+[[page]]
+title = "Command"
+path = "command"
+view = "markdown"
+run = [{py}, "tools/ok.py", "--json"]
+
+[[page]]
+title = "Where"
+path = "where"
+view = "markdown"
+run = [{py}, "tools/cwd.py"]
+
+[[page]]
+title = "Terms"
+path = "terms"
+view = "markdown"
+file = "build/doc.json"
+workspace = "Field Notes"
+
+[[page]]
+title = "Items"
+path = "reports/items"
+view = "list"
+file = "build/list.json"
+workspace = "Field Notes"
+columns = ["id", "n", "x.y"]
+link = {{column = "id", path = "/pages-field-notes/reports/{{id}}"}}
+params = ["grep"]
+note = "kept"
+
+[[page]]
+title = "Lines"
+path = "lines"
+view = "lines"
+file = "build/lines.json"
+field = "rows"
+
+[[page]]
+title = "Check"
+path = "verdict"
+view = "check"
+file = "build/check.json"
+
+[[page]]
+title = "Record"
+path = "record"
+view = "record"
+file = "build/rec.json"
+hide = ["secret"]
+hrefs = {{doi = "https://doi.org/{{}}"}}
+
+[[page]]
+title = "Table"
+path = "table"
+view = "table"
+file = "build/tab.json"
+list = "/pages/command"
+
+[[page]]
+title = "Tables"
+path = "tables"
+view = "tables"
+file = "build/tabs.json"
+note = "two tables"
+tables = [{{title = "Alpha", field = "alpha", columns = ["k", "v"]}}, {{title = "Beta", field = "beta"}}]
+
+[[page]]
+title = "Exits"
+path = "exits"
+view = "markdown"
+run = [{py}, "tools/exit3.py"]
+
+[[page]]
+title = "Slow"
+path = "slow"
+view = "markdown"
+run = [{py}, "tools/slow.py"]
+
+[[page]]
+title = "Text"
+path = "text"
+view = "markdown"
+run = [{py}, "tools/text.py"]
+
+[[page]]
+title = "Array"
+path = "array"
+view = "markdown"
+run = [{py}, "tools/arr.py"]
+
+[[page]]
+title = "Absent"
+path = "absent"
+view = "markdown"
+file = "build/none.json"
+
+[[page]]
+title = "Outside"
+path = "outside"
+view = "markdown"
+file = {json.dumps(str(Path(away) / "secret.json"))}
+
+[[page]]
+title = "Linked out"
+path = "linked"
+view = "markdown"
+file = "build/link.json"
+
+[[page]]
+title = "Parent"
+path = "parent"
+view = "markdown"
+file = "../elsewhere.json"
+
+[[page]]
+path = "no-title"
+view = "markdown"
+file = "build/doc.json"
+
+[[page]]
+title = "Gizmo"
+path = "gizmo"
+view = "gizmo"
+file = "build/doc.json"
+
+[[page]]
+title = "Twin"
+path = "command"
+view = "markdown"
+file = "build/doc.json"
+
+[[page]]
+title = "Template"
+path = "a/{{name}}"
+view = "markdown"
+file = "build/doc.json"
+
+[[page]]
+title = "Spaced"
+path = "a b"
+view = "markdown"
+file = "build/doc.json"
+
+[[page]]
+title = "Both"
+path = "both"
+view = "markdown"
+file = "build/doc.json"
+run = [{py}, "tools/ok.py"]
+
+[[page]]
+title = "Neither"
+path = "neither"
+view = "markdown"
+
+[[page]]
+title = "Tables without tables"
+path = "bare-tables"
+view = "tables"
+file = "build/doc.json"
+"""
+        (proj / "dashboard.toml").write_text(toml)
+        pages, problems = load_pages(proj)
+        expect("every good page is read, with the workspace `Project` where it names none, and each bad entry is named once",
+               [p["path"] for p in pages] == ["command", "where", "terms", "reports/items", "lines", "verdict", "record", "table", "tables", "exits", "slow", "text", "array",
+                                              "absent", "outside", "linked", "parent"]
+               and [p["workspace"] for p in pages][:4] == ["Project", "Project", "Field Notes", "Field Notes"] and len(problems) == 8)
+        want = {"page 18 (no-title)": "no `title`", "page 19 (gizmo)": "view `gizmo`", "page 20 (command)": "page 1's too", "page 21 (a/{name})": "not one or more segments",
+                "page 22 (a b)": "not one or more segments", "page 23 (both)": "not both", "page 24 (neither)": "not both", "page 25 (bare-tables)": "needs `tables`"}
+        expect("each bad entry is named with its place and its reason: a key missing, an unknown view, two pages on one path, a bad path (a `{name}` segment, a space), both and neither of run and file, a `tables` view with no tables",
+               all(any(k in x and v in x for x in problems) for k, v in want.items()))
+        spaces = page_spaces(pages, problems)
+        expect("the pages are one component a workspace: `/pages` for `Project` and `/pages-<name>` for another, the workspaces in the order of their first page; bad entries only still give `Project`",
+               spaces == {"Project": "/pages", "Field Notes": "/pages-field-notes"} and page_spaces([], ["x"]) == {"Project": "/pages"} and page_spaces([], []) == {}
+               and page_spaces([{"workspace": "A b"}, {"workspace": "a-b"}], []) == {"A b": "/pages-a-b", "a-b": "/pages-a-b-2"})
+        pcomps = [c.load() for c in discover(proj, skills=proj / "nowhere")]
+        expect("dashboard.toml mounts the pages through the same component path as any other: `pages` at /pages and `pages-field-notes`, each in its own workspace",
+               [(c.name, c.mount, c.space) for c in pcomps] == [("pages", "/pages", "Project"), ("pages-field-notes", "/pages-field-notes", "Field Notes")]
+               and pcomps[0].command[1] == str(Path(__file__).resolve()) and pcomps[0].protocol == 1)
+        m0, m1 = pcomps[0].manifest, pcomps[1].manifest
+        expect("the manifest answers one route and one navigation entry a page, the home the first page, and the bad entries on the first component alone",
+               m0["component"] == "pages" and m0["home"] == "/pages/command" and [n["path"] for n in m0["nav"]][:2] == ["/pages/command", "/pages/where"]
+               and len(m0["nav"]) == len(m0["routes"]) == 15 and len(m1["routes"]) == 2 and m1["home"] == "/pages-field-notes/terms"
+               and len(m0["problems"]) == 8 and "problems" not in m1 and m1["routes"][1]["path"] == "/pages-field-notes/reports/items")
+        by_path = {r["path"]: r for r in m0["routes"] + m1["routes"]}
+        expect("a page's other keys are the route's, passed through to its view: columns, link, params, note, field, hide, hrefs, list, tables; a table asks the page's own command",
+               by_path["/pages-field-notes/reports/items"]["columns"] == ["id", "n", "x.y"] and by_path["/pages-field-notes/reports/items"]["params"] == ["grep"]
+               and by_path["/pages-field-notes/reports/items"]["note"] == "kept" and by_path["/pages-field-notes/reports/items"]["link"]["column"] == "id"
+               and by_path["/pages/lines"]["field"] == "rows" and by_path["/pages/record"]["hide"] == ["secret"] and by_path["/pages/record"]["hrefs"] == {"doi": "https://doi.org/{}"}
+               and by_path["/pages/table"]["list"] == "/pages/command" and by_path["/pages/tables"]["note"] == "two tables"
+               and by_path["/pages/tables"]["tables"][0] == {"title": "Alpha", "field": "alpha", "columns": ["k", "v"], "run": ["page", "tables"]}
+               and by_path["/pages/command"]["run"] == ["page", "command"] and "file" not in by_path["/pages/lines"] and "workspace" not in by_path["/pages/lines"])
+        psite = Site(pcomps)
+
+        def pget(path):
+            return respond(psite, path)
+
+        code, h = pget("/pages/command")
+        expect("a `run` page: the command's JSON answer, started at the project root without a shell",
+               code == 200 and "from the command --json" in h and pget("/pages/where")[1].count(">proj<") == 1)
+        code, h = pget("/pages-field-notes/terms")
+        expect("a `file` page in another workspace: the file's JSON as the answer, its Markdown rendered; the header shows both workspaces and that one marked",
+               code == 200 and ("<strong>term</strong>" if _markdown else "term") in h and '<a href="/pages/command">Project</a>' in h and h.count('aria-current="true"') == 1
+               and 'aria-current="true">Field Notes</a>' in h and ">Command<" not in h[:h.index("</header>")] and ">Items<" in h[:h.index("</header>")])
+        code, h = pget("/pages-field-notes/reports/items")
+        expect("the `list` view takes `columns`, a dotted column and a `link`", code == 200 and "<th>y</th>" in h and "<td>deep</td>" in h and 'href="/pages-field-notes/reports/r1"' in h)
+        code, h = pget("/pages/lines")
+        expect("the `lines` view takes `field`", code == 200 and "first line" in h and "second line" in h)
+        code, h = pget("/pages/verdict")
+        expect("the `check` view reads problems, warnings and coverage", code == 200 and "a planted problem" in h and "1 problem" in h)
+        code, h = pget("/pages/record")
+        expect("the `record` view takes `hide` and `hrefs`", code == 200 and "R one" in h and "hide me" not in h and 'href="https://doi.org/10.1/x"' in h)
+        code, h = pget("/pages/table")
+        expect("the `table` view takes `list`: a zone and its card", code == 200 and "A zone" in h and "a card" in h and '<a href="/pages/command">The whole deck</a>' in h)
+        code, h = pget("/pages/tables")
+        expect("the `tables` view takes `tables`, each a table of the one answer, with `columns` and `note`",
+               code == 200 and "<h2>Alpha</h2>" in h and "<h2>Beta</h2>" in h and "<th>k</th>" in h and ">two<" in h and "two tables" in h)
+        for path, why in (("exits", "exited 3: it broke"), ("text", "holds no JSON object"), ("array", "holds no JSON object"), ("absent", "build/none.json cannot be read"),
+                          ("outside", "is outside the project root"), ("linked", "is outside the project root"), ("parent", "is outside the project root")):
+            code, h = pget("/pages/" + path)
+            expect(f"a failing page ({path}) answers `ok: false` with the reason as the problem", code == 500 and why in h)
+        t0 = time.monotonic()
+        slow = page_answer(proj, "slow", timeout=0.5)
+        expect("a command that runs past the limit is stopped and answers `ok: false` with the limit as the problem",
+               slow["ok"] is False and "ran past 0.5 seconds" in slow["problems"][0]["msg"] and time.monotonic() - t0 < 5 and PAGE_TIMEOUT == 30)
+        gone = page_answer(proj, "gizmo")
+        expect("a page that was not served does not exist", gone["ok"] is False and "does not exist" in gone["problems"][0]["msg"] and pget("/pages/gizmo")[0] == 404)
+        r = subprocess.run([sys.executable, str(Path(__file__).resolve()), "--root", str(proj), "--workspace", "Field Notes", "--json", "page", "terms", "--grep", "x"],
+                           capture_output=True, text=True)
+        r2 = subprocess.run([sys.executable, str(Path(__file__).resolve()), "--root", str(proj), "--json", "pages"], capture_output=True, text=True)
+        r3 = subprocess.run([sys.executable, str(Path(__file__).resolve()), "--root", str(proj), "--workspace", "Nowhere", "--json", "pages"], capture_output=True, text=True)
+        expect("`--json page PATH` and `--json pages` answer one JSON object each (a route's query flags ignored), and a workspace with no page is `ok: false`",
+               json.loads(r.stdout)["text"].startswith("# Terms") and json.loads(r2.stdout)["pages"]["mount"] == "/pages" and r.returncode == 0
+               and json.loads(r3.stdout)["ok"] is False and r3.returncode == 1)
+        r = subprocess.run([sys.executable, str(Path(__file__).resolve()), "--root", str(proj), "--list"], capture_output=True, text=True)
+        lines = r.stdout.splitlines()
+        expect("`--list` prints each component with its workspace, names every bad entry, and shows every page with its command or file",
+               r.returncode == 0 and any(x.startswith("dashboard: pages at /pages ") and x.endswith("workspace Project") for x in lines)
+               and any("pages-field-notes at /pages-field-notes" in x and x.endswith("workspace Field Notes") for x in lines)
+               and sum(x.startswith("dashboard: pages: dashboard.toml: page ") for x in lines) == 8
+               and any("page 20 (command): path `command` is page 1's too" in x for x in lines)
+               and any(x.startswith("dashboard: page Command at /pages/command  markdown  workspace Project  run ") and "tools/ok.py --json" in x for x in lines)
+               and any(x.startswith("dashboard: page Terms at /pages-field-notes/terms  markdown  workspace Field Notes  file build/doc.json") for x in lines))
+        h = psite.home()
+        expect("the components' page names the bad entries under the first pages component", h.count("is page 1&#x27;s too") == 1 and "no `title`" in h and h.count('class="bad small"') == 8)
+        # the pages come after every component of the kit's own: `/` opens the kit's workspace, not `Project`
+        sk = Path(away) / "skills"
+        (sk / "stub").mkdir(parents=True)
+        (sk / "stub" / "stub.py").write_text(STUB)
+        (sk / "stub" / "component.toml").write_text('command = ["python3", "stub.py"]\nbindings = "stub.toml"\n')
+        (proj / "stub.toml").write_text("")
+        order = [c.name for c in discover(proj, skills=sk)]
+        expect("the pages are mounted after the kit's own components, so that `/` opens the kit's workspace where one is mounted",
+               order[0] == "stub" and order[-2:] == ["pages", "pages-field-notes"] and Site([c.load() for c in discover(proj, skills=sk)]).spaces[0] != "Project")
+        # a command is run at a request alone, never at the start or by `--list`, and its children go with it at the limit
+        mark = proj / "marker"
+        (proj / "tools" / "mark.py").write_text(f'open({str(mark)!r}, "a").write("x")\nprint("{{}}")\n')
+        (proj / "tools" / "kid.py").write_text(f'import subprocess, time\nsubprocess.Popen(["sleep", "31"])\nopen({str(proj / "kid.pid")!r}, "w").write("1")\ntime.sleep(30)\n')
+        (proj / "dashboard.toml").write_text(f'[[page]]\ntitle = "M"\npath = "m"\nview = "markdown"\nrun = [{py}, "tools/mark.py"]\n'
+                                             f'[[page]]\ntitle = "K"\npath = "k"\nview = "markdown"\nrun = [{py}, "tools/kid.py"]\n')
+        subprocess.run([sys.executable, str(Path(__file__).resolve()), "--root", str(proj), "--list"], capture_output=True, text=True)
+        [c.load() for c in discover(proj, skills=sk)]
+        expect("a page's command is not run by `--list` or by the mounting, only by a request for the page", not mark.exists())
+        page_answer(proj, "m")
+        expect("a page's command is run at each request", mark.read_text() == "x" and (page_answer(proj, "m"), mark.read_text())[1] == "xx")
+        t0 = time.monotonic()
+        kid = page_answer(proj, "k", timeout=1)
+        took = time.monotonic() - t0
+        left = subprocess.run(["pgrep", "-x", "-f", "sleep 31"], capture_output=True, text=True).stdout.split() if shutil.which("pgrep") else []
+        expect("a command stopped at the limit leaves no child of its own running, and does not wait for it", kid["ok"] is False and not left and took < 10)
+        (proj / "dashboard.toml").write_text('[[page]]\ntitle = "Only bad"\npath = "x"\nview = "gizmo"\nrun = ["x"]\n')
+        only = [c.load() for c in discover(proj, skills=proj / "nowhere")]
+        expect("a project whose every entry is bad is mounted all the same, to name them, with no route", [c.mount for c in only] == ["/pages"] and only[0].manifest["routes"] == []
+               and "home" not in only[0].manifest and len(only[0].manifest["problems"]) == 1)
+        code, h = respond(Site(only), "/")
+        expect("with only bad entries `/` opens the components' page, which names them", code == 200 and "view `gizmo`" in h and h.count('class="bad small"') == 1)
     print(f"dashboard selftest: {'OK' if not failures else str(len(failures)) + ' FAILED: ' + '; '.join(failures)}")
     return 0 if not failures else 1
 
@@ -1932,6 +2381,22 @@ def main():
         return 2
 
 
+def pages_main(a):
+    """`--json pages` and `--json page PATH`: the project's `[[page]]` tables answered as a component of this script's own."""
+    try:
+        root = Path(a.root).resolve() if a.root else find_root(os.getcwd())
+        if a.words[:1] == ["pages"] and len(a.words) == 1:
+            out = {"ok": True, "pages": pages_manifest(root, a.workspace)}
+        elif a.words[:1] == ["page"] and len(a.words) == 2:
+            out = page_answer(root, a.words[1])
+        else:
+            out = {"ok": False, "problems": [{"msg": "--json takes `pages` or `page PATH`"}]}
+    except Refused as e:
+        out = {"ok": False, "problems": [{"msg": str(e)}]}
+    print(json.dumps(out))
+    return 0 if out.get("ok") else 1
+
+
 def _main():
     if "--selftest" in sys.argv:
         return selftest()
@@ -1943,8 +2408,16 @@ def _main():
     ap.add_argument("--allow-host", action="append", default=[], metavar="NAME",
                     help="another name the server answers to, as a proxy or a tunnel calls it (repeatable)")
     ap.add_argument("--component", action="append", nargs="+", metavar="CMD", help="mount a command by hand (repeatable)")
-    ap.add_argument("--list", action="store_true", help="print what would be mounted, each component's workspace with it, and exit")
-    a = ap.parse_args()
+    ap.add_argument("--list", action="store_true",
+                    help="print what would be mounted, each component's workspace with it, every page of dashboard.toml with its command or file, and exit")
+    ap.add_argument("--json", action="store_true", help="answer as the component `pages` of the project's `[[page]]` tables: `--json pages` its manifest, `--json page PATH` one page")
+    ap.add_argument("--workspace", default=PAGE_SPACE, help="with --json, the workspace whose pages are answered (default: %(default)s)")
+    ap.add_argument("words", nargs="*", help=argparse.SUPPRESS)
+    a, extra = ap.parse_known_args()
+    if a.json:  # the project's pages, asked as a component: `pages`, or `page PATH` (a route's query flags are ignored)
+        return pages_main(a)
+    if extra:
+        ap.error("unrecognized arguments: " + " ".join(extra))
     try:
         root = Path(a.root).resolve() if a.root else find_root(os.getcwd())
         comps = discover(root, a.component or ())
@@ -1956,7 +2429,14 @@ def _main():
         return 2
     for c in comps:
         print(f"dashboard: {c.name} at {c.mount}  ({' '.join(c.command)})  workspace {c.space}")
+        for x in c.manifest.get("problems") or []:
+            print(f"dashboard: {c.name}: {x}")
     if a.list:
+        pages, problems = load_pages(root)
+        mounts = page_spaces(pages, problems)
+        for p in pages:
+            what = "run " + " ".join(p["run"]) if "run" in p else "file " + p["file"]
+            print(f"dashboard: page {p['title']} at {mounts[p['workspace']]}/{p['path']}  {p['view']}  workspace {p['workspace']}  {what}")
         return 0
     site = Site(comps)
     host = a.host.strip("[]")  # `[::1]` and `::1` alike, so the loopback's Host check holds for both
