@@ -4,6 +4,26 @@ Each release is a tag; the version is read from the tag and the version fields `
 
 ## Unreleased
 
+**Upgrading**: a release that asks one step of a project already set up.
+Move the plugins and the hooks' `rev` as [Install](docs/install.md#following-the-releases) says, `research` and, where the `formal` plugin is set up, `formal` to the same release, and restart.
+A project runs `/research:research-init`, which writes `[evidence] offered`.
+
+The `research` plugin:
+
+- `research-init` asks the restart only where a plugin or the marketplace moves: the pins step closes with "restart the session, then read the pins again" where a step before it moves a plugin, installs one, or adds, updates or re-points the marketplace, and with "read the pins again" where the hooks' `rev` or the local hooks alone change.
+- The line on the formal plugin says to run `formal probe`, and `/formal:formal-init` only where that probe proposes something.
+- The probe's item `tracked files naming the kit's scripts` lists, by path and line, each line of the tracked shell, make, Python and `#!` files that holds `scripts/` and the name of a script of the kit; it is a text search that proposes nothing and fails nothing, sees no path built from parts, and says it did not look where git is not there.
+- The probe's upgrade step `forms` is pending where a form the flow knows, the five it ships and each bound under `[evidence.resolvers]`, is not in `[evidence] offered` of `flow.toml`, or where the key is absent.
+  The skill puts every form to the person at a first setup; at a later run it asks nothing where every known form is offered and states `[evidence] forms` as it stands, puts a form alone, in one question, where it is known and not offered, and writes the key with every form known and asks nothing where it is absent.
+  Wherever it states or asks the forms it shows what `flow forms` prints; "all five are offered in every project" is gone.
+- `research-init` asks for `### Reviews` where the probe's `instructions` step says so, the project having documents with a References section, in its steps 2 and 5.
+- The setup's commit is `research-kit vA to vB` where the setup moved `[kit] release`, the two tags as the probe printed them, and `research-kit set up` otherwise, a first setup included.
+- The skill's `pins` item and the page say that the **Upgrading** paragraphs are in the changelog online and in no plugin, by decision until the kit's v1.0, and that the agent reads those of the releases in the range at the URL the probe prints and decides from the project's tree which steps apply.
+
+The `formal` plugin:
+
+- `formal probe`'s pins step closes as the research setup's does: with the restart where a plugin or the marketplace moves, and with "read the pins again" where the hooks alone change.
+
 ## v0.14.1 — 2026-12-05
 
 **Upgrading**: a release that asks one step of a project that dropped `-layout` at v0.14.0, and one of a project where a question was answered by a finding since removed.
