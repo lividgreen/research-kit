@@ -15,19 +15,24 @@ as `<command> --json <subcommand> ...` as the manifest said.  The browser theref
 reads a record, a card or a file itself: every page is the component's own answer, so the
 command line and the dashboard cannot disagree.
 
-Components are found in this order, the first of a name and then the first of a mount winning:
+Components are mounted in this order, the first of a name and then the first of a mount winning:
 
-  1. `--component CMD...` on the command line;
-  2. `dashboard.toml` at the project root, `[[component]]` tables with a `command` list, and the
-     `[[page]]` tables, which this script answers as a component of its own (`--json pages`, `--json page PATH`),
-     one a workspace: a page is `title`, `path`, `view` and one of `run` (a command list run at the project
-     root, no shell, its standard output the JSON answer) and `file` (a JSON file under the root), the other
-     keys being its view's own; the command is the project's, run at each request and expected to write nothing;
-  3. the skill directories beside this one, then the sibling plugins of a checkout and of a
+  1. the kit's own: the skill directories beside this one, then the sibling plugins of a checkout and of a
      Claude Code marketplace cache (each at its newest version) — each skill with a
      `component.toml` naming its `command` (relative to that skill directory) and the
      project's `bindings` file — mounted when the bindings file exists at the project root;
-  4. the commands `flow` and `library` on PATH, when their bindings file exists.
+     then the commands `flow` and `library` on PATH, when their bindings file exists;
+  2. `--component CMD...` on the command line, then `dashboard.toml` at the project root, its `[[component]]` tables
+     with a `command` list: one that names a component of the kit's replaces it, where that one stands;
+  3. the `[[page]]` tables of `dashboard.toml`, which this script answers as a component of its own
+     (`--json pages`, `--json page PATH`), one a workspace: a page is `title`, `path`, `view` and one of `run`
+     (a command list run at the project root, no shell, its standard output the JSON answer) and `file`
+     (a JSON file under the root), the other keys being its view's own; the command is the project's, run at
+     each request and expected to write nothing.
+
+So `/` opens the kit's workspace, `Research`, wherever the flow or the library is mounted.  The components' page is at
+`/components`, a path no component's mount may take, and the header links to it only while a component reports a
+problem: a manifest's `problems`, a manifest of a newer protocol, or a component that did not answer its manifest.
 
 Views: `markdown` (a field rendered as Markdown), `lines` (a list of lines), `list` (the records of an
 answer, laid as cards where the manifest has `card` and as a table of rows where it has none; the query
@@ -73,6 +78,7 @@ KNOWN = {"flow": "flow.toml", "library": "library.toml"}  # the commands found o
 TIMEOUT = 60
 PROTOCOL = 1  # the manifest protocol this dashboard speaks
 VIEWS = ("markdown", "lines", "list", "table", "record", "tables", "check")  # a route's view of any other name is laid as `lines`
+COMPONENTS = "/components"  # the components' page: a path no component's mount takes, the link to it in the header shown while one reports a problem
 _REQ = threading.local()  # the request being answered, for the header to mark its entry
 
 
@@ -116,7 +122,10 @@ class Component:
         self.protocol = protocol_of(m)
         self.space = space_of(self)
         self.faces = {}
-        self.mount = m["mount"].rstrip("/") or "/"
+        mount = m["mount"].rstrip("/") or "/"
+        if mount == COMPONENTS or mount.startswith(COMPONENTS + "/"):
+            raise Refused(f"{self.name}: its mount {mount} is the components' page's, which no component takes")
+        self.mount = mount
         self.routes = []
         for rt in m["routes"]:
             rx = "^" + re.sub(r"\\\{(\w+)\\\}", lambda g: f"(?P<{g.group(1)}>[^/]+)", re.escape(rt["path"])) + "$"
@@ -342,6 +351,9 @@ def page_answer(root, path, timeout=None):
 
 
 def discover(root, extra=(), skills=None):
+    """The components in the order they are mounted: the kit's own (the skills beside this one, a sibling plugin's, then `flow` and
+    `library` on PATH), then the by-hand `--component`s and the `[[component]]` tables of `dashboard.toml`, then the pages' components.
+    A project's component that names one the kit has stands in that one's place, so the kit's workspace stays first."""
     comps, seen = [], set()
 
     def add(name, command):
@@ -350,16 +362,6 @@ def discover(root, extra=(), skills=None):
         seen.add(name)
         comps.append(Component(name, command, root))
 
-    for i, cmd in enumerate(extra):
-        add(f"component-{i + 1}", cmd)
-    dt = root / "dashboard.toml"
-    if dt.is_file():
-        for i, c in enumerate(read_toml(dt).get("component", [])):
-            cmd = c.get("command")
-            if not isinstance(cmd, list) or not cmd:
-                raise Refused(f"dashboard.toml: component {i + 1} has no command list")
-            cmd = [str(root / x) if (root / x).is_file() else str(x) for x in cmd]
-            add(c.get("name") or Path(cmd[-1]).stem, cmd)
     skills = skills or Path(__file__).resolve().parent.parent.parent
     for ct in sibling_components(skills):
         c = read_toml(ct)
@@ -371,11 +373,44 @@ def discover(root, extra=(), skills=None):
     for name, bindings in KNOWN.items():
         if (root / bindings).is_file() and shutil.which(name):
             add(name, [shutil.which(name)])
-    if dt.is_file():  # last: `/` opens the kit's own workspace where the flow or the library is mounted
+    kit, mine = set(seen), set()
+
+    def own(name, command):
+        if name in mine:
+            return
+        mine.add(name)
+        if name in kit:  # the kit's component of this name is replaced where it stands
+            comps[next(i for i, c in enumerate(comps) if c.name == name)] = Component(name, command, root)
+        else:
+            add(name, command)
+
+    for i, cmd in enumerate(extra):
+        own(f"component-{i + 1}", cmd)
+    dt = root / "dashboard.toml"
+    if dt.is_file():
+        for i, c in enumerate(read_toml(dt).get("component", [])):
+            cmd = c.get("command")
+            if not isinstance(cmd, list) or not cmd:
+                raise Refused(f"dashboard.toml: component {i + 1} has no command list")
+            cmd = [str(root / x) if (root / x).is_file() else str(x) for x in cmd]
+            own(c.get("name") or Path(cmd[-1]).stem, cmd)
+    if dt.is_file():  # last: the project's pages, one component a workspace
         pages, problems = load_pages(root)
         for space, mount in page_spaces(pages, problems).items():  # the pages are a component of this script's own, one a workspace
             add(mount[1:], [sys.executable, str(Path(__file__).resolve()), "--root", str(root), "--workspace", space])
     return comps
+
+
+def load_all(comps):
+    """(mounted, unanswered): each component loaded, the first of each mount kept, and the reason of each one that
+    did not answer a manifest, or answered one the dashboard cannot mount, which is held for the components' page."""
+    loaded, unanswered = [], []
+    for c in comps:
+        try:
+            loaded.append(c.load())
+        except Refused as e:
+            unanswered.append(str(e))
+    return first_per_mount(loaded), unanswered
 
 
 def first_per_mount(comps):
@@ -791,8 +826,9 @@ def declare_faces(manifest, styled):
 
 
 class Site:
-    def __init__(self, comps):
+    def __init__(self, comps, unanswered=()):
         self.comps = comps
+        self.unanswered = list(unanswered)  # the reasons of the components that did not answer a manifest
         self.R = Renderer(comps)
         self.entries = [(ci, n["label"], n["path"]) for ci, c in enumerate(comps) for n in c.manifest.get("nav") or []]
         self.styled = {}
@@ -837,7 +873,12 @@ class Site:
             last = ci
             cur = ' aria-current="page"' if idx == best else ""
             out.append(f'<a href="{esc(path)}"{cur}>{esc(label)}</a>')
-        return (f'<span class="ws">{spaces}</span><span class="sep">|</span>' if spaces else "") + "".join(out)
+        link = f'<span class="sep">|</span><a href="{COMPONENTS}">Problems</a>' if self.reports_problem() else ""
+        return (f'<span class="ws">{spaces}</span><span class="sep">|</span>' if spaces else "") + "".join(out) + link
+
+    def reports_problem(self):
+        """Whether a component reports a problem: a manifest's `problems`, a manifest of a newer protocol, one that did not answer."""
+        return bool(self.unanswered) or any(c.manifest.get("problems") or c.protocol > PROTOCOL for c in self.comps)
 
     def page(self, title, body):
         return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
@@ -856,6 +897,9 @@ class Site:
             cards.append(f'<section class="panel"><h2><a href="{esc(c.mount)}">{esc(m.get("title") or c.name)}</a></h2>'
                          f'<p class="mut small"><code>{esc(" ".join(Path(x).name if i == 0 else x for i, x in enumerate(c.command)))}</code>'
                          f' in the workspace {esc(c.space)}</p>{newer}{bad}<ul class="recs">{items}</ul></section>')
+        for why in self.unanswered:
+            cards.append(f'<section class="panel"><h2>Not mounted</h2><p class="bad small">{esc(why)}</p>'
+                         f'<p class="mut small">A component is asked for its manifest once, at start-up; it is asked again when the dashboard is started again.</p></section>')
         return self.page("Dashboard", f'<h1>Dashboard</h1><p class="meta">{len(self.comps)} component(s) mounted; '
                          f'every page is the component\'s own answer, through its command with <code>--json</code>.</p>'
                          f'<div class="grid">{"".join(cards)}</div>')
@@ -1147,6 +1191,8 @@ def respond(site, path):
     """(status, html) for a request path with its query: what the server sends, usable without one."""
     u = urlparse(path)
     _REQ.where = (u.path, parse_qs(u.query))
+    if u.path.rstrip("/") == COMPONENTS:  # the components' page at its own path
+        return 200, site.home()
     if u.path == "/":  # the first workspace opens: the home of its first component that names one, else its first component's mount
         first = space_of(site.comps[0])
         group = [c for c in site.comps if space_of(c) == first]
@@ -1686,6 +1732,20 @@ def selftest():
         (root / "dashboard.toml").write_text('[[component]]\nname = "stub"\ncommand = ["python3", "skills/stub/stub.py"]\n')
         comps = discover(root, skills=skills)
         expect("dashboard.toml wins over the sibling of the same name", len(comps) == 1 and comps[0].command[1].endswith("skills/stub/stub.py"))
+        (skills / "zeta").mkdir()
+        (skills / "zeta" / "zeta.py").write_text(STUB)
+        (skills / "zeta" / "component.toml").write_text('command = ["python3", "zeta.py"]\nbindings = "stub.toml"\n')
+        (root / "dashboard.toml").write_text('[[component]]\nname = "mine"\ncommand = ["python3", "skills/stub/stub.py"]\n'
+                                             '[[component]]\nname = "zeta"\ncommand = ["python3", "skills/stub/stub.py"]\n'
+                                             '[[page]]\ntitle = "T"\npath = "t"\nview = "markdown"\nfile = "t.json"\n')
+        comps = discover(root, skills=skills)
+        expect("the kit's components are mounted before the `[[component]]` tables and the pages last, and a table naming a component of the kit stands in its place",
+               [c.name for c in comps] == ["stub", "zeta", "mine", "pages"] and comps[1].command[1].endswith("skills/stub/stub.py") and comps[0].command[1].endswith("skills/stub/stub.py")
+               and [c.name for c in discover(root, [["python3", "x.py"]], skills=skills)] == ["stub", "zeta", "component-1", "mine", "pages"])
+        expect("`/` opens the kit's workspace, and the header lists it first, though a `[[component]]` is mounted beside it",
+               Site([c.load() for c in comps[:1] + comps[2:3]]).spaces[0] == "Research" and Site(first_per_mount([c.load() for c in comps])).spaces == ["Research", "Project"]
+               and respond(Site([c.load() for c in comps[:1]]), "/") == (302, "/stub/table"))
+        shutil.rmtree(skills / "zeta")
         (root / "dashboard.toml").unlink()
         market = root / "cache" / "market"
         for plugin, versions in (("dash", ("0.1.0",)), ("other", ("0.9.0", "0.10.0"))):
@@ -1756,6 +1816,42 @@ def selftest():
                and all(lone(bad) == (302, "/lone") for bad in ("//evil.example", "/\\evil.example", "/a\\b", "evil.example", "https://evil.example/", "", 7)))
         expect("with no home named, `/` stays as it was: a lone component's mount, a home page for several",
                respond(Site([plain]), "/") == (302, "/plain") and respond(Site([plain, plain2]), "/")[1].count('<section class="panel">') == 2)
+        # --- the components' page and the header's link to it
+        def bare(c, **over):
+            c = Component(c.name, c.command, root).load()
+            c.manifest = {**c.manifest, **over}
+            return c
+        respond(Site([comps[0], plain]), "/stub/table")
+        quiet = Site([comps[0], plain])
+        expect("with no problem the header is byte for byte what it was, and carries no link to the components' page",
+               quiet.page("T", "x").split("<main>")[0].endswith('<body><header><nav class="in" aria-label="Dashboard"><a class="brand" href="/">Dashboard</a><span class="ws"><a href="/stub/table" aria-current="true">Research</a><a href="/plain">Stub</a></span><span class="sep">|</span><a href="/stub/table" aria-current="page">Table</a><a href="/stub/list?state=open">Open</a><a href="/stub">Stub</a><a href="/stub/check">Check</a>\n</nav></header>') and COMPONENTS not in quiet.page("T", "x") and not quiet.reports_problem())
+        respond(quiet, "/plain")
+        expect("the navigation of another page is as it was too", quiet.nav_html() == '<span class="ws"><a href="/stub/table">Research</a><a href="/plain" aria-current="true">Stub</a></span><span class="sep">|</span><a href="/plain/table">Table</a><a href="/plain/list?state=open">Open</a><a href="/plain" aria-current="page">Stub</a><a href="/plain/check">Check</a>')
+        link = '<span class="sep">|</span><a href="/components">Problems</a>'
+        sick = {"a manifest's `problems`": Site([comps[0], bare(plain, problems=["a planted problem"])]),
+                "a manifest of a newer protocol": Site([comps[0], future]),
+                "a component that did not answer its manifest": Site([comps[0], plain], ["bad: `pages` did not answer a manifest: nope"])}
+        for what, st in sick.items():
+            respond(st, "/stub/table")
+            expect(f"the header's link to the components' page follows the navigation where there is {what}", st.reports_problem() and st.nav_html().endswith("</a>" + link)
+                   and st.nav_html().count(link) == 1 and st.nav_html().index("Check") < st.nav_html().index("Problems"))
+        code, h = respond(sick["a component that did not answer its manifest"], "/components")
+        expect("the components' page is at its own path, with the component that did not answer and its reason",
+               code == 200 and h.count('<section class="panel">') == 3 and "<h2>Not mounted</h2>" in h and "did not answer a manifest: nope" in h
+               and respond(quiet, "/components")[0] == 200 and respond(quiet, "/components/")[0] == 200 and respond(quiet, "/components/x")[0] == 404)
+        for bad in ("/components", "/components/x"):
+            hold = Component("taker", [sys.executable, "-c", "pass"], root)
+            hold.ask = lambda *a, bad=bad: {"ok": True, "pages": {"mount": bad, "routes": []}}
+            try:
+                hold.load()
+                refused = ""
+            except Refused as e:
+                refused = str(e)
+            expect(f"a component asking for {bad} is itself the problem: it is not mounted and the reason says whose the path is", "the components' page's" in refused)
+        mounted, lost = load_all([Component("silent", [sys.executable, "-c", "print(1)"], root), Component("fine", plain.command, root)])
+        expect("a component that does not answer is held, the others mounted, and the dashboard's page names it",
+               [c.name for c in mounted] == ["fine"] and len(lost) == 1 and "`pages` did not answer a manifest" in lost[0]
+               and "silent" in respond(Site(mounted, lost), "/components")[1])
         code, h = get("/stub/table")
         names = [esc(n) for n in ("Ann's hand", "Bot's hand", "The goals", "The directions", "Ann's deck", "Bot's deck", "The common deck", "Piles")]
         expect("table view: the zones in the answer's order, each heading in the serif face with its first letter raised",
@@ -1907,6 +2003,13 @@ def selftest():
                chunk(get("/stub/list", site2)[1], "item-001") == chunk(get("/stub/list")[1], "item-001") != "")
         lst = subprocess.run([sys.executable, __file__, "--list", "--root", str(root), "--component", sys.executable, str(skills / "stub" / "stub.py")], capture_output=True, text=True)
         expect("--list prints each component's workspace", lst.returncode == 0 and "workspace Research" in lst.stdout and "/stub" in lst.stdout)
+        both = subprocess.run([sys.executable, __file__, "--list", "--root", str(root), "--component", sys.executable, os.devnull,
+                               "--component", sys.executable, str(skills / "stub" / "stub.py")], capture_output=True, text=True)
+        with tempfile.TemporaryDirectory() as empty:  # a project with no component of the kit's, so nothing else answers
+            none = subprocess.run([sys.executable, __file__, "--list", "--root", empty, "--component", sys.executable, os.devnull], capture_output=True, text=True)
+        expect("a component that does not answer is named on standard output and the others are mounted; with none answering the dashboard refuses, exit 2",
+               both.returncode == 0 and "not mounted, component-1" in both.stdout and "workspace Research" in both.stdout
+               and none.returncode == 2 and "did not answer a manifest" in none.stderr and "workspace" not in none.stdout)
         expect("the look: the ground follows prefers-color-scheme, the paper is the same in both, and the frames' gradients are as given",
                "prefers-color-scheme:dark" in CSS and "--bg:#22332d" in CSS and "--bg:#e4e8df" in CSS and "--paper:#f8f5ee" in CSS
                and "linear-gradient(135deg,#7b848e 0%,#f2f5f7 22%,#9aa3ad 45%,#e6eaee 68%,#6f7882 100%)" in CSS
@@ -2450,7 +2553,7 @@ def _main():
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--allow-host", action="append", default=[], metavar="NAME",
                     help="another name the server answers to, as a proxy or a tunnel calls it (repeatable)")
-    ap.add_argument("--component", action="append", nargs="+", metavar="CMD", help="mount a command by hand (repeatable)")
+    ap.add_argument("--component", action="append", nargs="+", metavar="CMD", help="mount a command by hand, after the kit's own components (repeatable)")
     ap.add_argument("--list", action="store_true",
                     help="print what would be mounted, each component's workspace with it, every page of dashboard.toml with its command or file, and exit")
     ap.add_argument("--json", action="store_true", help="answer as the component `pages` of the project's `[[page]]` tables: `--json pages` its manifest, `--json page PATH` one page")
@@ -2466,10 +2569,14 @@ def _main():
         comps = discover(root, a.component or ())
         if not comps:
             raise Refused(f"nothing to mount at {root}: no dashboard.toml, no component beside this skill with its bindings file, no flow or library on PATH")
-        comps = first_per_mount([c.load() for c in comps])
+        comps, unanswered = load_all(comps)
+        if not comps:
+            raise Refused("; ".join(unanswered))
     except Refused as e:
         print(f"dashboard: {e}", file=sys.stderr)
         return 2
+    for why in unanswered:
+        print(f"dashboard: not mounted, {why}")
     for c in comps:
         print(f"dashboard: {c.name} at {c.mount}  ({' '.join(c.command)})  workspace {c.space}")
         for x in c.manifest.get("problems") or []:
@@ -2481,7 +2588,7 @@ def _main():
             what = "run " + " ".join(p["run"]) if "run" in p else "file " + p["file"]
             print(f"dashboard: page {p['title']} at {mounts[p['workspace']]}/{p['path']}  {p['view']}  workspace {p['workspace']}  {what}")
         return 0
-    site = Site(comps)
+    site = Site(comps, unanswered)
     host = a.host.strip("[]")  # `[::1]` and `::1` alike, so the loopback's Host check holds for both
     server = ThreadingHTTPServer
     if ":" in host:

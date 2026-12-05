@@ -24,11 +24,11 @@ Every answer is one JSON object; an answer with `"ok": false` carries `problems`
   Where that workspace holds several components and none names a home, `/` is the page listing the components.
   The `links` patterns apply across workspaces, as they do across components.
 - `faces` declares the faces the component's records are laid on, below.
-- `mount` is the path prefix every route of the component lives under; two components never share one.
+- `mount` is the path prefix every route of the component lives under; two components never share one, and none is `/components` or under it, which is the page listing the components, so a manifest that asks for it is not mounted and that page names it.
 - `nav` is what the header shows for the component, in order; the entry of the page being read is marked.
 - `home` is the component's home page, a path under its mount.
 - `card` says how one of the component's records is laid on a card's face, below; a component with no `card` has its records shown as rows and fields.
-- `problems` is an optional list of sentences, what the component could not serve; the page listing the components shows them under it and `dashboard --list` prints them.
+- `problems` is an optional list of sentences, what the component could not serve; the page listing the components shows them under it, the header links to that page while any component has one, and `dashboard --list` prints them.
 - `links` are regular expressions applied to the text of every page of every component; a match becomes a link to `path`, with `{0}` the whole match and `{1}`, `{2}` its groups (an unmatched group is empty, and a trailing `#` is dropped).
   So a record citing a card links to the card, and a card's citing site links to the record, whichever component rendered the page.
 
@@ -175,6 +175,8 @@ bindings = "flow.toml"                     # the file whose presence at the proj
 
 An optional `name = "formal"` names the component where the skill directory's name is not the name a person reads (`dashboard --list` prints it).
 
+The kit's own components, those beside the dashboard's skill and a sibling plugin's, are mounted first, so that `Research` is the first workspace and `/` opens it.
+
 A project may instead list components in `dashboard.toml` at its root:
 
 ```toml
@@ -182,6 +184,9 @@ A project may instead list components in `dashboard.toml` at its root:
 name = "flow"
 command = ["flow"]
 ```
+
+A `[[component]]` is mounted after the kit's own, and one that names a component the kit already has replaces it, standing in its place; the project's `[[page]]` pages come last.
+A component that does not answer `--json pages` with a manifest is not mounted, and the page listing the components, at `/components`, names it with the reason; the header links to that page only while a component reports a problem, a manifest of a newer protocol included.
 
 The dashboard never reads the files behind a component; a component that wants a page to exist answers it.
 

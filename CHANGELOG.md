@@ -4,6 +4,18 @@ Each release is a tag; the version is read from the tag and the version fields `
 
 ## Unreleased
 
+**Upgrading**: a release that asks no step of a project, and changes one thing it may see: where a `dashboard.toml` component opened at `/`, `Research` now opens there, and the project's own workspace stands beside it in the header.
+Move the plugins and the hooks' `rev` as [Install](docs/install.md#following-the-releases) says, `research` and, where the `formal` plugin is set up, `formal` to the same release, and restart.
+
+The `research` plugin:
+
+- The dashboard mounts the kit's own components first, those beside its skill and a sibling plugin's such as the formal plugin's, then a `--component` and the `[[component]]` tables of `dashboard.toml`, then the project's `[[page]]` pages.
+  A `[[component]]` that names a component the kit already has replaces it and stands in its place; `/` opens `Research` wherever the flow or the library is mounted, and the header lists it first.
+- The page listing the components is at `/components`, a path no component's mount may take; a manifest that asks for it, or for a path under it, is not mounted and the page says why.
+  The header links to it, `Problems`, after the navigation, only while a component reports a problem: a manifest's `problems`, a manifest of a newer protocol, or a component that did not answer its manifest; with no problem the header is as it was.
+- A component that does not answer `--json pages` with a manifest no longer stops the dashboard from starting: it is left out, the others are mounted, and the page listing the components names it with the reason; the dashboard refuses only where no component answers.
+- The three screenshots of the README and the pages, the table, a record and the library's card, are retaken with the header's workspace link.
+
 ## v0.15.0 — 2026-12-05
 
 **Upgrading**: a release that asks one step of a project already set up, and whose freeze writes a new paragraph.
