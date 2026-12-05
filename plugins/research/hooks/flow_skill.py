@@ -28,7 +28,7 @@ from pathlib import Path
 
 SKILL_NAMES = {"flow", "research:flow"}
 KEEP_SECONDS = 3 * 24 * 3600  # a marker older than this is removed when a new one is written
-REASON = "load the `flow` skill (research:flow), then run this again"
+REASON = "nothing of this command ran, the other commands chained with the flow command among them: load the `flow` skill (research:flow), then run it again"
 OPERATORS = set("();<>|&")
 PREFIXES = {"command", "time", "exec", "nohup", "env", "sudo", "nice", "timeout"}  # words a command may start with before the interpreter
 HEREDOC = re.compile(r"(<<-?\s*(['\"]?)(\w+)\2[^\n]*)\n.*?\n[ \t]*\3[ \t]*(?=\n|$)", re.S)

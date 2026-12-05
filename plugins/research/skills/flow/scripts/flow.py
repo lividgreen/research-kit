@@ -4,7 +4,7 @@
 Records live as one Markdown file each, front matter plus a prose body, under the
 directory `flow.toml` names.  Six kinds:
 
-  idea       a thought not yet a question; open | consumed | removed
+  idea       a thought not yet formed, any card's early stage; open | consumed | removed
   task       a unit of work, across the main axis; open | done | aborted | removed  (closed tasks move
              to the archive); its tags say what it is, it may carry a due date and a post-done instruction
   question   what we have to answer to move the research; open | answered | wrong | impossible | removed;
@@ -58,7 +58,7 @@ no --summary, a goal and a direction may have none:
   flow wrong Q --reason R        question(open) -> wrong
   flow reopen ID --reason R      a closed question, or a consumed idea -> open, a dated note keeping what it was
   flow remove ID --reason R      idea(open) | question(open) | task(open, never started) | finding(standing) -> removed;
-                                 a finding that answered a question prints it and `flow reopen`, the check failing it (V25)
+                                 a finding that answered a question prints it with `flow reopen` and `flow remove`, the check failing it (V25)
   flow consume IDEA              an open idea whose consumed_by lists a card -> consumed: fully processed
   flow reach G --reason R  |  flow giveup G --reason R  |  flow drop D --reason R
   flow evidence F FORM:TARGET... evidence added to a standing finding: its trust raised
@@ -2118,7 +2118,7 @@ def validate(cfg, recs, today):
             elif by is not None:
                 bad("V18", r, f"answered_by on a question that is {r['state']}")
             if r["state"] == "answered" and isinstance(by, str) and by in recs and recs[by].type == "finding" and recs[by]["state"] == "removed":
-                bad("V25", r, f"answered by {by}, a finding that was removed: {reopen_command(r.id)}, or answer it again with a finding that stands")
+                bad("V25", r, f"answered by {by}, a finding that was removed: {way_out_of_v25(r.id)}")
             if unread_after_tasks(recs, tasks_of, r):
                 warnings.append(f"{r.id}: its tasks are all closed and it was not read since: answer it, mint a task "
                                 f"(`flow task TITLE --summary S --ref {r.id}`), park it, or `flow checked {r.id}`")
@@ -3253,6 +3253,17 @@ _ORPHANED = []  # the answered questions a removed finding leaves, said in the c
 def reopen_command(id_):
     """The command that opens a question again, its reason to be written by the session."""
     return f'`flow reopen {id_} --reason "REASON"`'
+
+
+def remove_command(id_):
+    """The command that removes a question, once reopened, that never was one; its reason to be written by the session."""
+    return f'`flow remove {id_} --reason "REASON"`'
+
+
+def way_out_of_v25(id_):
+    """The three ways out of an answer by a removed finding, the two commands printed."""
+    return (f"reopen the question ({reopen_command(id_)}), answer it again with a finding that stands, or, where it never was a question, "
+            f"reopen it and remove it with that reason ({remove_command(id_)})")
 
 
 def cmd_remove(cfg, recs, a, today):
@@ -7791,7 +7802,11 @@ def _selftest():
         run(["index"])
         idx = cfg.index.read_text(encoding="utf-8")
         expect("a finding removed that answers a question is not refused, and the output carries that question and the command that reopens it",
-               removed_out["orphaned"] == [{"id": q8, "command": f'flow reopen {q8} --reason "REASON"'}])
+               removed_out["orphaned"] == [{"id": q8, "command": f'flow reopen {q8} --reason "REASON"', "remove": f'flow remove {q8} --reason "REASON"'}])
+        expect("the notice and the check's V25 message name the third way, where it never was a question, with both commands printed",
+               way_out_of_v25(q8) in " ".join(x["msg"] for x in run(["check"], ok=False)["problems"])
+               and f'`flow reopen {q8} --reason "REASON"`' in way_out_of_v25(q8) and f'`flow remove {q8} --reason "REASON"`' in way_out_of_v25(q8)
+               and "where it never was a question, reopen it and remove it with that reason" in way_out_of_v25(q8))
         p = run(["check"], ok=False)
         expect("a removed finding is in no list and no count of the index, and the check fails (V25) the question it answered, naming the command that reopens it",
                f"`{ff}`" not in idx and [x["code"] for x in p["problems"]] == ["V25"] and p["problems"][0]["id"] == q8
@@ -7801,8 +7816,9 @@ def _selftest():
         expect("a question reopened is no problem of the check", not p["problems"])
         run(["answer", q8, "--by", f2])
         txt = text_of(cfg, ["remove", f2, "--reason", "a second counterexample"])
-        expect("remove prints the question it leaves answered by the removed finding, and the command that reopens it",
-               f'{q8} was answered by {f2} and now fails `flow check`: `flow reopen {q8} --reason "REASON"`' in txt)
+        expect("remove prints the question it leaves answered by the removed finding, and the two commands: reopen it, and remove it once reopened",
+               f'{q8} was answered by {f2} and now fails `flow check`: reopen the question (`flow reopen {q8} --reason "REASON"`)' in txt
+               and f'reopen it and remove it with that reason (`flow remove {q8} --reason "REASON"`)' in txt)
         run(["reopen", q8, "--reason", "its answer was removed again"])
         run(["remove", ta, "--reason", "done with"])
         run(["remove", tb, "--reason", "done with"])
@@ -9273,6 +9289,8 @@ def _selftest():
                    and noted["[paths] log_archive"]["default"].startswith('"LOG-archive"') and "flow log archive" in noted["[paths] log_archive"]["reads"]
                    and not pl["problems"])
             expect("the doctor's text counts the notes", "3 optional key(s) the current init writes, noted" in text_of(c3, ["doctor"]))
+            expect("each note says how the key is declined: kept commented in its table, as init writes it",
+                   text_of(c3, ["doctor"]).count("to decline it, keep it commented in its table, as `flow init` writes it") == 3)
             (r3 / "flow.toml").write_text(toml3, encoding="utf-8")
             expect("a key the project keeps commented, as init writes it, is no note", not answer(Config(r3), ["doctor"])[1]["notes"])
             expect("init writes no manifest binding, and the resolvers commented",
@@ -12927,9 +12945,10 @@ def _dispatch(cfg, a, today, as_json, quiet):
                 out["untagged"] = [{"id": i, "tag": REVIVAL_OWNER} for i in _UNTAGGED]
                 for i in _UNTAGGED:
                     emit(f"untagged {i} ({REVIVAL_OWNER} removed: the tag belongs to the parking){dash_title(recs, i)}")
-            out["orphaned"] = [{"id": i, "command": f'flow reopen {i} --reason "REASON"'} for i in _ORPHANED]
+            out["orphaned"] = [{"id": i, "command": f'flow reopen {i} --reason "REASON"',
+                              "remove": f'flow remove {i} --reason "REASON"'} for i in _ORPHANED]
             for i in _ORPHANED:  # a question the removed finding answered stays answered, and `flow check` fails it (V25) until it is reopened
-                emit(f"{i} was answered by {a.id} and now fails `flow check`: {reopen_command(i)}{dash_title(recs, i)}")
+                emit(f"{i} was answered by {a.id} and now fails `flow check`: {way_out_of_v25(i)}{dash_title(recs, i)}")
             out["reranked"] = [{"id": i, "from": f, "to": n} for i, f, n in _RERANKED]
             for i, f, n in _RERANKED:
                 emit(f"re-ranked {i} ({f} → {n}){dash_title(recs, i)}")
@@ -13043,7 +13062,7 @@ def _dispatch(cfg, a, today, as_json, quiet):
                 emit(f"{it['path']}: {it['was']} — {it['now']}")
             out["notes"] = doctor_notes(cfg)  # never a failure: a key an earlier init did not write, and its default
             for n in out["notes"]:
-                emit(f"note: flow.toml has no {n['key']}, which `flow init` writes now ({n['default']}); read by {n['reads']}")
+                emit(f"note: flow.toml has no {n['key']}, which `flow init` writes now ({n['default']}); read by {n['reads']}; to decline it, keep it commented in its table, as `flow init` writes it")
             out["card_notes"] = doctor_card_notes(cfg)  # never a failure either: counts, `--all` listing the records
             for n in out["card_notes"]:
                 if n["count"]:
