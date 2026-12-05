@@ -29,9 +29,11 @@ Its one rule is to save what is important for the work; its test is the clone: c
 
 The script prints the tables it can compute exactly, from the records now against the records at the base `flow touched` reads (or `--since REV`), and leaves a line opening with `AGENT:` for each part that is the agent's, which the agent replaces with its words.
 A title is the record's, whole, a card backticked, and a change is `was → now` in the fixed words (`held`, `answered`, `done`, `returned`, `passed`, `blocked`, `parked`, `new`, or a closing state's own word); the clause is the first sentence of the note the transition wrote, which the agent may reword.
-The rows are the closed cards first, then those still held, then returned, then newly minted, a new finding a row of its own.
+The rows are the closed cards first, then those still held, then returned, then newly minted, a new finding a row of its own; the clause of a record new since the base is `minted`, which the agent may reword.
+Where more than ten findings that stood at the base changed, the table has one row a kind of change in their place, and `flow report freeze --all` lists each.
+A session that committed its work before the freeze runs the report with `--since` the commit before its first, and the `Compared with` line shows the base taken.
 The line under the heading names the commit compared with: run after the freeze's commit, the report compares with that commit and lists no card, which is why it is run before it.
-Every section is printed, an empty one as one short line; the checklist lists every item `flow state --check` lists for the session, answered by the agent, the clean ones on one line.
+Every section is printed, an empty one as one short line; the checklist lists every item `flow state --check` lists for the session, answered by the agent, the clean ones on one line, an item that needs its own words keeping its line.
 Without git, or with no committed log entry, the report prints the present state and says which comparison it did not make.
 One report, its titles invented:
 
@@ -45,7 +47,7 @@ Compared with `f3a9c21`, the commit of the log's entry of 2026-03-02.
 | Card | Title | Was → now | What happened |
 | --- | --- | --- | --- |
 | `question-0004` | Does every A have the property B? | held → answered | sixty works read by four readers |
-| `finding-0007` | Of sixteen practices the literature reports, the tool has nine | new | one cold read corrected five wordings |
+| `finding-0007` | Of sixteen practices the literature reports, the tool has nine | new | minted |
 | `task-0012` | Review the budget overrides and write the rule | new, unranked | minted at the owner's word |
 
 ## Needs you

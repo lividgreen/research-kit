@@ -63,9 +63,9 @@ no --summary, a goal and a direction may have none:
   flow evidence F FORM:TARGET... evidence added to a standing finding: its trust raised
   flow evidence F --replace OLD NEW  |  flow evidence F --retire OLD --reason R    an item whose file is gone, swapped
                                  or retired, the dated note in the body keeping what it was
-  flow evidence --from FILE | --replace-from FILE  many findings in one run, FILE or `-` for the standard input holding
-                                 one JSON object a line: {"id", "evidence"} adds items, {"id", "old", "new"} swaps one;
-                                 every row checked first, one bad row writes nothing
+  flow evidence --from FILE | --replace-from FILE | --retire-from FILE  many findings in one run, FILE or `-` for the standard
+                                 input holding one JSON object a line: {"id", "evidence"} adds items, {"id", "old", "new"}
+                                 swaps one, {"id", "old", "reason"} retires one; every row checked first, one bad row writes nothing
   flow evidence --move OLD NEW | --move-from FILE  in every standing finding, each item under the path OLD, form:path,
                                  swapped for the same item under NEW (--move repeatable; FILE's rows {"old", "new"}):
                                  whole path components, the longest OLD winning, the pairs applied at once, all or none
@@ -2776,6 +2776,54 @@ def batch_replace(cfg, recs, source, today):
     return {"written": len(good), "replaced": len(good), "refused": [], "changed": changed}
 
 
+def retire_row(line):
+    """A row of `flow evidence --retire-from` as (id, OLD, reason)."""
+    return string_row(line, ("id", "old", "reason"), "{\"id\": \"finding-0012\", \"old\": \"form:target\", \"reason\": \"why\"}")
+
+
+def write_retired(cfg, recs, held, gone, today):
+    """Each finding of `gone`, {id: its (OLD, reason) in the run's order}, given its items `held[id]` and one dated note
+    naming what was retired and why, all written together; returns the findings changed.  A retire clears a finding's
+    crosscheck, as the single one does."""
+    changed = []
+    for i, done in gone.items():
+        recs[i].fm["evidence"] = held[i]
+        append_note(recs[i], today, "evidence " + "; ".join(f"`{old}` retired: {why}" for old, why in done))
+        clear_crosscheck(recs[i], today, "evidence retired", fold=True)
+        lift_exception(cfg, recs[i], today)
+        changed.append(recs[i])
+    write_together(cfg, changed)
+    return changed
+
+
+def batch_retire(cfg, recs, source, today):
+    """`flow evidence --retire-from FILE`: the rows of FILE (`-`, the standard input) checked first, each as `flow evidence
+    ID --retire OLD --reason R` checks its own, over the items as the earlier rows left them, a row that would leave a
+    finding none refused; then, no row refused, every finding written with one note naming its retired items.  Returns the
+    answer's fields, `written` the rows and `retired` the items."""
+    good, bad = file_rows(source, retire_row)
+    refused = [{"row": n, "id": row_said(line, "id"), "msg": msg} for n, line, msg in bad]
+    held, gone = {}, {}
+    for n, (ident, old, reason) in good:
+        try:
+            f = standing_evidence(recs, ident)
+            items = held.get(ident, list(f["evidence"] or []))
+            at = item_place(ident, items, old)
+            if not reason.strip():
+                raise Refused("a retire needs a reason: the words kept in the note")
+            left = items[:at] + items[at + 1:]
+            if not left:
+                raise Refused(f"evidence {old} is the last item {ident} would hold, and a finding with none fails V6: --replace it")
+            held[ident] = left
+            gone.setdefault(ident, []).append((old, reason.strip()))
+        except Refused as e:
+            refused.append({"row": n, "id": ident, "msg": str(e)})
+    if refused:
+        return {"written": 0, "retired": 0, "refused": sorted(refused, key=lambda x: x["row"]), "changed": []}
+    changed = write_retired(cfg, recs, held, gone, today)
+    return {"written": len(good), "retired": len(good), "refused": [], "changed": changed}
+
+
 def move_pair(old, new):
     """A pair of `--move` as ((its form, OLD's path), NEW's path), a trailing `/` dropped from each; refused where the two are
     no two paths of one form."""
@@ -5122,6 +5170,36 @@ def report_whatsnext(cfg, recs, a, today):
     return data, L
 
 
+# The most findings that stood at the base and changed which the freeze's report lists a row each; more are one row a kind of change.
+FINDINGS_ROWS = 10
+# The kinds of change of a finding the freeze's report groups by, in its order.
+FINDING_CHANGES = ("evidence changed", "exception set", "exception removed", "crosscheck written", "crosscheck cleared",
+                   "title or summary changed", "value changed", "removed", "other")
+
+
+def finding_changes(was, now):
+    """The kinds of FINDING_CHANGES a finding's fields at the base (`was`) and now (`now`, None where its file is gone) show, each
+    that applies; `other` where it differs and none of the rest names it."""
+    if now is None:
+        return ["removed"]
+    got = []
+    if list(was["evidence"] or []) != list(now["evidence"] or []):
+        got.append("evidence changed")
+    for field, word in (("exception", "exception"), ("crosscheck", "crosscheck")):
+        if was[field] is None and now[field] is not None:
+            got.append(f"{word} {'set' if field == 'exception' else 'written'}")
+        elif was[field] is not None and now[field] is None:
+            got.append(f"{word} {'removed' if field == 'exception' else 'cleared'}")
+    if was["title"] != now["title"] or was["summary"] != now["summary"]:
+        got.append("title or summary changed")
+    if was["value"] != now["value"]:
+        got.append("value changed")
+    if now["state"] == "removed":
+        got.append("removed")
+    got.sort(key=FINDING_CHANGES.index)
+    return got or ["other"]
+
+
 def report_freeze(cfg, recs, a, today):
     data, base, was = report_data(cfg, recs, a, today, True)
     compared = data["compared"]
@@ -5132,7 +5210,7 @@ def report_freeze(cfg, recs, a, today):
             if r is not None and not changed_since_base(r, w):
                 continue
             if r is None:
-                rows.append({"id": i, "title": w["title"], "group": 4, "was": status_word(cfg, was, w, today), "now": "gone", "change": f"{status_word(cfg, was, w, today)} → gone", "clause": None})
+                rows.append({"id": i, "title": w["title"], "type": w.type, "group": 4, "was": status_word(cfg, was, w, today), "now": "gone", "change": f"{status_word(cfg, was, w, today)} → gone", "clause": None})
                 continue
             new = w is None
             now_w = status_word(cfg, recs, r, today, w)
@@ -5145,13 +5223,21 @@ def report_freeze(cfg, recs, a, today):
             else:
                 change = f"{was_w} → {now_w}"
             rows.append({"id": i, "title": r["title"], "type": r.type, "group": group, "was": was_w, "now": now_w, "change": change,
-                         "clause": clause_of(r, w) or ("minted" if new else None)})
+                         "clause": "minted" if new else clause_of(r, w)})
     else:
         for o in table_owners(cfg):
             for r in sorted(held_by(recs, o), key=lambda r: card_order(r, "drawn")):
                 rows.append({"id": r.id, "title": r["title"], "type": r.type, "group": 1, "was": None, "now": "held", "change": "→ held", "clause": None})
     rows.sort(key=lambda x: (x["group"], x["id"]))
     data["cards"] = rows
+    stood = [i for i in sorted(was) if was[i].type == "finding" and was[i]["state"] == "standing" and (i not in recs or changed_since_base(recs[i], was[i]))]
+    kinds = {k: [] for k in FINDING_CHANGES}
+    for i in stood:
+        for k in finding_changes(was[i], recs.get(i)):
+            kinds[k].append(i)
+    data["finding_groups"] = [{"kind": k, "count": len(ids), "ids": ids} for k, ids in kinds.items() if ids]
+    grouped = len(stood) > FINDINGS_ROWS and not a.all
+    shown = [x for x in rows if not (grouped and x["id"] in set(stood))]
     data["groups"] = ["closed", "held", "returned", "new", "other"]
     data["checklist"] = list(SESSION_STEPS)
     items = inbox_items(cfg)
@@ -5166,15 +5252,20 @@ def report_freeze(cfg, recs, a, today):
     if not compared:
         L += [f"Not compared: {data['not_compared']}; the cards held now are listed, and no change is computed.", ""]
     if rows:
-        L += report_table(["Card", "Title", "Was → now", "What happened"], [[tick(x["id"]), x["title"], x["change"], x["clause"] or f"{REPORT_MARK} what happened"]
-                                                                               for x in rows]) + [""]
+        cells = [[tick(x["id"]), x["title"], x["change"], x["clause"] or f"{REPORT_MARK} what happened"] for x in shown]
+        if grouped:  # one row a kind of change in place of the rows of the findings that stood at the base
+            cells += [[count_of(g["count"], "finding"), g["kind"], "→ removed" if g["kind"] == "removed" else "standing → standing", ""] for g in data["finding_groups"]]
+        L += report_table(["Card", "Title", "Was → now", "What happened"], cells) + [""]
+        if grouped:
+            L += [f"The findings that stood at the base and changed, {len(stood)} of them, are one row a kind of change, a finding under each kind that applies; "
+                  "`flow report freeze --all` lists each.", ""]
     else:
         L += [f"No card changed since `{base[:7]}`." if compared else "No card is held.", ""]
     L += ["## Needs you", "", f"{REPORT_MARK} what needs the person, one item a line, or nothing", "", "## Also done", "",
           f"{REPORT_MARK} what is no card, one item a line: what the sweep corrected, a memory note, an archive, a message sent, or nothing", "",
           "## Checklist", ""]
     L += [f"- {s}: {REPORT_MARK} the answer" for s in SESSION_STEPS]
-    L += ["", f"{REPORT_MARK} merge the clean items into one line", "", "## Next session starts with", "",
+    L += ["", f"{REPORT_MARK} the clean items may share one line", "", "## Next session starts with", "",
           f"{REPORT_MARK} one line, the inbox's directive or the State paragraph's next action (the inbox: {data['inbox']['line']})"]
     return data, L
 
@@ -9761,6 +9852,14 @@ def _selftest():
         txt = text_of(c11, ["evidence", "--replace-from", str(rows11)])
         expect("evidence --replace-from that leaves accepted forms alone removes the exception and says so, the note kept",
                "exception" not in load_all(c11)[e1].fm and f"removed the exception of {e1}" in txt and f"exception removed, the items being of accepted forms alone; it read: " in load_all(c11)[e1].body)
+        say(["set", e1, "exception", why])
+        say(["evidence", e1, stated11])
+        rows11.write_text(json.dumps({"id": e1, "old": stated11, "reason": "the document went"}) + "\n", encoding="utf-8")
+        txt = text_of(c11, ["evidence", "--retire-from", str(rows11)])
+        expect("evidence --retire-from that leaves accepted forms alone removes the exception and says so, the note kept",
+               "exception" not in load_all(c11)[e1].fm and f"removed the exception of {e1}" in txt and f"  it read: {why}" in txt
+               and f"exception removed, the items being of accepted forms alone; it read: " in load_all(c11)[e1].body
+               and f"evidence `{stated11}` retired: the document went" in load_all(c11)[e1].body and say(["check"])[0] == 0)
         # set --from
         say(["set", e1, "exception", why])
         rows11.write_text(json.dumps({"id": plain, "field": "exception", "value": why}) + "\n" + json.dumps({"id": e1, "field": "exception", "value": "none"}) + "\n", encoding="utf-8")
@@ -9899,6 +9998,11 @@ def _selftest():
         rows13.write_text(json.dumps({"id": k2, "old": "reference:https://example.org/c", "new": "reference:https://example.org/d"}) + "\n", encoding="utf-8")
         rc, pl = say(["evidence", "--replace-from", str(rows13)])
         expect("evidence --replace-from clears it", rc == 0 and pl["crosschecks_cleared"] == [{"id": k2, "date": today}] and "crosscheck" not in read13(k2).fm)
+        say(["evidence", k2, "reference:https://example.org/g"])
+        reread(k2)
+        rows13.write_text(json.dumps({"id": k2, "old": "reference:https://example.org/g", "reason": "gone"}) + "\n", encoding="utf-8")
+        rc, pl = say(["evidence", "--retire-from", str(rows13)])
+        expect("evidence --retire-from clears it", rc == 0 and pl["crosschecks_cleared"] == [{"id": k2, "date": today}] and "crosscheck" not in read13(k2).fm)
         reread(k2)
         reread(k3)
         rc, pl = say(["evidence", "--move", "reference:https://example.org/d", "reference:https://example.org/e"])
@@ -10463,8 +10567,8 @@ def _selftest():
                held(h1) == [formal("R/M.lean#p")] and "2 item(s) swapped in 2 finding(s)" in txt
                and "  2 new item(s) unchecked, the first: the resolver for formal did not answer: exit 1" in txt)
 
-        for flag in (["--replace-from", str(rows10)], ["--move", formal("A"), formal("C")], ["--move-from", str(rows10)]):
-            others = [x for x in (["--replace-from", "r"], ["--move", "a", "b"], ["--move-from", "r"]) if x[0] != flag[0]] \
+        for flag in (["--replace-from", str(rows10)], ["--retire-from", str(rows10)], ["--move", formal("A"), formal("C")], ["--move-from", str(rows10)]):
+            others = [x for x in (["--replace-from", "r"], ["--retire-from", "r"], ["--move", "a", "b"], ["--move-from", "r"]) if x[0] != flag[0]] \
                 + [["--from", "r"], ["--replace", "a", "b"], ["--retire", "a"], ["--reason", "x"]]
             expect(f"planted: {flag[0]} beside a finding, an item or another of evidence's flags is a usage error",
                    usage10(["evidence", f1, *flag]) and usage10(["evidence", f1, csv("a"), *flag]) and all(usage10(["evidence", *flag, *o]) for o in others))
@@ -10525,17 +10629,80 @@ def _selftest():
         rows10.write_text(jsonl([swap(w[0], "reference:w/1.csv", csv("a")), swap(w[1], "reference:w/2.csv", formal("R/M.lean#p"))]), encoding="utf-8")
         broke = broken10(["evidence", "--replace-from", str(rows10)], lambda path, seen: path == c10.index)
         expect("planted: an index that cannot be written undoes the whole run", broke and tree10() == before10)
+
+        # --retire-from, modelled on --replace-from and checked as the single --retire is
+        retire = lambda i, old, why="the file is gone": {"id": i, "old": old, "reason": why}
+        (r10 / "cc.md").write_text("Opened the files.\n", encoding="utf-8")
+        rt1, rt2, rt3, rt4 = mk10(csv("a"), csv("b"), csv("c")), mk10(csv("a"), csv("b")), mk10(csv("c")), mk10(csv("a"), csv("b"))
+        say10(["crosscheck", rt1, "--by", "a reader", "--body", str(r10 / "cc.md")])
+        say10(["evidence", rt4, "--retire", csv("a"), "--reason", "the file is gone"])
+        rc, p, runs, keys = rowed("--retire-from", [retire(rt1, csv("a")), "", retire(rt2, csv("a")), retire(rt1, csv("b"), "moved elsewhere")])
+        expect("evidence --retire-from retires each row's item over the items the earlier rows left, rebuilding the index once",
+               rc == 0 and p["written"] == 3 and p["retired"] == 3 and p["refused"] == [] and sorted(p["changed"]) == sorted([rt1, rt2])
+               and held(rt1) == [csv("c")] and held(rt2) == [csv("b")] and held(rt3) == [csv("c")]
+               and (r10 / "records" / "INDEX.md").read_text(encoding="utf-8") == render_index(c10, load_all(c10)))
+        expect("one dated note a finding a run names its retired items with their reasons, and one retire reads as --retire's note does",
+               noted(rt2) == noted(rt4) == [f"evidence `{csv('a')}` retired: the file is gone"]
+               and noted(rt1)[0].startswith(f"evidence `{csv('a')}` retired: the file is gone; `{csv('b')}` retired: moved elsewhere"))
+        expect("a retire clears the crosscheck as the single one does, printed under --json and said in the note",
+               p["crosschecks_cleared"] == [{"id": rt1, "date": today}] and "crosscheck" not in load_all(c10)[rt1].fm and "Crosscheck of" in load_all(c10)[rt1].body
+               and p["exceptions_removed"] == [])
+        rb = mk10(csv("a"), csv("b"))
+        before10 = tree10()
+        rc, p, runs, keys = rowed("--retire-from", [
+            "not json", "[1]", {"id": rb, "old": csv("a")}, {**retire(rb, csv("a")), "x": 1}, {"id": rb, "old": csv("a"), "reason": 3},
+            retire("finding-9999", csv("a")), retire(task10, csv("a")), retire(gone, csv("a")), retire(rb, csv("z")), retire(rb, csv("a"), "  "),
+            retire(rb, csv("a")), retire(rb, csv("a")), retire(rb, csv("b"))])
+        bad10 = {x["row"]: x["msg"] for x in p["refused"]}
+        expect("planted: every bad row of --retire-from is reported with its number, id and reason, and one writes nothing",
+               rc == 1 and p["written"] == p["retired"] == 0 and p["changed"] == [] and sorted(bad10) == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 13]
+               and "not valid JSON" in bad10[1] and "JSON object" in bad10[2] and 'no "reason"' in bad10[3] and "no key" in bad10[4]
+               and '"reason" is a string' in bad10[5] and "does not exist" in bad10[6] and "not a finding" in bad10[7] and "removed" in bad10[8]
+               and "not among" in bad10[9] and "needs a reason" in bad10[10] and "not among" in bad10[12] and "last item" in bad10[13]
+               and [x["id"] for x in p["refused"][:4]] == [None, None, rb, rb] and tree10() == before10)
+        rc, p, runs, keys = rowed("--retire-from", [retire(rt3, csv("c"))])
+        expect("planted: a row that would leave a finding no evidence is refused, as the single retire is, and nothing is written",
+               rc == 1 and "last item" in p["refused"][0]["msg"] and tree10() == before10
+               and say10(["evidence", rt3, "--retire", csv("c"), "--reason", "gone"])[0] == 1)
+        rg1, rg2 = mk10(csv("a"), csv("b")), mk10(csv("a"), csv("b"))
+        before10 = tree10()
+        rc, p, runs, keys = rowed("--retire-from", [retire(rg1, csv("a")), retire(rg2, csv("a")), retire(rg1, csv("a"), "twice")])
+        expect("planted: a bad row after two good ones holds every file's bytes, the good rows included",
+               rc == 1 and [x["row"] for x in p["refused"]] == [3] and p["written"] == 0 and tree10() == before10)
+        rows10.write_text(jsonl([retire(rb, csv("z"))]), encoding="utf-8")
+        txt = text_of(c10, ["evidence", "--retire-from", str(rows10)])
+        expect("a refused --retire-from says so in a line, then one line a bad row", "0 row(s) written, 1 refused, nothing written" in txt
+               and f"  row 1, {rb}: evidence {csv('z')} is not among" in txt)
+        rc, p, runs, keys = asked10(["evidence", "--retire-from", "-"], jsonl([retire(rb, csv("a"))]))
+        expect("`--retire-from -` reads the rows from the standard input", rc == 0 and p["retired"] == 1 and held(rb) == [csv("b")])
+        before10 = tree10()
+        rc, p, runs, keys = rowed("--retire-from", ["", " "])
+        expect("a --retire-from file with no row writes nothing, the index neither, and is no refusal",
+               rc == 0 and p["written"] == 0 and p["changed"] == [] and p["refused"] == [] and tree10() == before10)
+        rt7, rt8 = mk10(csv("a"), csv("b")), mk10(csv("a"), csv("b"))
+        rows10.write_text(jsonl([retire(rt7, csv("a")), retire(rt8, csv("a"))]), encoding="utf-8")
+        before10 = tree10()
+        broke = broken10(["evidence", "--retire-from", str(rows10)], lambda path, seen: len(seen) == 2 and path != c10.index)
+        expect("planted: a write that fails halfway through a retire leaves every record as it was", broke and tree10() == before10)
+        rt5, rt6 = mk10(formal("Q/M.lean#p"), csv("a")), mk10(formal("Q/M.lean#p"), csv("a"))
+        rows10.write_text(jsonl([retire(rt5, formal("Q/M.lean#p")), retire(rt6, formal("Q/M.lean#p"))]), encoding="utf-8")
+        before10 = tree10()
+        broke = broken10(["evidence", "--retire-from", str(rows10)], lambda path, seen: path == c10.index)
+        expect("planted: an index that cannot be written undoes the whole retire", broke and tree10() == before10)
         (r10 / "fakelint.py").write_text(
             "import sys\n"
             "mode, files = open('lint.mode').read(), sys.argv[1:]\n"
             "if mode == 'crash' and len(files) > 1:\n"
             "    sys.exit('the linter failed')\n"
-            "bad = [f for f in files if ' replaced by ' in open(f, encoding='utf-8').read()]\n"
+            "bad = [f for f in files if ' replaced by ' in open(f, encoding='utf-8').read() or ' retired: ' in open(f, encoding='utf-8').read()]\n"
             "for f in bad:\n"
             "    print(f + '\\n  line 1: MD013')\n"
             "sys.exit(1 if bad else 0)\n", encoding="utf-8")
         real_cmd = mdlint_cmd
         globals()["mdlint_cmd"] = lambda cfg: [sys.executable, str(r10 / "fakelint.py")]
+        rl = [mk10(csv("a"), csv("b")) for _ in range(3)]
+        rl_rows = jsonl([retire(i, csv("a")) for i in rl])
+        before10 = tree10()
         _MDLINT_STANDIN[0] = False  # a linter of the case's own runs, not the stand-in
         try:
             for mode, what in (("grouped", "names a file on a line of its own"), ("crash", "fails over many files and not over one")):
@@ -10544,10 +10711,15 @@ def _selftest():
                 expect(f"planted: a bulk run under a linter that {what} is refused as a single write is, the files linted a run each",
                        rc == 1 and p["replaced"] == 0 and "MD013" in p["problems"][0]["msg"] and all(f"{i}-" in p["problems"][0]["msg"] for i in w)
                        and tree10() == before10)
+                rows10.write_text(rl_rows, encoding="utf-8")
+                rc, p = say10(["evidence", "--retire-from", str(rows10)])
+                expect(f"planted: a bulk retire under a linter that {what} is refused as a single write is, and the whole run undone",
+                       rc == 1 and p["retired"] == 0 and "MD013" in p["problems"][0]["msg"] and tree10() == before10)
         finally:
             globals()["mdlint_cmd"] = real_cmd
             _MDLINT_STANDIN[0] = True
         if shutil.which("markdownlint"):
+            many10 = [mk10(csv("a"), csv("b"), csv("c"), csv("d")) for _ in range(100)]
             _MDLINT_STANDIN[0] = False  # the cases that test linting run the real linter
             runs10, real_one, real_many = [], mdlint, mdlint_many
             globals()["mdlint"] = lambda *a: (runs10.append("one"), real_one(*a))[1]
@@ -10558,6 +10730,16 @@ def _selftest():
                 globals()["mdlint"], globals()["mdlint_many"] = real_one, real_many
             expect("a bulk run runs markdownlint once over all its files before and once after, never a run a file",
                    rc == 0 and len(p["changed"]) == 3 and runs10 == [3, 3])
+            rows10.write_text(jsonl([retire(i, csv(n)) for i in many10 for n in "abc"]), encoding="utf-8")
+            runs10.clear()
+            globals()["mdlint"] = lambda *a: (runs10.append("one"), real_one(*a))[1]
+            globals()["mdlint_many"] = lambda *a, **k: (runs10.append(len(a[1])), real_many(*a, **k))[1]
+            try:
+                rc, p = say10(["evidence", "--retire-from", str(rows10)])
+            finally:
+                globals()["mdlint"], globals()["mdlint_many"] = real_one, real_many
+            expect("a retire of 300 items of 100 findings starts markdownlint twice, once over the 100 before and once after",
+                   rc == 0 and p["retired"] == 300 and len(p["changed"]) == 100 and runs10 == [100, 100] and all(held(i) == [csv("d")] for i in many10))
             (r10 / "short.json").write_text('{"default": false, "MD013": {"line_length": 60, "strict": true}}', encoding="utf-8")
             c10.mdlint_config, before10 = "short.json", tree10()
             rc, p = say10(mv((formal("H1"), formal("R")), (formal("H2"), formal("S"))))
@@ -11168,13 +11350,14 @@ def _selftest():
             t_ = {}
             for k, title in (("hold", "Write up the table of cases"), ("ret", "Send the note to the list"), ("pas", "Refresh the pins"),
                              ("fresh", "Read the three surveys on C"), ("done", "Draft the budget overrides rule"), ("blk", "Archive the old pilot notes"),
-                             ("same", "Check the lockfile"), ("due", "Reply to the reviewer")):
+                             ("same", "Check the lockfile"), ("due", "Reply to the reviewer"), ("rm", "Retire the stale list")):
                 t_[k] = js13(["task", title] + (["--due", "2026-12-07", "--for", "owner"] if k == "due" else []), d_old)[1]["created"][0]
             q2, q3 = (js13(["question", t], d_old)[1]["created"][0] for t in ("Is the bound sharp at rank two?", "Which solver is fastest?"))
             order = [q1, t_["hold"], t_["ret"], q2, t_["pas"], t_["fresh"], t_["done"], q3, t_["blk"], t_["same"], t_["due"]]
             js13(["rank", "--set"] + order, d_old)
             js13(["draw", t_["hold"], "--owner", "agent"], "2026-11-28")
             js13(["draw", q1, t_["ret"], t_["pas"], "--owner", "agent"], d_old)
+            stood13 = [js13(["finding", f"Stood {n}", "--evidence", "stated:ev.md#EV-1"], d_old)[1]["created"][0] for n in range(12)]
             (r13 / "e1.md").write_text(f"## {d_old} — set up\n\n**State.** Set up; next is {q1}.\n\n- Named {q1}, {t_['hold']}.\n", encoding="utf-8")
             js13(["log", "add", str(r13 / "e1.md")], d_old)
             git13("add", "-A"); git13("commit", "-q", "-m", "set up")
@@ -11228,13 +11411,71 @@ def _selftest():
                    and "(the inbox: 2 items)" in ftxt and js13(["report", "freeze"])[1]["checklist"] == list(SESSION_STEPS))
             gone = js13(["task", "Duplicate of another"])[1]["created"][0]
             js13(["remove", gone, "--reason", "duplicate of another. Nothing was started."])
+            js13(["remove", t_["rm"], "--reason", "the list is stale. Nothing was started."])
             odd = js13(["task", "Pipe | tick `x` star *y*"])[1]["created"][0]
             fz = js13(["report", "freeze"])[1]
             byg = {x["id"]: x for x in fz["cards"]}
             expect("a title holding a pipe, a backtick and a star stays whole in the table, the pipe escaped, the row as many cells as the head",
                    f"| `{odd}` | Pipe \\| tick `x` star *y* | new, unranked |" in txt13(["report", "freeze"]) and byg[odd]["title"] == "Pipe | tick `x` star *y*")
             expect("a card closed with a reason and no note (removed, aborted, wrong, impossible) has the reason's first sentence as its clause, not a place for the agent",
-                   byg[gone]["change"] == "new, removed" and byg[gone]["clause"] == "duplicate of another")
+                   byg[t_["rm"]]["change"] == "ready → removed" and byg[t_["rm"]]["clause"] == "the list is stale")
+            expect("a record new since the base has `minted` as its clause, a removal's reason notwithstanding",
+                   byg[gone]["change"] == "new, removed" and byg[gone]["clause"] == "minted")
+            fin2 = js13(["finding", "Every B has the property A", "--evidence", "stated:ev.md#EV-1"])[1]["created"][0]
+            (r13 / "cc.md").write_text("Opened the table and read row one.\n", encoding="utf-8")
+            js13(["crosscheck", fin2, "--by", "a fresh second reader (one cold read), corrected: two", "--body", str(r13 / "cc.md")])
+            fz = js13(["report", "freeze"])[1]
+            byf = {x["id"]: x for x in fz["cards"]}
+            expect("planted: a finding minted and then read by `flow crosscheck` in the session reads `minted`, not the reader's words, in the table",
+                   byf[fin2]["clause"] == "minted" and f"| `{fin2}` | Every B has the property A | new | minted |" in txt13(["report", "freeze"]))
+            expect("the freeze's checklist ends with the line that lets the clean items share one line",
+                   [l for l in txt13(["report", "freeze"]).split("\n") if "clean items" in l] == ["AGENT: the clean items may share one line"])
+            for i in stood13[:8]:
+                js13(["set", i, "value", "high", "--note", "judged"])
+            fz = js13(["report", "freeze"])[1]
+            ftxt = txt13(["report", "freeze"])
+            expect("findings that stood at the base and changed, ten or fewer, are a row each, with finding_groups under --json",
+                   all(f"| `{i}` | Stood {n} |" in ftxt for n, i in enumerate(stood13[:8])) and "findings |" not in ftxt and "freeze --all`" not in ftxt
+                   and fz["finding_groups"] == [{"kind": "value changed", "count": 8, "ids": stood13[:8]}])
+            for i in stood13[8:10]:
+                js13(["set", i, "value", "high", "--note", "judged"])
+            ftxt = txt13(["report", "freeze"])
+            expect("exactly ten findings that stood at the base and changed are a row each, none grouped",
+                   all(f"| `{i}` |" in ftxt for i in stood13[:10]) and "findings |" not in ftxt and "freeze --all`" not in ftxt)
+            js13(["set", stood13[10], "value", "high", "--note", "judged"])
+            ftxt = txt13(["report", "freeze"])
+            expect("the eleventh is the first to group them, a row a kind and no row of a finding that stood",
+                   "| 11 findings | value changed | standing → standing |  |" in ftxt and not any(f"| `{i}` |" in ftxt for i in stood13[:11]))
+            for n, i in enumerate(stood13[8:11]):
+                js13(["set", i, "value", "high", "--note", "judged"])
+                js13(["set", i, "title", f"Stood again {n}", "--note", "reworded"])
+            js13(["remove", stood13[11], "--reason", "no longer wanted"])
+            fz = js13(["report", "freeze"])[1]
+            ftxt = txt13(["report", "freeze"])
+            expect("more than ten of them are one row a kind of change, the card's cell `N findings`, the clause empty, a line saying --all lists each",
+                   "| 11 findings | value changed | standing → standing |  |" in ftxt and "| 3 findings | title or summary changed | standing → standing |  |" in ftxt
+                   and "| 1 finding | removed | → removed |  |" in ftxt and "`flow report freeze --all` lists each." in ftxt
+                   and not any(f"| `{i}` |" in ftxt for i in stood13) and f"| `{fin}` |" in ftxt and f"| `{fin2}` |" in ftxt)
+            expect("under --json the rows are all there and finding_groups carries the kinds with counts and ids",
+                   set(stood13) <= {x["id"] for x in fz["cards"]}
+                   and {g["kind"]: (g["count"], g["ids"]) for g in fz["finding_groups"]} == {
+                       "title or summary changed": (3, stood13[8:11]), "value changed": (11, stood13[:11]), "removed": (1, [stood13[11]])})
+            allt = txt13(["report", "freeze", "--all"])
+            expect("--all prints every finding's row and no grouped one",
+                   all(f"| `{i}` |" in allt for i in stood13) and "findings |" not in allt and "finding |" not in allt and "lists each" not in allt)
+
+            class Fields(dict):
+                __getitem__ = dict.get
+            base_f = Fields(evidence=["a"], exception=None, crosscheck=None, title="T", summary="S", value=None, state="standing")
+            kind = lambda **kw: finding_changes(base_f, Fields({**base_f, **kw}))
+            expect("each kind of change of a finding is computed from its fields at the base and now, one finding under each that applies, `other` for none named",
+                   kind(evidence=["b"]) == ["evidence changed"] and kind(exception="x") == ["exception set"]
+                   and finding_changes(Fields({**base_f, "exception": "x"}), base_f) == ["exception removed"] and kind(crosscheck={"by": "w"}) == ["crosscheck written"]
+                   and finding_changes(Fields({**base_f, "crosscheck": {"by": "w"}}), base_f) == ["crosscheck cleared"]
+                   and kind(summary="S2", value="high") == ["title or summary changed", "value changed"]
+                   and kind(evidence=["b"], crosscheck={"by": "w"}, state="removed") == ["evidence changed", "crosscheck written", "removed"]
+                   and kind(tags=["x"]) == ["other"] and finding_changes(base_f, None) == ["removed"])
+
             expect("the freeze's text says which commit it compares with, so a run after the commit is not read as a freeze with no change",
                    f"Compared with `{base13[:7]}`, the commit of the log's entry of {d_old}." in ftxt)
             # whatsnext: HEAD is the base, so the session's changes are uncommitted
@@ -11378,6 +11619,10 @@ def build_parser():
                    help="many swaps in one run, alone: FILE (`-` for the standard input) holds one JSON object a line, "
                         "{\"id\": \"finding-0012\", \"old\": \"form:target\", \"new\": \"form:target\"}, each checked as --replace checks it; "
                         "one bad row refuses the run")
+    p.add_argument("--retire-from", dest="retire_from", metavar="FILE",
+                   help="many retires in one run, alone: FILE (`-` for the standard input) holds one JSON object a line, "
+                        "{\"id\": \"finding-0012\", \"old\": \"form:target\", \"reason\": \"why\"}, each checked as --retire --reason checks it, "
+                        "a row that would leave a finding no evidence refused; one bad row refuses the run")
     p.add_argument("--move", nargs=2, action="append", metavar=("OLD", "NEW"),
                    help="a path's move, alone, OLD and NEW each form:path with no `#`: in every standing finding, each item under OLD, by whole "
                         "path components, is swapped for the same item under NEW; repeatable, the longest OLD winning and the pairs applied at once; "
@@ -11484,6 +11729,8 @@ def build_parser():
     p = sp.add_parser("report", help="the frame of the report of `whatsnext` or `freeze`: the tables and statuses the script computes, a marked place for each line that is the agent's")
     p.add_argument("which", choices=("whatsnext", "freeze"), help="the report")
     p.add_argument("--since", metavar="REV", help="the base revision to compare the records with: HEAD for whatsnext, the commit of the log's newest committed entry for the freeze")
+    p.add_argument("--all", action="store_true", help="freeze: a row of its own for every finding that stood at the base and changed, where there are more than "
+                   f"{FINDINGS_ROWS} and they are otherwise one row a kind of change; under --json the rows are always all there")
     p.add_argument("--top", type=int, default=REPORT_TOP, help="whatsnext: the cards `Next by rank` lists (five where not given)")
     p = sp.add_parser("artifacts", help="every repository path a record refers to, with the records naming it")
     p.add_argument("--uncited", metavar="PATH", help="instead, the places of one Markdown document (headings, numbered statements, table rows) that no finding's evidence anchors to")
@@ -11976,12 +12223,13 @@ def dispatch(cfg, argv, today=None, as_json=False, quiet=False):
         if a.from_file is None and (a.id is None or a.field is None or a.value is None):
             a.set_parser.error("set takes ID FIELD VALUE, or --from FILE for many")
     if a.cmd == "evidence":  # a FINDING's items, --replace or --retire, or one of the forms for many, alone
-        many = sum(v is not None for v in (a.from_file, a.replace_from, a.move, a.move_from))
+        many = sum(v is not None for v in (a.from_file, a.replace_from, a.retire_from, a.move, a.move_from))
         if many and (many > 1 or a.finding or a.evidence or a.replace is not None or a.retire is not None or a.reason is not None):
-            a.evidence_parser.error("evidence takes FINDING ITEM…, --replace, --retire, or one of --from, --replace-from, --move and --move-from "
-                                    "alone, not together")
+            a.evidence_parser.error("evidence takes FINDING ITEM…, --replace, --retire, or one of --from, --replace-from, --retire-from, --move and "
+                                    "--move-from alone, not together")
         if not many and a.finding is None:
-            a.evidence_parser.error("evidence takes FINDING ITEM…, or for many --from FILE, --replace-from FILE, --move OLD NEW or --move-from FILE")
+            a.evidence_parser.error("evidence takes FINDING ITEM…, or for many --from FILE, --replace-from FILE, --retire-from FILE, --move OLD NEW "
+                                    "or --move-from FILE")
     writes = a.cmd in TRANSITIONS or a.cmd == "log" or (a.cmd == "index" and not a.print_ and not a.check) or (a.cmd == "reflow" and a.write)
     with project_lock(cfg, cfg.research, "flow") if writes else contextlib.nullcontext():
         return _dispatch(cfg, a, today, as_json, quiet)
@@ -12025,10 +12273,10 @@ def _dispatch(cfg, a, today, as_json, quiet):
             say_cleared(out, recs, emit, {r.id for r in res["changed"]})
             if res["refused"]:
                 out["ok"] = False
-        elif a.cmd == "evidence" and a.finding is None:  # many findings in one run: --from, --replace-from, --move, --move-from
+        elif a.cmd == "evidence" and a.finding is None:  # many findings in one run: --from, --replace-from, --retire-from, --move, --move-from
             moving = a.move is not None or a.move_from is not None
             keys = {"replaced": 0, "unchecked": 0, "unmatched": [], "refused": []} if moving else \
-                {"written": 0, "added" if a.from_file is not None else "replaced": 0, "refused": []}
+                {"written": 0, "added" if a.from_file is not None else "retired" if a.retire_from is not None else "replaced": 0, "refused": []}
             out.update(keys)  # on every path, a refusal of the whole file's too
             _JOURNAL.clear()
             _LIFTED.clear()
@@ -12036,6 +12284,7 @@ def _dispatch(cfg, a, today, as_json, quiet):
             try:
                 res = batch_move(cfg, recs, a.move, a.move_from, today) if moving \
                     else batch_evidence(cfg, recs, a.from_file, today) if a.from_file is not None \
+                    else batch_retire(cfg, recs, a.retire_from, today) if a.retire_from is not None \
                     else batch_replace(cfg, recs, a.replace_from, today)
                 if not res["refused"]:  # inside the run, so an index that cannot be written undoes it; a swap of nothing leaves it alone
                     out["index"] = refresh_index(cfg, recs) if res["changed"] or a.from_file is not None else None
@@ -12049,7 +12298,8 @@ def _dispatch(cfg, a, today, as_json, quiet):
             out["exceptions_removed"] = [{"id": i, "exception": e} for i, e in _LIFTED] if not res["refused"] else []
             if res["refused"]:
                 out["ok"] = False
-            run = next((f"{flag} {source}" for flag, source in (("--from", a.from_file), ("--replace-from", a.replace_from), ("--move-from", a.move_from))
+            run = next((f"{flag} {source}" for flag, source in (("--from", a.from_file), ("--replace-from", a.replace_from), ("--retire-from", a.retire_from),
+                                                 ("--move-from", a.move_from))
                         if source is not None), "--move")
             refreshed = f"; index refreshed: {out['index']}" if out.get("index") else ""
             if res["refused"]:
@@ -12061,7 +12311,8 @@ def _dispatch(cfg, a, today, as_json, quiet):
             elif moving:
                 emit(f"flow evidence {run}: {res['replaced']} item(s) swapped in {len(res['changed'])} finding(s){refreshed}")
             else:
-                done = f"{res['added']} item(s) added to" if a.from_file is not None else f"{res['replaced']} item(s) replaced in"
+                done = f"{res['added']} item(s) added to" if a.from_file is not None else f"{res['retired']} item(s) retired from" \
+                    if a.retire_from is not None else f"{res['replaced']} item(s) replaced in"
                 emit(f"flow evidence {run}: {res['written']} row(s) written, 0 refused; {done} {len(res['changed'])} record(s){refreshed}")
                 for r in res["changed"]:
                     emit(f"changed {r.id} ({changed_words(cfg, recs, r, today)}; {rel(cfg, r.path)}){dash_title(recs, r.id)}")
