@@ -151,7 +151,7 @@ def main():
             except (ValueError, KeyError):
                 return False
             return o == {"hookEventName": "PreToolUse", "permissionDecision": "deny",
-                         "permissionDecisionReason": "load the `flow` skill (research:flow), then run this again"}
+                         "permissionDecisionReason": "nothing of this command ran, the other commands chained with the flow command among them: load the `flow` skill (research:flow), then run it again"}
         flow_cmd = 'python3 "${CLAUDE_PLUGIN_ROOT}/skills/flow/scripts/flow.py" state'
         check("a flow command with the skill not loaded is denied, once, with the way out",
               denied(bash("s1", flow_cmd)[1]) and bash("s1", flow_cmd) == (0, "") and bash("s1", "flow check") == (0, ""))
