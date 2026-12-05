@@ -57,7 +57,8 @@ no --summary, a goal and a direction may have none:
   flow impossible Q --by F       question(open) -> impossible, F the finding that shows it
   flow wrong Q --reason R        question(open) -> wrong
   flow reopen ID --reason R      a closed question, or a consumed idea -> open, a dated note keeping what it was
-  flow remove ID --reason R      idea(open) | question(open) | task(open, never started) | finding(standing) -> removed
+  flow remove ID --reason R      idea(open) | question(open) | task(open, never started) | finding(standing) -> removed;
+                                 a finding that answered a question prints it and `flow reopen`, the check failing it (V25)
   flow consume IDEA              an open idea whose consumed_by lists a card -> consumed: fully processed
   flow reach G --reason R  |  flow giveup G --reason R  |  flow drop D --reason R
   flow evidence F FORM:TARGET... evidence added to a standing finding: its trust raised
@@ -336,6 +337,12 @@ def find_resolver(root, here=None):
 
 
 class Config:
+    @property
+    def machine_checked(self):
+        """The forms a command resolves in this project: `formal` only where its resolver is bound or found and not switched off
+        (`formal = []`, or no formal.toml and no plugin), another form where one is bound; what `--crosscheck owed` counts as machine-checked."""
+        return tuple(f for f, (c, _) in self.resolvers.items() if c)
+
     def __init__(self, root, bare=False):
         """The bindings of the project at `root`; `bare`, the defaults alone where no flow.toml stands there,
         for the commands that read prose and no record (`flow reflow`)."""
@@ -2097,6 +2104,8 @@ def validate(cfg, recs, today):
                                   f"(`flow finding … --ref TASK`, then `flow answer`), or the question reads as removed")
             elif by is not None:
                 bad("V18", r, f"answered_by on a question that is {r['state']}")
+            if r["state"] == "answered" and isinstance(by, str) and by in recs and recs[by].type == "finding" and recs[by]["state"] == "removed":
+                bad("V25", r, f"answered by {by}, a finding that was removed: {reopen_command(r.id)}, or answer it again with a finding that stands")
             if unread_after_tasks(recs, tasks_of, r):
                 warnings.append(f"{r.id}: its tasks are all closed and it was not read since: answer it, mint a task "
                                 f"(`flow task TITLE --summary S --ref {r.id}`), park it, or `flow checked {r.id}`")
@@ -3225,6 +3234,14 @@ def cmd_consume(cfg, recs, a, today):
     return [], [i]
 
 
+_ORPHANED = []  # the answered questions a removed finding leaves, said in the command's output
+
+
+def reopen_command(id_):
+    """The command that opens a question again, its reason to be written by the session."""
+    return f'`flow reopen {id_} --reason "REASON"`'
+
+
 def cmd_remove(cfg, recs, a, today):
     r = get(recs, a.id)
     if r.type == "task":
@@ -3240,6 +3257,7 @@ def cmd_remove(cfg, recs, a, today):
             raise Refused(f"{r.id} is {r['state']} already")
         r.fm.update({"state": "removed", "closed": {"date": today, "reason": a.reason}})
         save(cfg, r)
+        _ORPHANED.extend(sorted(q.id for q in recs.values() if q.type == "question" and q["state"] == "answered" and q["answered_by"] == r.id))
         return [], [r]
     if r.type not in ("idea", "question"):
         raise Refused(f"{r.id} is {kind_word(r.type)}: remove takes an open idea, an open question, an open task never started or a standing finding")
@@ -3978,7 +3996,7 @@ def cmd_find(cfg, recs, a, today):
         if a.exception and (r.type != "finding" or r["exception"] is None):
             continue
         if a.crosscheck and (r.type != "finding" or r["state"] != "standing" or r["crosscheck"] is not None
-                             or (a.crosscheck == "owed" and set(forms_of(r)) & set(cfg.resolved))):
+                             or (a.crosscheck == "owed" and set(forms_of(r)) & set(cfg.machine_checked))):
             continue
         if a.tag and a.tag not in (r["tags"] or []):
             continue
@@ -5414,14 +5432,35 @@ def id_runs(ids):
     return out + sorted(loose)
 
 
-def doctor_entry(fixed, changed, written, today):
-    """The log entry `flow doctor --fix` adds where it wrote an edit: each class with the records it was written on,
-    named in the form `flow state --check` and `flow touched --unnamed` read, the ids in ranges where they run."""
+def top_state(log):
+    """The State paragraph of the log's top entry, its lines verbatim, or None where the log has no entry or the entry
+    opens with none."""
+    ls = log.read_text(encoding="utf-8").split("\n")
+    entries = log_entries(ls)
+    if not entries:
+        return None
+    body = entry_lines(ls, entries[0][0] + 1, entries[0][1])
+    while body and not body[0].strip():
+        body.pop(0)
+    para = []
+    for l in body:
+        if not l.strip():
+            break
+        para.append(l)
+    return para if para and STATE_LABEL.match(para[0]) else None
+
+
+def doctor_entry(fixed, changed, written, today, state=None):
+    """The log entry `flow doctor --fix` adds where it wrote an edit: the previous entry's State paragraph carried forward
+    unchanged (the one a cold session trusts, which a mechanical edit does not move), a line of its own saying what it fixed,
+    then each class with the records it was written on, named in the form `flow state --check` and `flow touched --unnamed`
+    read, the ids in ranges where they run."""
     edits = f"{sum(fixed.values())} mechanical edit{'' if sum(fixed.values()) == 1 else 's'} in {len(changed)} record{'' if len(changed) == 1 else 's'}"
     rows = [f"- `{cls}`, {DOCTOR_CLASSES[cls]}: {', '.join(id_runs(written[cls]))}" for cls in sorted(fixed)]
-    return [f"## {today} — flow doctor --fix wrote {edits}", "",
-            f"**State.** `flow doctor --fix` wrote {edits} and nothing else; the state of the work is as the entry below this one says.", "",
-            "The edits by class, each with the records it was written on:", ""] + rows
+    own = f"`flow doctor --fix` wrote {edits} and nothing else."
+    head = (state + ["", own + " The State paragraph above is the previous entry's, carried forward unchanged."] if state
+            else [f"**State.** {own} The log held no State paragraph to carry forward."])
+    return [f"## {today} — flow doctor --fix wrote {edits}", ""] + head + ["", "The edits by class, each with the records it was written on:", ""] + rows
 
 
 def cmd_log_archive(cfg, a, today):
@@ -7517,12 +7556,12 @@ def _selftest():
         ft = next(i for i, r in load_all(cfg).items() if r["title"] == "A finding closed by to — the answer")
         expect("a finding minted --answers Q prints the closing as `closed ID (answered) — Title` and, under it, `by ID — Title` of the finding it minted, each title the end of its line",
                f"closed {qt} (answered) — Does a title with to, closed or a — dash end its line?\n  by {ft} — A finding closed by to — the answer\n" in txt)
-        # a finding found false: removed, its card kept, the notice naming what rests on it; the check says nothing afterwards
+        # a finding found false: removed, its card kept, the notice naming what rests on it; the check fails the question it answered (V25)
         ff = new(["finding", "a claim found false", "--evidence", "stated:papers/alpha.md#Theorem 2.1"])
         run(["reopen", q8, "--reason", "a second look"])
         run(["answer", q8, "--by", ff])
         f2 = new(["finding", "the corrected claim", "--evidence", "stated:papers/alpha.md#FV-1", "--ref", ff])
-        p = run(["remove", ff, "--reason", "a counterexample"])
+        p = removed_out = run(["remove", ff, "--reason", "a counterexample"])
         recs = load_all(cfg)
         expect("a finding found false is removed, with its dated reason, and the notice names the question it answered and the finding that replaces it",
                recs[ff]["state"] == "removed" and recs[ff]["closed"] == {"date": today, "reason": "a counterexample"}
@@ -7535,10 +7574,20 @@ def _selftest():
                ff in ids(["find", "--state", "removed"]) and ff not in ids(["find", "--type", "finding"]))
         run(["index"])
         idx = cfg.index.read_text(encoding="utf-8")
-        p = run(["check"])
-        expect("a removed finding is in no list and no count of the index, and the check says nothing of the question it answered",
-               f"`{ff}`" not in idx and not p["problems"] and load_all(cfg)[q8]["answered_by"] == ff)
+        expect("a finding removed that answers a question is not refused, and the output carries that question and the command that reopens it",
+               removed_out["orphaned"] == [{"id": q8, "command": f'flow reopen {q8} --reason "REASON"'}])
+        p = run(["check"], ok=False)
+        expect("a removed finding is in no list and no count of the index, and the check fails (V25) the question it answered, naming the command that reopens it",
+               f"`{ff}`" not in idx and [x["code"] for x in p["problems"]] == ["V25"] and p["problems"][0]["id"] == q8
+               and f'`flow reopen {q8} --reason "REASON"`' in p["problems"][0]["msg"] and load_all(cfg)[q8]["answered_by"] == ff)
         run(["reopen", q8, "--reason", "its answer was removed"])
+        p = run(["check"])
+        expect("a question reopened is no problem of the check", not p["problems"])
+        run(["answer", q8, "--by", f2])
+        txt = text_of(cfg, ["remove", f2, "--reason", "a second counterexample"])
+        expect("remove prints the question it leaves answered by the removed finding, and the command that reopens it",
+               f'{q8} was answered by {f2} and now fails `flow check`: `flow reopen {q8} --reason "REASON"`' in txt)
+        run(["reopen", q8, "--reason", "its answer was removed again"])
         run(["remove", ta, "--reason", "done with"])
         run(["remove", tb, "--reason", "done with"])
         run(["index"])
@@ -7661,6 +7710,13 @@ def _selftest():
         plant("a question serving an idea", "V2", lambda R: raw_edit(R, q3, lambda fm: fm.update(serves=[i2])))
         plant("a question's serves as one value", "V2", lambda R: raw_edit(R, q3, lambda fm: fm.update(serves=g2)))
         plant("a question answered by a goal", "V2", lambda R: raw_edit(R, q, lambda fm: fm.update(answered_by=g)))
+        plant("a question answered by a removed finding", "V25", lambda R: (
+            raw_edit(R, f, lambda fm: fm.update(state="removed", closed={"date": today, "reason": "x"})),
+            raw_edit(R, q, lambda fm: fm.update(state="answered", answered_by=f))))
+        pr = plant("an open question naming a removed finding as its answer", "V18", lambda R: (
+            raw_edit(R, f, lambda fm: fm.update(state="removed", closed={"date": today, "reason": "x"})),
+            raw_edit(R, q3, lambda fm: fm.update(answered_by=f))))
+        expect("V25 is for the state `answered` alone: an open question naming a removed finding is V18 and no V25", not any(p["code"] == "V25" for p in pr))
         plant("duplicate rank", "V14", lambda R: raw_edit(R, q8, lambda fm: fm.update(rank=1)))
         plant("rank on a closed question", "V14", lambda R: raw_edit(R, q5, lambda fm: fm.update(rank=4)))
         plant("stale index", "V11", lambda R: cfg.index.write_text(cfg.index.read_text() + "x\n"))
@@ -8867,6 +8923,13 @@ def _selftest():
                    and pl["log"] == rel(cfg, cfg.log) and cfg.log.read_text(encoding="utf-8").count("— flow doctor --fix wrote") == 1
                    and top.startswith("2026-10-27 — flow doctor --fix wrote ") and "\n\n**State.** " in top and "- `consumed-null`, " in top
                    and f"{wide[0]}…{wide[-1].rsplit('-', 1)[1]}" in top)
+            carried = "**State.** Four ideas are minted and nothing else is in flight."
+            expect("the doctor's entry opens with the previous entry's State paragraph unchanged, then a line of its own saying what it fixed",
+                   top.split("\n\n")[1] == carried and top.split("\n\n")[2].startswith("`flow doctor --fix` wrote 4 mechanical edits in 4 records and nothing else.")
+                   and "carried forward unchanged" in top.split("\n\n")[2])
+            txt = text_of(cfg, ["state"], day=today)
+            expect("`flow state` shows the carried State paragraph, and not a pointer to the entry below",
+                   carried in txt and "wrote 4 mechanical edits" in txt and "as the entry below this one says" not in txt)
             p = go(["state", "--check"])
             expect("after a commit the freeze check does not fail on the records the doctor changed, the entry naming them as a session's would",
                    not p["problems"] and go(["touched", "--unnamed"])["touched"] == [])
@@ -9913,6 +9976,17 @@ def _selftest():
         expect("find --crosscheck none lists the standing findings with no record, and owed those of them with no machine-checked item",
                [r["id"] for r in say(["find", "--crosscheck", "none"])[1]["records"]] == [k1, k2, k3]
                and [r["id"] for r in say(["find", "--crosscheck", "owed"])[1]["records"]] == [k1, k3])
+        k4 = say(["finding", "A proof", "--summary", "A proof.", "--evidence", "formal:Lib/Foo.lean#lemma_L"])[1]["created"][0]
+        owed = lambda: [r["id"] for r in say(["find", "--crosscheck", "owed"])[1]["records"]]
+        expect("a finding resting on `formal` is owed where no formal resolver is bound (no formal.toml at the root), the form being resolved by none",
+               c13.resolvers["formal"][0] == [] and k4 in owed())
+        c13.resolvers["formal"] = (["frm", "resolve", "--protocol"], "flow.toml's [evidence.resolvers]")
+        expect("where the formal resolver is bound and not switched off, a finding resting on `formal` is machine-checked and not owed",
+               k4 not in owed() and owed() == [k1, k3])
+        c13.resolvers["formal"] = ([], "disabled in flow.toml's [evidence.resolvers]")
+        expect("with `formal = []` it is owed again", k4 in owed())
+        c13.resolvers["formal"] = ([], "no formal.toml at the root")
+        rc, pl = say(["remove", k4, "--reason", "only here for the owed cases"])
         rc, pl = say(["crosscheck", k1, "--by", "a fresh reader"])
         expect("a crosscheck with no --body is refused, both being required", rc == 1 and "both required" in pl["problems"][0]["msg"] and "crosscheck" not in read13(k1).fm)
         rc, pl = say(["crosscheck", k1, "--body", str(body13)])
@@ -12340,6 +12414,7 @@ def _dispatch(cfg, a, today, as_json, quiet):
             _UNTAGGED.clear()
             _LIFTED.clear()
             _CLEARED.clear()
+            _ORPHANED.clear()
             before = {i: json.dumps([r.fm.get(k) for k in NOTICED], sort_keys=True, default=str) for i, r in recs.items()}
             try:
                 created, changed = TRANSITIONS[a.cmd](cfg, recs, a, today)
@@ -12408,6 +12483,9 @@ def _dispatch(cfg, a, today, as_json, quiet):
                 out["untagged"] = [{"id": i, "tag": REVIVAL_OWNER} for i in _UNTAGGED]
                 for i in _UNTAGGED:
                     emit(f"untagged {i} ({REVIVAL_OWNER} removed: the tag belongs to the parking){dash_title(recs, i)}")
+            out["orphaned"] = [{"id": i, "command": f'flow reopen {i} --reason "REASON"'} for i in _ORPHANED]
+            for i in _ORPHANED:  # a question the removed finding answered stays answered, and `flow check` fails it (V25) until it is reopened
+                emit(f"{i} was answered by {a.id} and now fails `flow check`: {reopen_command(i)}{dash_title(recs, i)}")
             out["reranked"] = [{"id": i, "from": f, "to": n} for i, f, n in _RERANKED]
             for i, f, n in _RERANKED:
                 emit(f"re-ranked {i} ({f} → {n}){dash_title(recs, i)}")
@@ -12498,7 +12576,7 @@ def _dispatch(cfg, a, today, as_json, quiet):
                     try:  # one entry a run, naming each class and its records as the freeze check reads a record named
                         if not cfg.log:
                             raise Refused("no log is bound (`[paths] log`)")
-                        insert_entry(cfg, bound_log(cfg), doctor_entry(fixed, changed, written, today), today)
+                        insert_entry(cfg, bound_log(cfg), doctor_entry(fixed, changed, written, today, top_state(bound_log(cfg))), today)
                         out["log"] = rel(cfg, cfg.log)
                         emit(f"log entry added at the top of {rel(cfg, cfg.log)}: the classes written and the records, so the freeze check reads them as named")
                     except Refused as e:  # the records are written: the session names them in its own entry

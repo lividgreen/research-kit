@@ -4,9 +4,10 @@ Each release is a tag; the version is read from the tag and the version fields `
 
 ## Unreleased
 
-**Upgrading**: a release that asks one step of a project that dropped `-layout` at v0.14.0.
+**Upgrading**: a release that asks one step of a project that dropped `-layout` at v0.14.0, and one of a project where a question was answered by a finding since removed.
 Move the plugins and the hooks' `rev` as [Install](docs/install.md#following-the-releases) says, `research` and, where the `formal` plugin is set up, `formal` to the same release, and restart.
 A project that dropped `-layout` from `text_command` at v0.14.0 runs `library check` again, the first run deriving every copy's text anew, and re-quotes the extracts that fail; the v0.14.0 run proved nothing, the kept text having stayed what the layout rendering made it.
+A project with findings runs `flow check` and, for each question it names (V25, answered by a removed finding), reopens it with `flow reopen Q --reason R`, or answers it again with a finding that stands.
 
 The `research` plugin:
 
@@ -26,6 +27,13 @@ The `research` plugin:
   Each row is checked as `--retire OLD --reason R` checks it over the items the earlier rows left, a row that would leave a finding no evidence is a bad row, and one bad row refuses the run with every bad row reported by its number, id and reason.
   It writes as `--replace-from` does: one dated note a finding naming each retired item with its reason, one markdownlint run before and one after, the whole run undone where a write or the lint fails, the index rebuilt once; the exception and the crosscheck are removed as the single retire removes them.
   Under `--json` the keys `written`, `retired`, `refused`, `changed`, `exceptions_removed` and `crosschecks_cleared`.
+- The `flow` skill's "Evidence and trust" says that the forms and the project's settings carry the level of confidence in the findings and in the project, that an evidence item is what supports a finding, that an item which only points to a record, a document or a work of the project's own is no evidence (a record goes to `references`, anything else to the body), and that a finding citing the project's own text beside its machine-checked evidence is a circular reference.
+  "Documents compiled from findings" says a table row is tied by the label closing its line, a `stated:DOC#ROW` item tying one only where the project accepts `stated`, and no tie being inferred from shared declarations.
+- The `freeze` skill's second reader takes the findings the session minted and the standing ones whose title or summary the session changed or whose evidence gained or swapped an item; a change that only retires an item or sets an exception owes no read, and the findings `flow find --crosscheck owed` lists from before the session are a backlog, read when the person asks.
+- `flow find --crosscheck owed` counts `formal` as machine-checked only where the formal resolver is bound or found and not switched off, and a form bound under `[evidence.resolvers]`: in a project with `formal = []`, a finding resting on `formal` is owed.
+- `flow check` fails a question in the state `answered` whose `answered_by` names a removed finding (V25), with the command that reopens it, where it said nothing.
+  `flow remove` of a finding that answers a question prints that question and the command, `flow reopen Q --reason R`, refuses nothing, and carries the key `orphaned` under `--json`.
+- `flow doctor --fix`'s log entry carries the previous entry's State paragraph forward unchanged and says in a line of its own what it fixed, so `flow state` shows the State a cold session trusts and not a pointer to the entry below.
 
 The `formal` plugin:
 
