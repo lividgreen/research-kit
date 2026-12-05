@@ -2367,6 +2367,49 @@ file = "build/doc.json"
                and "home" not in only[0].manifest and len(only[0].manifest["problems"]) == 1)
         code, h = respond(Site(only), "/")
         expect("with only bad entries `/` opens the components' page, which names them", code == 200 and "view `gizmo`" in h and h.count('class="bad small"') == 1)
+    # --- the formal plugin's component, mounted from its own `component.toml` where its directory stands beside this plugin's
+    fdir = Path(__file__).resolve().parents[4] / "formal" / "skills" / "land"
+    if not (fdir / "component.toml").is_file() or not (fdir / "scripts" / "formal.py").is_file():
+        print("  skip the formal component: the formal plugin does not stand beside this one (a per-skill install)")
+    else:
+        with tempfile.TemporaryDirectory() as ftmp:
+            fproj = Path(ftmp) / "proj"
+            (fproj / "scripts").mkdir(parents=True)
+            (fproj / "ws" / "Lib").mkdir(parents=True)
+            (fproj / "formal.toml").write_text('[workspace]\ndir = "ws"\n\n[manifest]\nfiles = ["scripts/decls.txt"]\n\n[packages]\nLib = "."\n')
+            (fproj / "scripts" / "decls.txt").write_text(
+                "# own roots: Lib\nmodule Lib 0\nmodule Lib.A 3\nmodule Lib.B 1\nmodule Lib.C 1\n"
+                "Lib.A Lib.A.KB\nLib.A Lib.A.kb_le\nLib.A Lib.A.«x.y»\nLib.B Lib.B.Cond\nLib.C Lib.C.KB\naxiom Lib.A Lib.A.KB\n"
+                "hypothesis Lib.A Lib.A.kb_le Lib.B.Cond\ninstance Lib.A Lib.A.kb_le DecidableEq\n"
+                "uses Lib.A Lib.A.kb_le Lib.A.KB\nuses Lib.A Lib.A.«x.y» Lib.A.kb_le\n")
+            fcomps = discover(fproj)
+            fsite = Site([c.load() for c in fcomps])
+            expect("the formal component is mounted from its `component.toml` where `formal.toml` stands, named `formal` though its skill is `land`, at /formal, in the workspace Formal",
+                   [(c.name, c.mount, c.manifest["component"], c.space) for c in fcomps] == [("formal", "/formal", "formal", "Formal")] and fsite.spaces == ["Formal"]
+                   and [n["label"] for n in fcomps[0].manifest["nav"]] == ["Modules", "Check"])
+            expect("`/` opens the formal workspace at its home", respond(fsite, "/") == (302, "/formal"))
+            code, h = respond(fsite, "/formal")
+            expect("the modules page: each module a link to its page, with its package and counts",
+                   code == 200 and 'href="/formal/m/Lib.A"' in h and "<th>package</th>" in h and "<th>axioms</th>" in h and ">Lib.C<" in h)
+            code, h = respond(fsite, "/formal?grep=c")
+            expect("the modules page passes `grep` to the command: a word of the module's name narrows", code == 200 and ">Lib.C<" in h and ">Lib.A<" not in h)
+            code, h = respond(fsite, "/formal/m/Lib.A")
+            expect("a module's page: its declarations with kind and axiom, each a link to the declaration; the dots of the module's name carried",
+                   code == 200 and 'href="/formal/d/Lib.A.kb_le"' in h and 'href="/formal/d/Lib.A.%C2%ABx.y%C2%BB"' in h and ">public<" in h and "<th>axiom</th>" in h)
+            code, h = respond(fsite, "/formal/d/Lib.A.kb_le")
+            expect("a declaration's page: its fields, the conditions and instance classes, and the `uses` section as small cards linked by the `formal:` form",
+                   code == 200 and "Lib.B.Cond" in h and "DecidableEq" in h and "<h2>Uses</h2>" in h and 'href="/formal/d/Lib.A.KB"' in h
+                   and "<h2>Used by</h2>" in h and 'href="/formal/d/Lib.A.%C2%ABx.y%C2%BB"' in h)
+            code, h = respond(fsite, "/formal/d/Lib.A.%C2%ABx.y%C2%BB")
+            expect("a name with dots inside « » and the name's own dots arrive whole, from the encoded path to the command", code == 200 and "Lib.A.«x.y»" in h and "Lib.A.kb_le" in h)
+            code, h = respond(fsite, "/formal/d/KB")
+            expect("a name several declarations carry lists each reading as a card", code == 200 and "<h2>Readings</h2>" in h and "Lib.A.KB" in h and "Lib.C.KB" in h)
+            code, h = respond(fsite, "/formal/d/Lib.A.nope")
+            expect("a name no declaration carries is a 404 with the command's words", code == 404 and "not found" in h)
+            code, h = respond(fsite, "/formal/check")
+            expect("the check page renders the verdict, the problems and the coverage", code == 200 and "<h2>Coverage</h2>" in h and "scripts/decls.txt" in h)
+            code, h = respond(fsite, "/formal/m/Lib.Nope")
+            expect("a module the manifests lack is a 404", code == 404)
     print(f"dashboard selftest: {'OK' if not failures else str(len(failures)) + ' FAILED: ' + '; '.join(failures)}")
     return 0 if not failures else 1
 

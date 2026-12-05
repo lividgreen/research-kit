@@ -1,0 +1,3 @@
+name = "formal"
+command = ["python3", "scripts/formal.py"]
+bindings = "formal.toml"

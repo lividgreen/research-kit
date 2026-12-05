@@ -31,6 +31,7 @@ The `research` plugin:
   The dashboard answers them as a component of its own, `dashboard.py --json pages` and `dashboard.py --json page PATH`, one component a workspace at `/pages` or `/pages-<workspace>`, mounted like any other.
   A command that exits non-zero, runs past 30 seconds or prints no JSON object, and a file that is absent or outside the root, show as the page's problem; a bad entry is named by `dashboard --list` and on the components' page, with the other pages served, and `--list` shows every page with its command or file.
   A manifest may carry `problems`, a list of sentences for the components' page.
+- The `formal` plugin's component is mounted where its plugin stands beside this one and `formal.toml` is at the project root: a workspace `Formal` with the modules, a module's declarations, a declaration and the check, a `formal:Path.lean#name` in a page linking to the declaration.
 - `[evidence] offered`, an optional list in `flow.toml`, holds the forms put to the person; `flow init` writes it with the forms it writes in `forms`, `flow check` fails an entry that is no form the flow knows (V6, no record named), and nothing else reads it but `flow forms`.
   `flow doctor` notes its absence as it notes any key the current init writes.
 - `flow forms` is a read that writes no record: one line a form, the forms the flow knows first and then any other form an item of a standing finding carries, with whether it is in `forms`, whether it is in `offered`, how many standing findings carry an item of it, how many of those would keep an item of another accepted form were its items gone, and how many would be left with none.
@@ -44,6 +45,7 @@ The `research` plugin:
 The `formal` plugin:
 
 - `formal probe`'s pins step closes as the research setup's does: with the restart where a plugin or the marketplace moves, and with "read the pins again" where the hooks alone change.
+- `formal modules [MODULE] [--grep WORDS]` and `formal decl NAME` print the manifests' modules and one declaration (its kind, axiom flag, named conditions, instance classes, what it uses and what uses it), and `formal check --json` prints `problems`, `warnings` and `coverage`; `formal --json pages` answers the page manifest of the formal component the dashboard mounts, with a `component.toml` in the `land` skill.
 
 ## v0.14.1 — 2026-12-05
 

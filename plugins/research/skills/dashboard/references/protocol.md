@@ -173,6 +173,8 @@ command = ["python3", "scripts/flow.py"]   # relative to this directory; python3
 bindings = "flow.toml"                     # the file whose presence at the project root mounts the component
 ```
 
+An optional `name = "formal"` names the component where the skill directory's name is not the name a person reads (`dashboard --list` prints it).
+
 A project may instead list components in `dashboard.toml` at its root:
 
 ```toml

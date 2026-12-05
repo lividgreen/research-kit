@@ -13,7 +13,11 @@ must not carry, and the words a handoff must not carry.
     formal probe [--json]                  what the prover side's setup has and lacks; writes nothing
     formal init [--workspace DIR] [--force]
                                            write formal.toml with every binding explained
-    formal check                           the manifests parse and are the tree's, the bindings resolve
+    formal check [--json]                  the manifests parse and are the tree's, the bindings resolve; --json: ok, problems, warnings, coverage
+    formal modules [MODULE] [--grep WORDS] [--json]
+                                           each module of the manifests with its package and declaration counts; MODULE: its declarations
+    formal decl NAME [--json]              a declaration: kind, axiom, named conditions, instance classes, what it uses and what uses it
+    formal pages                           the page manifest the research dashboard mounts the component by (JSON)
     formal rows [--json]                   every row of the manifests with its kind and fields; the one read of them outside the plugin
     formal resolve [--public] [--json] TARGET...
                                            each target (Path.lean#name, Path.lean, or a name) is a declaration or module of the manifests;
@@ -573,6 +577,186 @@ def do_resolve(root, a):
         print(f"{t}: {why}")
     print(f"formal resolve: {len(failed)} of {len(targets)} target(s) do not resolve" if failed else f"formal resolve: {len(targets)} target(s) resolve")
     return 1 if failed else 0
+
+
+# --- the manifests as pages: `formal pages`, `modules`, `decl` --------------------------------
+
+PAGES_PROTOCOL = 1
+KIND_WORDS = {"decl": "public", "private": "private", "field": "field"}
+# `formal:PATH#NAME` in a page's text, as a `formal` evidence item is written: a link to the declaration
+EVIDENCE_LINK = r"\bformal:([A-Za-z0-9_/]+\.lean)#((?:«[^»]*»|[\w'!?]|\.(?=[\w'!?«]))+)"
+
+
+def pages_manifest():
+    """The manifest the dashboard mounts the formal component by (the research plugin's `dashboard` protocol): the four
+    routes, each a read of the manifests that writes nothing."""
+    return {
+        "component": "formal", "protocol": PAGES_PROTOCOL, "title": "Formal", "workspace": "Formal", "mount": "/formal", "home": "/formal",
+        "nav": [{"label": "Modules", "path": "/formal"}, {"label": "Check", "path": "/formal/check"}],
+        "links": [{"pattern": EVIDENCE_LINK, "path": "/formal/d/{2}"}],
+        "routes": [
+            {"path": "/formal", "view": "list", "run": ["modules"], "params": ["grep"],
+             "columns": ["module", "package", "declarations", "public", "private", "axioms"],
+             "link": {"column": "module", "path": "/formal/m/{module}"}, "title": "Modules",
+             "note": "The manifests as the build wrote them; grep narrows by a word of a module's name."},
+            {"path": "/formal/check", "view": "check", "run": ["check"], "title": "Check"},
+            {"path": "/formal/m/{module}", "view": "list", "run": ["modules", "{module}"], "columns": ["name", "kind", "axiom"],
+             "link": {"column": "name", "path": "/formal/d/{name}"}, "title": "{module}"},
+            {"path": "/formal/d/{name}", "view": "record", "run": ["decl", "{name}"], "title": "{name}", "heading": "name",
+             "fields": "records.0", "hide": ["name"],
+             "sections": [{"field": "candidates", "title": "Readings", "as": "refs"},
+                          {"field": "uses", "title": "Uses", "as": "refs"},
+                          {"field": "used_by", "title": "Used by", "as": "refs"}]},
+        ],
+    }
+
+
+def declaration_records(cfg, rs=None):
+    """Every declaration of the manifests in their order, as the dictionaries the pages read: `name`, `module`, `file` (the
+    module's source file from the project root), `kind` (public, private or field), `axiom`, and the `conditions` and
+    `instances` its `hypothesis` and `instance` rows name."""
+    rs = list(rows(cfg)) if rs is None else rs
+    axioms = {(r.module, r.name) for r in rs if r.kind == "axiom"}
+    conds, insts = defaultdict(list), defaultdict(list)
+    for r in rs:
+        if r.kind in ("hypothesis", "instance"):
+            into = conds if r.kind == "hypothesis" else insts
+            if r.extra not in into[(r.module, r.name)]:
+                into[(r.module, r.name)].append(r.extra)
+    return [{"name": r.name, "module": r.module, "file": Path(os.path.relpath(module_path(cfg, r.module), cfg.root)).as_posix(),
+             "kind": KIND_WORDS[r.kind], "axiom": (r.module, r.name) in axioms,
+             "conditions": conds[(r.module, r.name)], "instances": insts[(r.module, r.name)]}
+            for r in rs if r.kind in KIND_WORDS]
+
+
+def module_records(cfg, grep=None):
+    """A record for each module of the manifests, in their order: `module`, `package` (its root), the `declarations` its row
+    counts, and how many rows are `public`, `private` and `axioms` there; `grep` keeps the modules whose name holds each of
+    its words, in any case."""
+    rs = list(rows(cfg))
+    out = {}
+    for r in rs:
+        if r.kind == "module":
+            out.setdefault(r.module, {"module": r.module, "package": r.module.split(".")[0], "declarations": 0, "public": 0, "private": 0, "axioms": 0})
+            out[r.module]["declarations"] += r.extra
+    for r in rs:
+        key = {"decl": "public", "private": "private", "axiom": "axioms"}.get(r.kind)
+        if key:
+            out.setdefault(r.module, {"module": r.module, "package": r.module.split(".")[0], "declarations": 0, "public": 0, "private": 0, "axioms": 0})
+            out[r.module][key] += 1
+    words = (grep or "").lower().split()
+    return [m for m in out.values() if all(w in m["module"].lower() for w in words)]
+
+
+def declaration_item(decl):
+    """A `refs` item for a declaration: its `formal:` evidence form (`formal resolve`'s target: the module's path, `/` for `.`)
+    as the id, so the dashboard links it and a finding's evidence item is the same string, its name as the title."""
+    return {"id": f"formal:{decl['module'].replace('.', '/')}.lean#{decl['name']}", "title": decl["name"], "type": "declaration"}
+
+
+def decl_answer(cfg, name):
+    """What `formal decl NAME` answers: the declaration `name` is (the one or more declarations of that full name, else every
+    declaration the name could mean as `formal resolve` reads it), as `records` with `uses` and `used_by` from the `uses` rows.
+    A name more than one declaration carries answers as `formal resolve --json` does, its `target` and the `readings` (every
+    declaration the name could mean, sorted), and `candidates`, a `refs` item for each the page links; a name none carries
+    answers `ok` false."""
+    rs = list(rows(cfg))
+    decls = declaration_records(cfg, rs)
+    hits = [d for d in decls if d["name"] == name]
+    if not hits:
+        want = set(target_readings(name_index(rs), name))
+        hits = [d for d in decls if d["name"] in want]
+    if not hits:
+        return {"ok": False, "problems": [{"msg": f"declaration `{name}` not found: it is not in the manifest"}]}
+    first = {}
+    for d in decls:
+        first.setdefault(d["name"], d)
+    if len(hits) > 1:
+        readings = target_readings(name_index(rs), name)
+        names = set(readings) | {d["name"] for d in hits}
+        return {"ok": True, "ambiguous": True, "target": name, "readings": sorted(names), "records": [{"name": name}],
+                "candidates": [declaration_item(d) for d in decls if d["name"] in names], "uses": [], "used_by": []}
+    d = hits[0]
+    uses, used_by = [], []
+    for r in rs:
+        if r.kind != "uses":
+            continue
+        if (r.module, r.name) == (d["module"], d["name"]) and r.extra in first:
+            uses.append(declaration_item(first[r.extra]))
+        elif (r.module, r.name) == (d["module"], d["name"]):
+            uses.append({"id": r.extra, "title": "not a declaration of the manifests", "type": "declaration"})
+        if r.extra == d["name"] and r.name in first:
+            who = next((x for x in decls if (x["module"], x["name"]) == (r.module, r.name)), first[r.name])
+            used_by.append(declaration_item(who))
+    dedupe = lambda items: list({i["id"]: i for i in items}.values())
+    return {"ok": True, "ambiguous": False, "records": [d], "uses": dedupe(uses), "used_by": dedupe(used_by)}
+
+
+def pages_failure(as_json, msg, code):
+    """A refusal of the pages' commands: the reason as a problem under `--json`, else a line; the exit code given."""
+    print(json.dumps({"ok": False, "problems": [{"msg": msg}]}, ensure_ascii=False) if as_json else msg)
+    return code
+
+
+def do_modules(cfg, module, grep, as_json):
+    """`formal modules [--grep WORDS]`: the module records; `formal modules MODULE`: its declarations.  Exit 0; 1 for a module
+    the manifests lack or a row matching no kind; 2 where a manifest is missing."""
+    gone = missing_manifest(cfg)
+    if gone:
+        return pages_failure(as_json, f"COULD NOT CHECK: {gone}", 2)
+    try:
+        if module:
+            decls = [d for d in declaration_records(cfg) if d["module"] == module]
+            known = any(m["module"] == module for m in module_records(cfg))
+            if not known:
+                return pages_failure(as_json, f"module {module} not found: it is not in the manifest", 1)
+            recs = [{"name": d["name"], "kind": d["kind"], "axiom": d["axiom"], "module": d["module"], "file": d["file"]} for d in decls]
+        else:
+            recs = module_records(cfg, grep)
+    except ManifestError as e:
+        return pages_failure(as_json, f"formal modules: {e}", 1)
+    if as_json:
+        print(json.dumps({"ok": True, "records": recs, "total": len(recs)}, ensure_ascii=False, indent=1))
+        return 0
+    if module:
+        for d in recs:
+            print(f"{d['kind']:<8} {d['name']}" + ("  (axiom)" if d["axiom"] else ""))
+        print(f"formal modules: {len(recs)} declaration(s) in {module}")
+    else:
+        for m in recs:
+            print(f"{m['module']}  package {m['package']}: {m['declarations']} declaration(s), {m['public']} public, "
+                  f"{m['private']} private, {m['axioms']} axiom(s)")
+        print(f"formal modules: {len(recs)} module(s)" + (f" matching {grep!r}" if grep else ""))
+    return 0
+
+
+def do_decl(cfg, name, as_json):
+    """`formal decl NAME`: the declaration, its named conditions and instance classes, what it uses and what uses it.  Exit 0;
+    1 for a name no declaration carries or a row matching no kind; 2 where a manifest is missing."""
+    gone = missing_manifest(cfg)
+    if gone:
+        return pages_failure(as_json, f"COULD NOT CHECK: {gone}", 2)
+    try:
+        ans = decl_answer(cfg, name)
+    except ManifestError as e:
+        return pages_failure(as_json, f"formal decl: {e}", 1)
+    if as_json:
+        print(json.dumps(ans, ensure_ascii=False, indent=1))
+        return 0 if ans["ok"] else 1
+    if not ans["ok"]:
+        print(f"formal decl: {ans['problems'][0]['msg']}")
+        return 1
+    if ans["ambiguous"]:
+        print(f"{name} is carried by {len(ans['candidates'])} declarations:")
+        for i in ans["candidates"]:
+            print(f"  {i['title']}  ({i['id']})")
+        return 0
+    d = ans["records"][0]
+    print(f"{d['name']}\n  module {d['module']}\n  file {d['file']}\n  kind {d['kind']}\n  axiom {'yes' if d['axiom'] else 'no'}")
+    print(f"  named conditions: {', '.join(d['conditions']) or 'none'}\n  instance classes: {', '.join(d['instances']) or 'none'}")
+    for key, label in (("uses", "uses"), ("used_by", "used by")):
+        print(f"  {label}: {', '.join(i['title'] if i['id'].startswith('formal:') else i['id'] for i in ans[key]) or 'none'}")
+    return 0
 
 
 # --- the handoff check --------------------------------------------------------------------
@@ -2100,7 +2284,9 @@ def do_witnesses(cfg, base):
 
 # --- check and init -------------------------------------------------------------------------
 
-def do_check(cfg):
+def do_check(cfg, as_json=False):
+    """The check's lines and exit code, 1 where a problem was found; `as_json` prints one JSON document in their place:
+    `ok`, the `problems` (each a `msg`), `warnings` (the check has none) and `coverage`, what the closing line counts."""
     problems = []
     if not cfg.workspace.is_dir():
         problems.append(f"workspace {cfg.workspace_name}/ is not a directory")
@@ -2122,12 +2308,20 @@ def do_check(cfg):
         read = None
     if read is not None and cfg.packages:
         problems += structure_problems(cfg, read)
+    kinds = ", ".join(f"{k} {v}" for k, v in sorted(counts.items())) or "no rows"
+    manifests = ", ".join(str(m.relative_to(cfg.root)) for m in cfg.manifests)
+    packages = ", ".join(cfg.packages) or "NONE BOUND"
+    tree = "read for its modules and imports" + ("" if cfg.packages else " (no [packages] bound: not read)") + ", never built"
+    if as_json:
+        print(json.dumps({"ok": not problems, "problems": [{"msg": p} for p in problems], "warnings": [],
+                          "coverage": {"manifests": [str(m.relative_to(cfg.root)) for m in cfg.manifests], "rows": dict(sorted(counts.items())),
+                                      "packages": list(cfg.packages), "documents": list(cfg.scan), "tree": tree}},
+                         ensure_ascii=False, indent=1))
+        return 1 if problems else 0
     for p in problems:
         print(f"formal check: {p}")
-    kinds = ", ".join(f"{k} {v}" for k, v in sorted(counts.items())) or "no rows"
-    print(f"formal check: {len(problems)} problem(s); manifests {', '.join(str(m.relative_to(cfg.root)) for m in cfg.manifests)} "
-          f"({kinds}); packages {', '.join(cfg.packages) or 'NONE BOUND'}; documents {', '.join(cfg.scan)}; "
-          f"the tree is read for its modules and imports" + (" (no [packages] bound: not read)" if not cfg.packages else "") + ", never built")
+    print(f"formal check: {len(problems)} problem(s); manifests {manifests} ({kinds}); packages {packages}; documents {', '.join(cfg.scan)}; "
+          f"the tree is {tree}")
     return 1 if problems else 0
 
 
@@ -3189,6 +3383,139 @@ def resolve_scenarios(root, expect):
     manifest.write_text(FIXTURE_MANIFEST, encoding="utf-8")
 
 
+def pages_scenarios(root, expect):
+    """`formal pages`, `modules`, `decl` and `check --json` over the fixture project: each answer held, each refusal proved on a
+    planted case, and the plain text the same as the JSON says."""
+    run = lambda *args, cwd=None: subprocess.run([sys.executable, __file__, "--root", str(cwd or root), *args], capture_output=True, text=True)
+    manifest = root / "scripts" / "decls.txt"
+    kept = manifest.read_text(encoding="utf-8")
+    manifest.write_text(kept.replace("module Lib.B 2", "module Lib.B 3") + "private Lib.B Lib.B.helper_lemma\nfield Lib.B Lib.B.Cond.x\n"
+                        "field Lib.C Lib.C.Z\nfield Lib.A Lib.A.Z\naxiom Lib.A Lib.A.KB\ninstance Lib.A Lib.A.kb_le Fintype\nuses Lib.B Lib.B.s Lib.A.KB\nuses Lib.B Lib.B.helper_lemma Lib.B.s\n",
+                        encoding="utf-8")
+    out = run("--json", "pages")
+    man = json.loads(out.stdout)["pages"] if out.returncode == 0 else {}
+    expect("pages: the manifest of the component `formal`, in the workspace `Formal`, mounted and homed at /formal, no card",
+           out.returncode == 0 and json.loads(out.stdout)["ok"] is True and man.get("component") == "formal" and man["protocol"] == 1
+           and man["title"] == "Formal" and man["workspace"] == "Formal" and man["mount"] == "/formal" and man["home"] == "/formal"
+           and "card" not in man and [n["label"] for n in man["nav"]] == ["Modules", "Check"], out.stdout[:300])
+    expect("pages: the four routes, each a read the dashboard passes `--json` before",
+           [(r["path"], r["view"], r["run"]) for r in man["routes"]]
+           == [("/formal", "list", ["modules"]), ("/formal/check", "check", ["check"]), ("/formal/m/{module}", "list", ["modules", "{module}"]),
+               ("/formal/d/{name}", "record", ["decl", "{name}"])] and man["routes"][0]["params"] == ["grep"])
+    link = re.compile(man["links"][0]["pattern"])
+    expect("pages: one link pattern, `formal:PATH#NAME` to /formal/d/NAME, a trailing full stop left out of the name",
+           len(man["links"]) == 1 and man["links"][0]["path"] == "/formal/d/{2}"
+           and link.search("see formal:Lib/A.lean#Lib.A.kb_le.").groups() == ("Lib/A.lean", "Lib.A.kb_le")
+           and link.search("formal:Lib/A.lean#«a.b».c, and").group(2) == "«a.b».c", str(man["links"]))
+    expect("pages: no formal.toml is no manifest to refuse, the manifest is the same from anywhere",
+           run("--json", "pages", cwd=root / "ws").stdout == out.stdout)
+    out = run("--json", "modules")
+    mods = json.loads(out.stdout)
+    expect("modules --json: a record a module with its package, counted declarations, and public, private and axiom rows, in the manifest's order",
+           out.returncode == 0 and mods["ok"] is True and mods["total"] == 4
+           and mods["records"] == [{"module": "Lib", "package": "Lib", "declarations": 0, "public": 0, "private": 0, "axioms": 0},
+                                   {"module": "Lib.A", "package": "Lib", "declarations": 3, "public": 3, "private": 0, "axioms": 1},
+                                   {"module": "Lib.B", "package": "Lib", "declarations": 3, "public": 2, "private": 1, "axioms": 0},
+                                   {"module": "Lib.C", "package": "Lib", "declarations": 1, "public": 1, "private": 0, "axioms": 0}], out.stdout)
+    out = run("--json", "modules", "--grep", "c")
+    expect("modules --grep: a word of the module's name narrows, in any case; two words both; none leaves no record",
+           [m["module"] for m in json.loads(out.stdout)["records"]] == ["Lib.C"]
+           and [m["module"] for m in json.loads(run("--json", "modules", "--grep", "LIB a").stdout)["records"]] == ["Lib.A"]
+           and json.loads(run("--json", "modules", "--grep", "zzz").stdout)["records"] == [], out.stdout)
+    out = run("modules")
+    expect("modules: the plain text names each module with its counts, then the count of modules",
+           out.returncode == 0 and "Lib.B  package Lib: 3 declaration(s), 2 public, 1 private, 0 axiom(s)" in out.stdout
+           and out.stdout.splitlines()[-1] == "formal modules: 4 module(s)", out.stdout)
+    out = run("--json", "modules", "Lib.B")
+    recs = json.loads(out.stdout)["records"]
+    expect("modules MODULE --json: a record a declaration of the module with its kind and axiom flag, the field and the private one among them",
+           out.returncode == 0 and [(d["name"], d["kind"], d["axiom"]) for d in recs]
+           == [("Lib.B.Cond", "public", False), ("Lib.B.s", "public", False), ("Lib.B.helper_lemma", "private", False), ("Lib.B.Cond.x", "field", False)]
+           and json.loads(run("--json", "modules", "Lib.A").stdout)["records"][0]["axiom"] is True, out.stdout)
+    out = run("modules", "Lib.B")
+    expect("modules MODULE: the plain text lists each declaration with its kind and `(axiom)` where it is one",
+           out.returncode == 0 and "private  Lib.B.helper_lemma" in out.stdout and "(axiom)" in run("modules", "Lib.A").stdout
+           and out.stdout.splitlines()[-1] == "formal modules: 4 declaration(s) in Lib.B", out.stdout)
+    out = run("--json", "modules", "Lib.Nope")
+    expect("modules MODULE: a module the manifests lack is `ok` false, exit 1, the words the dashboard shows as a 404",
+           out.returncode == 1 and json.loads(out.stdout)["ok"] is False and "not found" in json.loads(out.stdout)["problems"][0]["msg"], out.stdout)
+    out = run("--json", "decl", "Lib.A.kb_le")
+    d = json.loads(out.stdout)
+    rec = d["records"][0]
+    expect("decl --json: the declaration's name, module, file, kind, axiom, named conditions and instance classes",
+           out.returncode == 0 and d["ok"] is True and rec == {"name": "Lib.A.kb_le", "module": "Lib.A", "file": "ws/Lib/A.lean", "kind": "public",
+                                                              "axiom": False, "conditions": ["Lib.B.Cond"], "instances": ["DecidableEq", "Fintype"]}, out.stdout)
+    expect("decl --json: `uses` and `used_by` are refs items with an id the link pattern reads, a title and the type `declaration`",
+           [(i["id"], i["title"], i["type"]) for i in d["uses"]]
+           == [("formal:Lib/A.lean#Lib.A.KB", "Lib.A.KB", "declaration"), ("formal:Lib/B.lean#Lib.B.Cond", "Lib.B.Cond", "declaration")]
+           and all(run("resolve", i["id"][len("formal:"):]).returncode == 0 for i in d["uses"])
+           and d["used_by"] == [] and all(link.fullmatch(i["id"]) for i in d["uses"]), out.stdout)
+    d2 = json.loads(run("--json", "decl", "Lib.B.s").stdout)
+    expect("decl --json: a declaration used by another has it under `used_by`, and what it uses under `uses`",
+           [i["title"] for i in d2["used_by"]] == ["Lib.B.helper_lemma"] and [i["title"] for i in d2["uses"]] == ["Lib.A.KB"], str(d2))
+    d3 = json.loads(run("--json", "decl", "helper_lemma").stdout)
+    expect("decl --json: a name that one declaration carries by its last component is that declaration, its kind private",
+           d3["ok"] and d3["records"][0]["name"] == "Lib.B.helper_lemma" and d3["records"][0]["kind"] == "private", str(d3))
+    out = run("--json", "decl", "KB")
+    d4 = json.loads(out.stdout)
+    expect("decl --json: a name several declarations carry answers each as `formal resolve --json` reads it, and no one record",
+           out.returncode == 0 and d4["ok"] and d4["ambiguous"]
+           and d4["target"] == "KB" and d4["readings"] == ["Lib.A.KB", "Lib.C.KB"] and [i["title"] for i in d4["candidates"]] == ["Lib.A.KB", "Lib.C.KB"]
+           and d4["records"] == [{"name": "KB"}] and d4["uses"] == [] and d4["used_by"] == []
+           and json.loads(run("resolve", "--json", "KB").stdout)["targets"][0]["readings"] == d4["readings"], out.stdout)
+    d5 = json.loads(run("--json", "decl", "Z").stdout)
+    expect("decl --json: the readings are sorted as `formal resolve --json` sorts them, the candidates in the manifest's order",
+           d5["readings"] == ["Lib.A.Z", "Lib.C.Z"] and [i["title"] for i in d5["candidates"]] == ["Lib.C.Z", "Lib.A.Z"]
+           and json.loads(run("resolve", "--json", "Z").stdout)["targets"][0]["readings"] == d5["readings"], str(d5))
+    out = run("--json", "decl", "Lib.A.nope")
+    expect("decl --json: a name no declaration carries is `ok` false and exit 1, its words the 404's",
+           out.returncode == 1 and json.loads(out.stdout)["ok"] is False and "not found" in json.loads(out.stdout)["problems"][0]["msg"], out.stdout)
+    out = run("decl", "Lib.A.kb_le")
+    expect("decl: the plain text says the same as the record",
+           out.returncode == 0 and "  file ws/Lib/A.lean\n  kind public\n  axiom no\n  named conditions: Lib.B.Cond\n  instance classes: DecidableEq, Fintype" in out.stdout
+           and "  uses: Lib.A.KB, Lib.B.Cond\n  used by: none" in out.stdout and run("decl", "Lib.A.nope").returncode == 1
+           and run("decl", "KB").stdout.startswith("KB is carried by 2 declarations:"), out.stdout)
+    stray = root / "ws" / "Lib" / "D.lean"  # a module an earlier scenario left in the tree and no manifest lists
+    stray_text = stray.read_text(encoding="utf-8") if stray.is_file() else None
+    stray.unlink(missing_ok=True)
+    out = run("--json", "check")
+    chk = json.loads(out.stdout)
+    expect("check --json: ok, `problems` (a `msg` each), `warnings` and `coverage`, the exit code a clean check's 0, and the plain line unchanged",
+           out.returncode == 0 and chk["ok"] is True and chk["problems"] == [] and chk["warnings"] == []
+           and chk["coverage"]["manifests"] == ["scripts/decls.txt"] and chk["coverage"]["rows"]["decl"] == 6 and chk["coverage"]["packages"] == ["Lib"]
+           and run("check", "--json").stdout == out.stdout and run("check").stdout.startswith("formal check: 0 problem(s); manifests scripts/decls.txt (")
+           and "the tree is read for its modules and imports, never built" in run("check").stdout, out.stdout)
+    (root / "ws" / "Lib" / "Z.lean").write_text("namespace Lib.Z\nend Lib.Z\n")
+    out = run("--json", "check")
+    chk = json.loads(out.stdout)
+    expect("check --json: a planted problem (a module of the tree the manifests lack) is in `problems`, `ok` false, exit 1 as the plain check's",
+           out.returncode == 1 and chk["ok"] is False and any("Lib.Z" in p["msg"] for p in chk["problems"]) and run("check").returncode == 1, out.stdout)
+    (root / "ws" / "Lib" / "Z.lean").unlink()
+    if stray_text is not None:
+        stray.write_text(stray_text, encoding="utf-8")
+    manifest.write_text(kept + "bogus row here now\n", encoding="utf-8")
+    out = run("--json", "modules")
+    expect("modules and decl: a row matching no kind is `ok` false and exit 1 with its place, nothing absorbed",
+           out.returncode == 1 and json.loads(out.stdout)["ok"] is False and "matches no known row kind" in json.loads(out.stdout)["problems"][0]["msg"]
+           and run("decl", "KB").returncode == 1, out.stdout)
+    manifest.rename(root / "scripts" / "decls.gone")
+    out = run("--json", "modules")
+    expect("modules and decl: a manifest that is missing is `ok` false and exit 2, the generate command in the reason",
+           out.returncode == 2 and json.loads(out.stdout)["ok"] is False and "regenerate" in json.loads(out.stdout)["problems"][0]["msg"]
+           and run("--json", "decl", "KB").returncode == 2 and run("modules").returncode == 2, out.stdout)
+    (root / "scripts" / "decls.gone").rename(manifest)
+    with tempfile.TemporaryDirectory() as t2:
+        out = run("--json", "modules", cwd=t2)
+        expect("modules: no formal.toml is `ok` false and exit 2 under --json, as the other commands' could-not-run",
+               out.returncode == 2 and json.loads(out.stdout)["ok"] is False and "no formal.toml" in json.loads(out.stdout)["problems"][0]["msg"], out.stdout)
+    before = {p: p.read_bytes() for p in root.rglob("*") if p.is_file() and ".git" not in p.parts}
+    for args in (("--json", "pages"), ("--json", "modules"), ("--json", "modules", "Lib.A"), ("--json", "decl", "Lib.A.kb_le"), ("--json", "check")):
+        run(*args)
+    expect("the pages' commands write nothing: no file of the project changed or appeared",
+           before == {p: p.read_bytes() for p in root.rglob("*") if p.is_file() and ".git" not in p.parts})
+    manifest.write_text(kept, encoding="utf-8")
+
+
 def selftest():
     """The cases below, the latest release never asked of the network, here or in a probe they run, and Claude
     Code's install record read under CLAUDE_CONFIG_DIR, an empty directory unless a case writes one: the
@@ -3443,6 +3770,7 @@ def selftest_cases():
         expect("a bare name declared in two modules is refused as ambiguous", not sec2 and len(mis2) == 1 and "ambiguous" in mis2[0])
         readback_scenarios(expect)
         resolve_scenarios(root, expect)
+        pages_scenarios(root, expect)
         # the handoff check
         base = ("<prompt session=fresh>\nT1\n1. Target: prove `foo` in `Lib/Foo.lean`.\n{refute}{bundle}\n"
                 "Commissioned: `foo`.\n\nReport back per ws/AGENTS.md.\n</prompt>\n")
@@ -4305,6 +4633,8 @@ def _main(argv=None):
     ap = argparse.ArgumentParser(prog="formal", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--root", help="the project root (default: found above the cwd by formal.toml)")
     ap.add_argument("--selftest", action="store_true")
+    # the dashboard puts `--json` before the subcommand, as the research plugin's commands take it
+    ap.add_argument("--json", action="store_true", dest="json_first", help="the answer of `pages`, `modules`, `decl` and `check` as one JSON document, as the dashboard asks")
     sp = ap.add_subparsers(dest="cmd")
     # `--root` stands after the subcommand as well as before it, as `flow` and `library` take it
     rooted = argparse.ArgumentParser(add_help=False)
@@ -4316,7 +4646,15 @@ def _main(argv=None):
     p = sub("init"); p.add_argument("--workspace", default="formal"); p.add_argument("--force", action="store_true")
     p.add_argument("--print-instructions", action="store_true", dest="print_instructions",
                    help="print the paragraphs for the instructions file, for the bindings as they stand, and write nothing")
-    sub("check")
+    p = sub("check"); p.add_argument("--json", action="store_true", help="one JSON document: ok, the problems, the warnings and the coverage; the exit code is the same")
+    p = sub("pages", help="the manifest the dashboard mounts the formal component by (JSON); writes nothing")
+    p = sub("modules", help="each module of the manifests with its package, declarations, and public, private and axiom counts; with MODULE, its declarations")
+    p.add_argument("module", nargs="?", help="a module: list its declarations")
+    p.add_argument("--grep", help="only the modules whose name holds each word, in any case")
+    p.add_argument("--json", action="store_true", help="one JSON document: ok and the records")
+    p = sub("decl", help="a declaration: module, file, kind, axiom, named conditions, instance classes, what it uses and what uses it")
+    p.add_argument("name", help="a declaration's name; one that several declarations carry lists each")
+    p.add_argument("--json", action="store_true", help="one JSON document: ok, the records, and the refs sections `uses` and `used_by`")
     p = sub("rows", help="every row of the manifests with its kind and fields; the one read of them outside the plugin")
     p.add_argument("--json", action="store_true", help="one JSON document: the schema number and every row in the manifests' order")
     p = sub("resolve", help="each target is a declaration or a module of the manifests; exit 1 where one is not")
@@ -4345,6 +4683,9 @@ def _main(argv=None):
         return selftest()
     if not a.cmd:
         ap.print_help()
+        return 0
+    if a.cmd == "pages":
+        print(json.dumps({"ok": True, "pages": pages_manifest()}, ensure_ascii=False, indent=1))
         return 0
     if a.cmd == "probe":
         root = Path(a.root).resolve() if a.root else find_root()
@@ -4377,13 +4718,20 @@ def _main(argv=None):
             return 0
         if a.cmd == "resolve":
             return do_resolve(root, a)
+        as_json = a.json_first or getattr(a, "json", False)
         try:
             cfg = Config(root)
         except (Refused, tomllib.TOMLDecodeError, UnicodeDecodeError) as e:  # no bindings to run on: could not run, not a problem found
+            if a.cmd in ("check", "modules", "decl"):
+                return pages_failure(as_json, f"COULD NOT CHECK: {e}", 2)
             print(f"COULD NOT CHECK: {e}")
             return 2
         if a.cmd == "check":
-            return do_check(cfg)
+            return do_check(cfg, as_json)
+        if a.cmd == "modules":
+            return do_modules(cfg, a.module, a.grep, as_json)
+        if a.cmd == "decl":
+            return do_decl(cfg, a.name, as_json)
         if a.cmd == "rows":
             return do_rows(cfg, a.json)
         if a.cmd == "handback":
