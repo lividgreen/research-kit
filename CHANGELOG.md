@@ -27,6 +27,15 @@ The `research` plugin:
 - A manifest may name a `workspace`; the flow and the library are `Research`, and a component without the key is a workspace of its own under its title.
   The header carries the workspaces as plain links, the current one marked, with the navigation under it showing that workspace's entries alone; `/` opens the first workspace, and the `links` patterns work across workspaces.
   `dashboard --list` prints each component's workspace.
+- `[evidence] offered`, an optional list in `flow.toml`, holds the forms put to the person; `flow init` writes it with the forms it writes in `forms`, `flow check` fails an entry that is no form the flow knows (V6, no record named), and nothing else reads it but `flow forms`.
+  `flow doctor` notes its absence as it notes any key the current init writes.
+- `flow forms` is a read that writes no record: one line a form, the forms the flow knows first and then any other form an item of a standing finding carries, with whether it is in `forms`, whether it is in `offered`, how many standing findings carry an item of it, how many of those would keep an item of another accepted form were its items gone, and how many would be left with none.
+  For a form outside `forms` the counts are of the findings that carry it under an exception; under `--json` the key `forms`.
+- `flow forms --drop FORM`, repeatable, reads the same for those forms dropped together and lists the findings in two groups: those that keep an item of an accepted form, each with the items that would go, and those left with none, each with the question it answers and what that question serves, as `flow find --signals` reads them.
+  `--plan FILE` with `--drop` (`-` for the standard output) writes the first group as rows for `flow evidence --retire-from`, the reason reading `the form FORM is no longer accepted`, and writes no row for the second group.
+  `--drop` of a form that is not in `forms` is refused, and so is `--plan` without `--drop`; under `--json` the keys `drop`, `kept`, `left` and `plan`.
+- The `flow` skill has a part on a project-level operation: the script applies no rule across the project in one command, a read computes the plan as a file of rows, the agent reads and edits it, the person sees it where the change is theirs to rule, and the all-or-none bulk command applies it.
+  For a dropped form it gives the order: `flow forms --drop F --plan FILE`, each row read before it is applied, the second group put to the person with its questions, `flow evidence --retire-from FILE`, then the form leaves `[evidence] forms`.
 
 The `formal` plugin:
 
