@@ -9,6 +9,10 @@ The probe writes nothing and installs nothing; it reports, the agent proposes, t
 decides.  It asks GitHub for the kit's latest release, which the pins are held to, and compares
 the pins among themselves where it cannot (offline, or RESEARCH_KIT_OFFLINE set).  Standard
 library only.
+
+The report's project items include the tracked files that name a path to one of the kit's scripts, a text search that
+proposes nothing, and its upgrade steps include the evidence forms the person was never offered (`[evidence] offered`
+in flow.toml); the pins step ends in a restart only where a step before it moves a plugin or the marketplace.
 """
 import argparse
 import json
@@ -225,6 +229,8 @@ def reference_dirs(root):
     return refs
 
 
+# the forms the flow ships (`SHIPPED_FORMS` of flow.py, which a selftest holds this equal to)
+SHIPPED_FORMS = ("formal", "statistical", "peer-reviewed", "stated", "reference")
 STMT_WORDS = ("Theorem", "Proposition", "Lemma", "Corollary", "Definition", "Remark", "Fact", "Conjecture", "Example")  # the flow's default `[evidence] statement_words`; a selftest holds them equal
 
 
@@ -368,6 +374,62 @@ def wrappers_item(root, files):
                       "so no file of the project names it and the project keeps no wrapper or make target over it"}
 
 
+KIT_SCRIPT_PATH = re.compile(r"scripts/(?:flow|library|dashboard|formal|setup)\.py")
+TRACKED_SUFFIXES = (".sh", ".bash", ".py", ".mk")
+TRACKED_NAMES = ("Makefile", "makefile", "GNUmakefile")
+
+
+def tracked_hits(root):
+    """Where the tracked files of the project name a path to one of the kit's scripts, as ([(path, line number)], None), or
+    (None, why) where git could not be asked.  The files are those `git ls-files` gives whose name ends in `.sh`, `.bash`, `.py` or
+    `.mk` or is a Makefile's, and those with no extension whose first line is a `#!` line; a hit is a line holding `scripts/` and
+    the name of a script of the kit.  A text search: a path built from parts is not seen."""
+    try:
+        r = subprocess.run(["git", "ls-files", "-z"], cwd=root, capture_output=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return None, "git could not be run" if isinstance(e, OSError) else "git did not answer in time"
+    if r.returncode != 0:
+        return None, "the root is no git work tree"
+    hits = []
+    for raw in r.stdout.split(b"\0"):
+        if not raw:
+            continue
+        name = os.fsdecode(raw)
+        path = Path(root) / name
+        base = path.name
+        try:
+            if not path.is_file():
+                continue
+            if not (base.endswith(TRACKED_SUFFIXES) or base in TRACKED_NAMES):
+                if os.path.splitext(base)[1]:
+                    continue
+                with path.open("rb") as fh:
+                    if fh.read(2) != b"#!":
+                        continue
+            data = path.read_bytes()
+        except OSError:
+            continue
+        for n, line in enumerate(data.decode("utf-8", errors="replace").split("\n"), 1):
+            if KIT_SCRIPT_PATH.search(line):
+                hits.append((name, n))
+    return hits, None
+
+
+def tracked_item(root):
+    """The project item `tracked files naming the kit's scripts`: information, never a required item; it proposes nothing."""
+    hits, why = tracked_hits(root)
+    name = "tracked files naming the kit's scripts"
+    if hits is None:
+        return {"item": name, "need": "none", "ok": True, "detail": f"not looked: {why}, so the tracked files are unknown"}
+    if not hits:
+        return {"item": name, "need": "none", "ok": True,
+                "detail": "none: no line of a tracked shell, make, Python or `#!` file names `scripts/` and a script of the kit"}
+    return {"item": name, "need": "found", "ok": True,
+            "detail": f"{len(hits)} line(s) of tracked files name a path to a script of the kit: {', '.join(f'{f}:{n}' for f, n in hits)}; information only, "
+                      "a text search that sees no path built from parts: a session runs a script by the path its skill gives, which changes with each release, "
+                      "so a project file that names one is read by the agent and left to the person"}
+
+
 def project(root):
     """The project: its repository, its bindings files, its instructions, its documents, a prover."""
     items = []
@@ -438,6 +500,7 @@ def project(root):
     items.append({"item": "Makefile", "need": "present" if make is not None else "absent", "ok": True,
                   "detail": "its `check` target runs the hooks" if runs else f"found no `check` target running the hooks; {could}" if make is not None else f"none; {could}"})
     items.append(wrappers_item(root, found))
+    items.append(tracked_item(root))
     items.append(kit_pins(root, kit_version()))
     return items, {"globs": globs, "logs": logs, "instructions": found, "lake": lake, "git_root": str(git_root) if git_root else None,
                    "instructions_parts": parts}
@@ -724,6 +787,9 @@ def kit_main_tree(root):
     return None if main == top else main / under
 
 
+RESTART = "restart the session, then read the pins again"
+
+
 def kit_pins(root, version, record=None, latest=None, dirty=None, main_tree=None):
     """The places a project pins the kit — the hooks' `rev`, the Claude Code marketplace's `ref` in the project's
     settings, the version of each plugin of the marketplace Claude Code installed for the project (`record`, the
@@ -821,6 +887,7 @@ def kit_pins(root, version, record=None, latest=None, dirty=None, main_tree=None
             steps.append("claude plugin marketplace update research-kit")
         steps += [f"claude plugin update {n} --scope {inst[n].get('scope') or 'project'}" for n in lag]
         steps += [f"claude plugin install {n} --scope project" for n in missing]
+        moves = bool(steps)  # a plugin or the marketplace moves: the session is to restart
         if tags.get("the hooks' rev", T) != T:
             steps.append(f"set the hooks' `rev` to {T} in .pre-commit-config.yaml (`prek autoupdate` or `pre-commit autoupdate` does it)")
         if local:
@@ -829,7 +896,8 @@ def kit_pins(root, version, record=None, latest=None, dirty=None, main_tree=None
                          "`formal-cite`, `formal-anchors`, `formal-register`, as the project has them)")
         if tags.get("the plugin this runs from", T) != T:
             steps.append(f"move the plugin this runs from to {T}: its agent's marketplace pin, or by hand for a clone or a copy")
-        steps.append("restart the session, then read the pins again")
+            moves = True
+        steps.append(RESTART if moves else "read the pins again")
         oldest = min((t for t in tags.values() if kit_tag(t)), key=kit_tag, default=None)
         if oldest and kit_tag(T) and kit_tag(oldest) < kit_tag(T):
             releases = f"read the Upgrading paragraph of each release after {oldest} up to {T}, in {kit_changelog(T)}"
@@ -917,6 +985,34 @@ def instructions_step(found, refs, parts, set_up):
     return {"item": "instructions", "state": "none", "detail": "no document with a References section, so no reviews part is asked yet", "commands": []}
 
 
+def forms_step(root):
+    """The upgrade step for the evidence forms: pending where a form the flow knows, the shipped ones and each bound under
+    `[evidence.resolvers]`, is not in `[evidence] offered` of flow.toml, the forms put to the person, or where the key is absent
+    (a project set up before it was written).  `none` where there is no flow.toml, a first setup, which puts every form."""
+    step = lambda state, detail, commands=(): {"item": "forms", "state": state, "detail": detail, "commands": list(commands)}
+    try:
+        ev = tomllib.loads((Path(root) / "flow.toml").read_text(encoding="utf-8")).get("evidence", {})
+    except OSError:
+        return step("none", "no flow.toml, a first setup: every form is put to the person, and `[evidence] offered` is written with them")
+    except (tomllib.TOMLDecodeError, UnicodeDecodeError) as e:
+        return step("not run", f"flow.toml does not parse ({e}), so `[evidence] offered` is unread")
+    ev = ev if isinstance(ev, dict) else {}
+    res = ev.get("resolvers") if isinstance(ev.get("resolvers"), dict) else {}
+    known = list(dict.fromkeys([*SHIPPED_FORMS, *(f for f in res if isinstance(f, str))]))
+    offered = ev.get("offered")
+    if not isinstance(offered, list):
+        return step("pending", "flow.toml has no `[evidence] offered`, a project set up before it was written: the person was asked at v0.14.0, so it is written with "
+                    f"every form known now ({', '.join(known)}) and nothing is asked",
+                    [f"run `/research:research-init`, step 2: write `[evidence] offered = [{', '.join(json.dumps(f) for f in known)}]` in flow.toml, and ask nothing"])
+    new = [f for f in known if f not in offered]
+    if not new:
+        return step("ok", f"every form the flow knows ({', '.join(known)}) is in `[evidence] offered`")
+    return step("pending", f"{', '.join(new)} {'is' if len(new) == 1 else 'are'} known to the flow and not in `[evidence] offered`, so the person was never offered "
+                f"{'it' if len(new) == 1 else 'them'}",
+                [f"run `/research:research-init`, step 2: put {', '.join(new)} alone to the person, in one question, and add "
+                 f"{'it' if len(new) == 1 else 'them'} to `[evidence] offered` whatever the answer"])
+
+
 def beyond(installed, target):
     """Where `[kit] release` is read, the pins' reading of the upgrading paragraphs: those of each release after the
     installed one up to the pins' target, the setup step naming the ones from the marker up to the installed; none
@@ -931,7 +1027,8 @@ def upgrade(root, pins, flow=FLOW, facts=None):
     off one tag; the release the setup was last brought to (`[kit] release`), with the releases after it whose
     upgrading paragraphs to read, or, where flow.toml has no such line, the pins' releases between; the records and
     bindings an older model wrote, which the flow skill's `flow doctor` beside this skill names; a stale index, which
-    `flow index --check` names; the instructions file's section and reviews part, where it lacks its name or the part and documents exist.  The two
+    `flow index --check` names; the evidence forms the person was never offered (`[evidence] offered`); the instructions file's section and
+    reviews part, where it lacks its name or the part and documents exist.  The two
     flow commands write nothing; a step is `pending`, `ok`, `none` (nothing to bring) or `not run` (it could not be
     checked)."""
     latest = ", the latest release" if pins["latest"] else ""
@@ -949,11 +1046,12 @@ def upgrade(root, pins, flow=FLOW, facts=None):
         found = [f for f in INSTRUCTION_FILES if (root / f).is_file()]
         facts = {"instructions": found, "globs": sorted(reference_dirs(root)), "instructions_parts": instructions_parts(root, found)}
     last = instructions_step(facts["instructions"], facts["globs"], facts["instructions_parts"], (root / "flow.toml").is_file())
+    forms = forms_step(root)
     if not (root / "flow.toml").is_file():
-        return steps + [{"item": "records", "state": "none", "detail": "no flow.toml; `flow init` writes the current model", "commands": []}, last]
+        return steps + [{"item": "records", "state": "none", "detail": "no flow.toml; `flow init` writes the current model", "commands": []}, forms, last]
     if not Path(flow).is_file():
         why = f"the flow skill's script is not beside this skill ({flow}), so the records' model could not be checked"
-        return steps + [{"item": "records", "state": "not run", "detail": why, "commands": ["flow doctor", "flow index --check"]}, last]
+        return steps + [{"item": "records", "state": "not run", "detail": why, "commands": ["flow doctor", "flow index --check"]}, forms, last]
     doc, why = flow_answer(flow, root, "doctor")
     mech = []
     if doc is None:
@@ -975,10 +1073,11 @@ def upgrade(root, pins, flow=FLOW, facts=None):
         steps.append({"item": "index", "state": "pending" if stale else "ok",
                       "detail": "stale: it is not what this release renders" + ("; `flow doctor --fix` refreshes it" if mech else "") if stale else "fresh",
                       "commands": ["flow index"] if stale else []})
-    return steps + [last]
+    return steps + [forms, last]
 
 
-FORMAL_LINE = "formal.toml stands here, so the formal plugin is set up: run /formal:formal-init too"
+FORMAL_LINE = ("formal.toml stands here, so the formal plugin is set up: run `formal probe`, "
+               "and /formal:formal-init only where that probe proposes something")
 
 
 def formal_pointer(root):
@@ -1251,6 +1350,116 @@ def upgrade_scenarios(tmp, v, expect):
            and "NOT RUN" in render(probe(u)), s["records"]["detail"])
 
 
+def forms_scenarios(tmp, v, expect):
+    """The restart the pins step asks only where a plugin or the marketplace moves, the evidence forms the person was never
+    offered, and the tracked files that name a path to one of the kit's scripts."""
+    # end to end: hooks behind alone, then a plugin behind too
+    q = tmp / "restart"
+    q.mkdir()
+    kit_hooks(q, "v0.0.1")
+    pins = kit_pins(q, v, tmp / "none.json", latest=lambda: (f"v{v}", None), dirty=lambda root: ([], None))
+    pin = next(x for x in upgrade(q, pins, tmp / "nowhere.py") if x["item"] == "pins")
+    expect("a project whose hooks alone are behind is told to set the rev and read the pins again, with no restart",
+           pin["state"] == "pending" and pin["commands"][-1] == "read the pins again" and not any("restart" in c for c in pin["commands"]), str(pin["commands"]))
+    kit_settings(q, "v0.0.1")
+    pins = kit_pins(q, v, tmp / "none.json", latest=lambda: (f"v{v}", None), dirty=lambda root: ([], None))
+    pin = next(x for x in upgrade(q, pins, tmp / "nowhere.py") if x["item"] == "pins")
+    expect("a marketplace at a tag as well asks the restart",
+           pin["commands"][-1] == RESTART and any(c.startswith("edit the `ref`") for c in pin["commands"]), str(pin["commands"]))
+    kit_settings(q, KIT_FOLLOW)
+    kit_hooks(q, f"v{v}")
+    pins = kit_pins(q, "0.0.1", tmp / "none.json", latest=lambda: (f"v{v}", None), dirty=lambda root: ([], None))
+    expect("the plugin this runs from behind asks the restart", pins["commands"][-1] == RESTART and any(c.startswith("move the plugin") for c in pins["commands"]), str(pins["commands"]))
+    (q / ".pre-commit-config.yaml").write_text("repos:\n- repo: local\n  hooks:\n  - id: flow-check\n    name: flow-check\n    entry: python3 plugins/research/skills/flow/scripts/flow.py check\n    language: system\n", encoding="utf-8")
+    pins = kit_pins(q, v, tmp / "none.json", latest=lambda: (f"v{v}", None), dirty=lambda root: ([], None))
+    expect("local hooks alone to replace end `read the pins again` with no restart",
+           any(c.startswith("replace the local hooks") for c in pins["commands"]) and pins["commands"][-1] == "read the pins again" and not any("restart" in c for c in pins["commands"]), str(pins["commands"]))
+    rec = tmp / "restart_installed.json"
+    rec.write_text(json.dumps({"version": 2, "plugins": {"research@research-kit": [{"scope": "project", "projectPath": str(q), "installPath": str(tmp / "cache"), "version": "0.0.1"}]}}), encoding="utf-8")
+    pins = kit_pins(q, v, rec, latest=lambda: (f"v{v}", None), dirty=lambda root: ([], None))
+    expect("an installed plugin behind asks the restart", any(c.startswith("claude plugin update") for c in pins["commands"]) and pins["commands"][-1] == RESTART, str(pins["commands"]))
+    # the formal plugin's line
+    expect("the line on the formal plugin says to run `formal probe`, and the formal setup only where that probe proposes something",
+           "`formal probe`" in FORMAL_LINE and "only where that probe proposes something" in FORMAL_LINE and FORMAL_LINE.count("/formal:formal-init") == 1)
+    # the forms the flow ships are the setup's list
+    kept = re.search(r"^SHIPPED_FORMS = \((.*?)\)", FLOW.read_text(encoding="utf-8"), re.M) if FLOW.is_file() else None
+    expect("the shipped forms are the flow's own", kept is not None and tuple(re.findall(r'"([^"]+)"', kept.group(1))) == SHIPPED_FORMS)
+    # the evidence forms offered
+    f = tmp / "forms"
+    f.mkdir()
+    step = lambda: forms_step(f)
+    expect("no flow.toml is a first setup: no step to take, every form to be put", step()["state"] == "none" and "first setup" in step()["detail"])
+    toml = lambda text: (f / "flow.toml").write_text(text, encoding="utf-8")
+    toml('[paths]\nrecords = "records"\n')
+    r = step()
+    expect("a flow.toml with no `offered` is pending, the key to be written with every form known now and nothing asked",
+           r["state"] == "pending" and "has no `[evidence] offered`" in r["detail"] and "and nothing is asked" in r["detail"]
+           and r["commands"] == ['run `/research:research-init`, step 2: write `[evidence] offered = ["formal", "statistical", "peer-reviewed", "stated", "reference"]` in flow.toml, and ask nothing'], str(r))
+    toml('[evidence]\noffered = ["formal", "statistical", "peer-reviewed", "stated"]\n')
+    r = step()
+    expect("a shipped form missing from `offered` is named alone, to be put to the person in one question and added whatever the answer",
+           r["state"] == "pending" and r["detail"].startswith("reference is known to the flow and not in `[evidence] offered`")
+           and "put reference alone to the person, in one question" in r["commands"][0] and "whatever the answer" in r["commands"][0], str(r))
+    toml('[evidence]\noffered = ["formal", "statistical", "peer-reviewed", "stated", "reference"]\nforms = ["stated"]\n')
+    expect("every shipped form offered is ok, whatever `forms` holds", step()["state"] == "ok" and step()["commands"] == [])
+    toml('[evidence]\noffered = ["formal", "statistical", "peer-reviewed", "stated", "reference"]\n[evidence.resolvers]\nspectra = ["spectra", "resolve"]\nnotes = []\n')
+    r = step()
+    expect("a form bound under `[evidence.resolvers]`, a disabled binding too, is a form the flow knows and is pending where not offered",
+           r["state"] == "pending" and r["detail"].startswith("spectra, notes are known to the flow") and "put spectra, notes alone" in r["commands"][0], str(r))
+    toml('[evidence]\noffered = ["formal", "statistical", "peer-reviewed", "stated", "reference", "spectra", "notes"]\n[evidence.resolvers]\nspectra = ["spectra", "resolve"]\nnotes = []\n')
+    expect("a bound form that is offered is ok", step()["state"] == "ok")
+    toml('[evidence]\noffered = "formal"\n')
+    expect("an `offered` that is no list is taken as absent", step()["state"] == "pending" and "has no `[evidence] offered`" in step()["detail"])
+    toml("[evidence\n")
+    expect("a flow.toml that does not parse leaves the step not run", step()["state"] == "not run")
+    toml('[evidence]\noffered = ["formal"]\n')
+    before = {q: q.read_bytes() for q in sorted(f.rglob("*")) if q.is_file()}
+    rep = probe(f)
+    expect("the probe lists the step among the upgrade steps, before the instructions, and wrote nothing",
+           [x["item"] for x in rep["upgrade"]["steps"]][-2:] == ["forms", "instructions"] and "PENDING  forms:" in render(rep)
+           and {q: q.read_bytes() for q in sorted(f.rglob("*")) if q.is_file()} == before)
+    # the tracked files
+    t = tmp / "tracked"
+    t.mkdir()
+    (t / "bin").mkdir()
+    files = {"run.sh": "#!/bin/sh\npython3 .claude/skills/flow/scripts/flow.py check\n", "bin/tool": "#!/usr/bin/env python3\nimport subprocess\n\nsubprocess.run(['python3', 'plugins/research/skills/library/scripts/library.py'])\n",
+             "Makefile": "check:\n\tpython3 $(SK)/dashboard/scripts/dashboard.py serve\n", "tools.mk": "x:\n\tpython3 formal/scripts/formal.py probe\n",
+             "notes.txt": "#!/bin/sh\nscripts/flow.py\n", "plain": "scripts/flow.py\n", "ok.py": "path = 'scripts/' + name\n", "own.py": "# scripts/setup.py\n",
+             "other.sh": "python3 scripts/convert.py\n", "make.bash": "scripts/library.py\n"}
+    for n, text in files.items():
+        (t / n).write_text(text, encoding="utf-8")
+    (t / "untracked.sh").write_text("scripts/flow.py\n", encoding="utf-8")
+    run = lambda *a: subprocess.run(["git", *a], cwd=t, capture_output=True, text=True)
+    hits, why = tracked_hits(t)
+    expect("outside a git work tree the item says it did not look, and fails nothing",
+           hits is None and "git work tree" in why and tracked_item(t)["ok"] and tracked_item(t)["detail"].startswith("not looked:") and tracked_item(t)["need"] == "none")
+    run("init", "-q")
+    run("add", ".")
+    run("rm", "-q", "--cached", "untracked.sh")
+    hits, why = tracked_hits(t)
+    expect("the tracked files whose name or first line makes them a script or a makefile are searched, a hit a line holding `scripts/` and a script of the kit",
+           why is None and sorted(hits) == [("Makefile", 2), ("bin/tool", 4), ("make.bash", 1), ("own.py", 1), ("run.sh", 2), ("tools.mk", 2)], str(hits))
+    item = tracked_item(t)
+    expect("the item lists each hit by path and line, proposes nothing, fails nothing, and says what a text search cannot see",
+           item["need"] == "found" and item["ok"] and "6 line(s)" in item["detail"] and "run.sh:2" in item["detail"] and "bin/tool:4" in item["detail"]
+           and "path built from parts" in item["detail"] and "untracked.sh" not in item["detail"] and "notes.txt" not in item["detail"]
+           and not [x for x in proposals_of(t) if x["item"] == item["item"]], item["detail"])
+    for n in ("run.sh", "bin/tool", "Makefile", "tools.mk", "make.bash", "own.py"):
+        (t / n).write_text("echo clean\n", encoding="utf-8")
+    expect("a tree with no such line reads none", tracked_item(t)["need"] == "none" and tracked_item(t)["detail"].startswith("none:"))
+    was = os.environ.get("PATH")
+    os.environ["PATH"] = str(tmp / "no-git-here")
+    try:
+        hits, why = tracked_hits(t)
+    finally:
+        os.environ["PATH"] = was
+    expect("where git is not on PATH the item says it did not look", hits is None and "git could not be run" in why)
+
+
+def proposals_of(root):
+    return probe(root)["proposals"]
+
+
 def marker_scenarios(tmp, v, expect):
     """The pins read from files with uncommitted changes, the release the setup last brought the project to, and the
     instructions file read for its section and its reviews part."""
@@ -1331,7 +1540,7 @@ def marker_scenarios(tmp, v, expect):
     pins = kit_pins(p, v, tmp / "none.json", latest=lambda: (f"v{v}", None), dirty=clean)
     steps = {x["item"]: x for x in upgrade(p, pins, tmp / "nowhere.py")}
     expect("with a marker read, the pins' oldest-tag reading of the paragraphs gives way to the setup step's",
-           pins["releases"] and pins["releases"] not in steps["pins"]["commands"] and not any(c.startswith("read the") for c in steps["pins"]["commands"])
+           pins["releases"] and pins["releases"] not in steps["pins"]["commands"] and not any(c.startswith("read the Upgrading") for c in steps["pins"]["commands"])
            and steps["setup"]["state"] == "pending", str(steps["pins"]))
     pins = kit_pins(p, v, tmp / "none.json", latest=lambda: ("v99.0.0", None), dirty=clean)
     steps = {x["item"]: x for x in upgrade(p, pins, tmp / "nowhere.py")}
@@ -1649,14 +1858,14 @@ def selftest():
         r = subprocess.run([sys.executable, __file__, "probe", "--root", str(bare), "--json"], capture_output=True, text=True)
         expect("probe --json is one JSON document", r.returncode == 0 and json.loads(r.stdout)["root"] == str(bare))
         expect("probe --json carries the upgrade steps", r.returncode == 0
-               and [s["item"] for s in json.loads(r.stdout)["upgrade"]["steps"]] == ["pins", "setup", "records", "instructions"])
+               and [s["item"] for s in json.loads(r.stdout)["upgrade"]["steps"]] == ["pins", "setup", "records", "forms", "instructions"])
         expect("probe --json carries upgrade.formal as null where no formal.toml stands", json.loads(r.stdout)["upgrade"]["formal"] is None
                and "formal.toml stands" not in render(probe(bare)))
         (bare / "formal.toml").write_text("[workspace]\ndir = \"lean\"\n", encoding="utf-8")
         r = subprocess.run([sys.executable, __file__, "probe", "--root", str(bare), "--json"], capture_output=True, text=True)
         expect("probe --json carries the line as upgrade.formal where formal.toml stands, after the steps and no step of its own",
                r.returncode == 0 and json.loads(r.stdout)["upgrade"]["formal"] == FORMAL_LINE
-               and [s["item"] for s in json.loads(r.stdout)["upgrade"]["steps"]] == ["pins", "setup", "records", "instructions"])
+               and [s["item"] for s in json.loads(r.stdout)["upgrade"]["steps"]] == ["pins", "setup", "records", "forms", "instructions"])
         text = render(probe(bare))
         expect("the report ends its upgrade section with the one line, which is no pending step",
                text.count("/formal:formal-init") == 1 and f"\n  {FORMAL_LINE}\n\nsetup probe: " in text and "no upgrade step pending" in text.splitlines()[-1], text[-600:])
@@ -1665,6 +1874,7 @@ def selftest():
         upgrade_scenarios(Path(tmp), v, expect)
         latest_scenarios(Path(tmp), v, expect)
         marker_scenarios(Path(tmp), v, expect)
+        forms_scenarios(Path(tmp), v, expect)
     for k, was in saved.items():
         if was is None:
             os.environ.pop(k, None)

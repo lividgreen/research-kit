@@ -4004,6 +4004,9 @@ def kit_main_tree(root):
     return None if main == top else main / under
 
 
+RESTART = "restart the session, then read the pins again"
+
+
 def kit_pins(root, version, record=None, latest=None, dirty=None, main_tree=None):
     """The places a project pins the kit — the hooks' `rev`, the Claude Code marketplace's `ref` in the project's
     settings, the version of each plugin of the marketplace Claude Code installed for the project (`record`, the
@@ -4101,6 +4104,7 @@ def kit_pins(root, version, record=None, latest=None, dirty=None, main_tree=None
             steps.append("claude plugin marketplace update research-kit")
         steps += [f"claude plugin update {n} --scope {inst[n].get('scope') or 'project'}" for n in lag]
         steps += [f"claude plugin install {n} --scope project" for n in missing]
+        moves = bool(steps)  # a plugin or the marketplace moves: the session is to restart
         if tags.get("the hooks' rev", T) != T:
             steps.append(f"set the hooks' `rev` to {T} in .pre-commit-config.yaml (`prek autoupdate` or `pre-commit autoupdate` does it)")
         if local:
@@ -4109,7 +4113,8 @@ def kit_pins(root, version, record=None, latest=None, dirty=None, main_tree=None
                          "`formal-cite`, `formal-anchors`, `formal-register`, as the project has them)")
         if tags.get("the plugin this runs from", T) != T:
             steps.append(f"move the plugin this runs from to {T}: its agent's marketplace pin, or by hand for a clone or a copy")
-        steps.append("restart the session, then read the pins again")
+            moves = True
+        steps.append(RESTART if moves else "read the pins again")
         oldest = min((t for t in tags.values() if kit_tag(t)), key=kit_tag, default=None)
         if oldest and kit_tag(T) and kit_tag(oldest) < kit_tag(T):
             releases = f"read the Upgrading paragraph of each release after {oldest} up to {T}, in {kit_changelog(T)}"
