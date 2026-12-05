@@ -12,6 +12,7 @@ Its one rule is to save what is important for the work; its test is the clone: c
 
 1. The records say what the session knows: the log's top State paragraph is current, and its next action names the card the next session takes first, and not the route to take it by nor what to read first.
    A decision that waits on you is named there by the task that holds it, never carried as prose alone.
+   The entry closes with the Freeze paragraph, `**Freeze.** 2026-03-02.`, which `flow log add FILE --freeze` adds with the day and an entry extended by hand takes by hand; its commit is the base of the next freeze's report.
    The State paragraph says where the work stands and the next move, and never the gates' result or the push, which are facts about the commit and go in the turn's report, step 7.
 2. What only the conversation holds is flushed, turn by turn, your messages and the replies both: an idea in your words, a ruling where the rules live, never a card's content, a reading into the record it is about, a correction as a dated line, an open question as a question or an idea, a decision still open that waits on you as a task in your deck whose title names it, the card that waits blocked on it; then everything the session created is closed or left with a note, and each card the session's hand holds is named in the log entry with what the session did on it, one left untouched being returned or passed with a note.
    A freeze ranks nothing; a directive for the next session goes to the inbox, one directive, never a summary.
@@ -27,12 +28,13 @@ Its one rule is to save what is important for the work; its test is the clone: c
 
 ## The report
 
-The script prints the tables it can compute exactly, from the records now against the records at the base `flow touched` reads (or `--since REV`), and leaves a line opening with `AGENT:` for each part that is the agent's, which the agent replaces with its words.
+The script prints the tables it can compute exactly, from the records now against the records at the previous freeze, the commit in which the newest committed Freeze paragraph first appeared (or `--since REV`), and leaves a line opening with `AGENT:` for each part that is the agent's, which the agent replaces with its words.
 A title is the record's, whole, a card backticked, and a change is `was → now` in the fixed words (`held`, `answered`, `done`, `returned`, `passed`, `blocked`, `parked`, `new`, or a closing state's own word); the clause is the first sentence of the note the transition wrote, which the agent may reword.
 The rows are the closed cards first, then those still held, then returned, then newly minted, a new finding a row of its own; the clause of a record new since the base is `minted`, which the agent may reword.
 Where more than ten findings that stood at the base changed, the table has one row a kind of change in their place, and `flow report freeze --all` lists each.
-A session that committed its work before the freeze runs the report with `--since` the commit before its first, and the `Compared with` line shows the base taken.
-The line under the heading names the commit compared with: run after the freeze's commit, the report compares with that commit and lists no card, which is why it is run before it.
+A Freeze paragraph in the tree and in no commit is this freeze's own and is not the base, so a session that committed an entry before its freeze is compared whole.
+Where no committed entry holds a Freeze paragraph yet, the base is the commit of the log's newest committed entry.
+The line under the heading names the commit compared with and which it is, `the freeze of 2026-03-02` or `the commit of the log's entry of 2026-03-02, no freeze being marked yet`: run after the freeze's commit, the report compares with that commit and lists no card, which is why it is run before it.
 Every section is printed, an empty one as one short line; the checklist lists every item `flow state --check` lists for the session, answered by the agent, the clean ones on one line, an item that needs its own words keeping its line.
 Without git, or with no committed log entry, the report prints the present state and says which comparison it did not make.
 One report, its titles invented:
@@ -42,7 +44,7 @@ One report, its titles invented:
 
 ## Cards since the last freeze
 
-Compared with `f3a9c21`, the commit of the log's entry of 2026-03-02.
+Compared with `f3a9c21`, the freeze of 2026-03-02.
 
 | Card | Title | Was → now | What happened |
 | --- | --- | --- | --- |
@@ -71,7 +73,7 @@ The agent's hand is empty; the ranked list's first card is `question-0009`.
 
 ## The check under it
 
-`flow state --check` decides what a machine can see of a freeze and fails on two things: the log's top entry not dated today while the tree changed since the newest committed entry, and a record changed since then that no entry names.
+`flow state --check` decides what a machine can see of a freeze and fails on three things: the log's top entry not dated today while the tree changed since the newest committed entry, the log's top entry dated today and holding no Freeze paragraph, and a record changed since then that no entry names.
 A record whose only change is its rank, which one renumbering gives every record below the one inserted, is not asked to be named, and an entry may name a range of ids written `finding-0015…0035` where it would otherwise write each out.
 `flow touched --unnamed` lists those records before the entry is written, so it names them without the ids gathered by hand.
 It prints each held card, a task handed to a prover session among them, with its drawn date and its age in days, for the State paragraph, and fails on none, since each hand continues its own work.
