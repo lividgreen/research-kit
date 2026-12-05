@@ -19,6 +19,14 @@ The `research` plugin:
 - `research-init` asks for `### Reviews` where the probe's `instructions` step says so, the project having documents with a References section, in its steps 2 and 5.
 - The setup's commit is `research-kit vA to vB` where the setup moved `[kit] release`, the two tags as the probe printed them, and `research-kit set up` otherwise, a first setup included.
 - The skill's `pins` item and the page say that the **Upgrading** paragraphs are in the changelog online and in no plugin, by decision until the kit's v1.0, and that the agent reads those of the releases in the range at the URL the probe prints and decides from the project's tree which steps apply.
+- The dashboard's component protocol is numbered and carries its faces in the manifests.
+  A manifest carries `"protocol": 1`, a manifest without it read as 1; a route whose view the dashboard does not know is rendered as `lines`, and a manifest of a higher number is mounted, with a line on the components' page saying its number is newer.
+- A manifest declares its faces under `faces`, each `{"word", "sign", "colour"}` with a sign and a colour named from a palette the dashboard owns: twelve colours (`violet`, `blue`, `teal`, `brick`, `ink`, `bronze`, `slate`, `indigo`, `green`, `magenta`, `orchid`, `wine`) and twelve signs (`bulb`, `query`, `check`, `gem`, `flag`, `compass`, `book`, `star`, `bolt`, `eye`, `bubble`, `flask`), listed with their looks in `references/protocol.md`.
+  The dashboard holds no kind any more: the seven faces of the flow and the library are declared by their manifests and render as they did, the selftest holding the card's HTML of each of the seven; a face, a sign or a colour the dashboard does not know is the neutral grey face with no sign.
+- The items of a `refs` section are `{"id", "title", "type"}`, `flow show` adding `type` to its links and back-references under `--json` (and `flow find --signals` to its `answers` and `serves`); the small card's band takes the face `card.faces` gives that type, and an item with no type, whatever its id opens with, the neutral band.
+- A manifest may name a `workspace`; the flow and the library are `Research`, and a component without the key is a workspace of its own under its title.
+  The header carries the workspaces as plain links, the current one marked, with the navigation under it showing that workspace's entries alone; `/` opens the first workspace, and the `links` patterns work across workspaces.
+  `dashboard --list` prints each component's workspace.
 
 The `formal` plugin:
 

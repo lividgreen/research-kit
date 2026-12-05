@@ -29,8 +29,10 @@ answer, laid as cards where the manifest has `card` and as a table of rows where
 string is mapped to the command's flags, a `params` entry with `choices` is a select, and the answer's
 `next` pages it), `table` (the zones of an answer: hands, the board's goals and directions, decks and piles of cards), `record` (one
 answer's card, fields, body and sections), `tables` (several answers, one table each) and `check`
-(problems, warnings, coverage).  The manifest's `card` key says how a record is laid on a card's face
-and its `home` which page `/` goes to.  Standard library only, no script in a page and nothing fetched
+(problems, warnings, coverage).  The manifest's `card` key says how a record is laid on a card's face,
+its `faces` declare the word, the sign and the colour of each kind (names from the palette this file owns), its `workspace`
+groups its pages under one name in the header, its `protocol` is the number of the protocol it speaks, and its `home` is
+the page its workspace's link goes to.  A view of another name is laid as `lines`.  Standard library only, no script in a page and nothing fetched
 from another host; Markdown bodies use the `markdown` package when it is installed and fall back to
 paragraphs otherwise.  Binds to localhost by default and writes nothing.  `--selftest` mounts stub
 components and renders every view.
@@ -62,6 +64,8 @@ except ImportError:  # pragma: no cover
 
 KNOWN = {"flow": "flow.toml", "library": "library.toml"}  # the commands found on PATH, and their bindings
 TIMEOUT = 60
+PROTOCOL = 1  # the manifest protocol this dashboard speaks
+VIEWS = ("markdown", "lines", "list", "table", "record", "tables", "check")  # a route's view of any other name is laid as `lines`
 _REQ = threading.local()  # the request being answered, for the header to mark its entry
 
 
@@ -82,6 +86,7 @@ class Component:
     def __init__(self, name, command, root):
         self.name, self.command, self.root = name, list(command), root
         self.manifest = None
+        self.protocol, self.space, self.faces = PROTOCOL, name, {}
 
     def ask(self, *args):
         """One question, answered as JSON; a command that does not answer is an error dict."""
@@ -101,6 +106,9 @@ class Component:
         if not isinstance(m, dict) or not m.get("mount") or not isinstance(m.get("routes"), list):
             raise Refused(f"{self.name}: `pages` did not answer a manifest: {problem_of(ans)}")
         self.manifest = m
+        self.protocol = protocol_of(m)
+        self.space = space_of(self)
+        self.faces = {}
         self.mount = m["mount"].rstrip("/") or "/"
         self.routes = []
         for rt in m["routes"]:
@@ -119,6 +127,27 @@ class Component:
                     return None, None
                 return rt, params
         return None, None
+
+
+def protocol_of(m):
+    """The manifest's protocol number; a manifest without one, or with one that is no whole number from 1, is read as 1."""
+    p = m.get("protocol", 1)
+    return p if isinstance(p, int) and not isinstance(p, bool) and p >= 1 else 1
+
+
+def space_of(c):
+    """A component's workspace: the manifest's `workspace`, else its title, else its name: a workspace of its own."""
+    m = getattr(c, "manifest", None) or {}
+    for w in (m.get("workspace"), m.get("title"), getattr(c, "name", None)):
+        if isinstance(w, str) and w.strip():
+            return w.strip()
+    return "Components"
+
+
+def home_of(c):
+    """The component's home page where its manifest names one: a path with one `/` first and no backslash (`/\\x` reads as `//x`)."""
+    home = c.manifest.get("home")
+    return home if isinstance(home, str) and re.fullmatch(r"/(?![/\\])[^\\]*", home) else None
 
 
 def problem_of(ans):
@@ -294,7 +323,8 @@ body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.45 system-ui,-app
 a{color:var(--acc)}a:focus-visible{outline:2px solid currentColor;outline-offset:2px}
 header{background:var(--bar);border-bottom:1px solid var(--line)}
 header .in{max-width:1500px;margin:0 auto;padding:14px 32px;display:flex;flex-wrap:wrap;align-items:baseline;gap:8px 22px}
-header a{color:var(--fg)}header a[aria-current=page]{font-weight:700}
+header a{color:var(--fg)}header a[aria-current]{font-weight:700}
+header .ws{display:flex;flex-wrap:wrap;gap:4px 14px}
 header .brand{font:700 18px var(--serif);text-decoration:none}
 header .sep{color:var(--mut)}
 main{max-width:1500px;margin:0 auto;padding:28px 32px 48px}
@@ -344,8 +374,6 @@ box-shadow:var(--lines),var(--glow),var(--shadow);color:var(--ink);text-decorati
 .cd.fg{--w:6px;--frame:linear-gradient(135deg,#8a6410 0%,#f6dc86 22%,#b98a1c 45%,#fbeeb4 68%,#8a6410 100%);
 --lines:inset 0 0 0 1px #6e4f08,0 0 0 1px #6e4f08;--glow:0 0 16px rgba(244,205,96,.6);
 --plate:linear-gradient(115deg,#f1d687 0%,#fff6d8 38%,#efd07a 72%,#fbeebb 100%)}
-.cd.k-idea{--band:#6a4c9c}.cd.k-question{--band:#2a5599}.cd.k-task{--band:#1d6b5c}.cd.k-finding{--band:#9a3a2e}
-.cd.k-goal{--band:#1f2a36}.cd.k-direction{--band:#8a5a1c}.cd.k-work{--band:#4a5560}
 .cd .band{display:flex;align-items:center;gap:6px;padding:5px 8px;background:var(--band);color:#fff;min-height:30px}
 .cd .pip{min-width:20px;height:20px;padding:0 5px;border-radius:10px;background:#fff;color:#1d1c1a;font-size:12px;font-weight:700;line-height:20px;text-align:center}
 .cd .cid{margin-left:auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:11px var(--mono)}
@@ -398,8 +426,6 @@ box-shadow:var(--lines),var(--glow),var(--shadow);color:var(--ink);text-decorati
 .mini .mb{display:flex;align-items:baseline;gap:8px;padding:3px 9px;background:var(--band,#5b6068);color:#fff;font-size:11px}
 .mini .mb i{font:normal 11px var(--mono)}.mini .mb em{margin-left:auto;font-style:normal}
 .mini .mt{padding:7px 9px 8px;font:700 13px/1.25 var(--serif);overflow-wrap:anywhere}
-.mini.k-idea .mb{--band:#6a4c9c}.mini.k-question .mb{--band:#2a5599}.mini.k-task .mb{--band:#1d6b5c}.mini.k-finding .mb{--band:#9a3a2e}
-.mini.k-goal .mb{--band:#1f2a36}.mini.k-direction .mb{--band:#8a5a1c}.mini.k-work .mb{--band:#4a5560}
 @media (max-width:640px){header .in{gap:6px 14px;padding:12px 16px}main{padding:20px 16px 40px}.article{padding:16px}}
 @media (max-width:480px){.rec .face{width:312px}.rec .big{zoom:1.3}}
 @media (max-width:360px){.rec .face{width:264px}.rec .big{zoom:1.1}}
@@ -463,15 +489,24 @@ STATE_COLS = ("state", "standing", "status", "forms", "grade", "read.grade")
 
 _SVG = ('<svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="#ffffff" stroke-width="1.5" '
         'stroke-linecap="round" stroke-linejoin="round">%s</svg>')
-# the seven faces the dashboard knows: the kind's word, its band colour, its sign (an inline stroke SVG, never an emoji)
-FACES = {
-    "idea": ("Idea", _SVG % '<path d="M8 1.5a4.5 4.5 0 0 0-2.5 8.2V11h5V9.7A4.5 4.5 0 0 0 8 1.5z"/><path d="M6 12.8h4M6.8 14.5h2.4"/>'),
-    "question": ("Question", _SVG % '<circle cx="8" cy="8" r="6.3"/><path d="M6.2 6.3a1.9 1.9 0 1 1 2.8 1.7c-.6.3-1 .8-1 1.4M8 11.6v.1"/>'),
-    "task": ("Task", _SVG % '<rect x="2.5" y="2.5" width="11" height="11" rx="2"/><path d="M5.2 8.3l2 2 3.6-4.3"/>'),
-    "finding": ("Finding", _SVG % '<path d="M8 1.8l5.4 6.2L8 14.2 2.6 8z"/><path d="M5.6 8L8 10.6 10.4 8"/>'),
-    "goal": ("Goal", _SVG % '<path d="M4 14.5V2M4 2.5h7.5l-1.8 3 1.8 3H4"/>'),
-    "direction": ("Direction", _SVG % '<circle cx="8" cy="8" r="6.3"/><path d="M10.6 5.4L9 9 5.4 10.6 7 7z"/>'),
-    "work": ("Work", _SVG % '<path d="M3 2.5h8.5A1.5 1.5 0 0 1 13 4v9.5H4.5A1.5 1.5 0 0 1 3 12z"/><path d="M3 12a1.5 1.5 0 0 1 1.5-1.5H13"/>'),
+# The palette the dashboard owns: the names a component's `faces` may use.  A colour is a band colour (white text on
+# each at 4.5:1 or better), a sign an inline stroke SVG, never an emoji.  The dashboard holds no kind: which kind
+# takes which colour and sign is the component's declaration.
+PALETTE = {"violet": "#6a4c9c", "blue": "#2a5599", "teal": "#1d6b5c", "brick": "#9a3a2e", "ink": "#1f2a36", "bronze": "#8a5a1c",
+           "slate": "#4a5560", "indigo": "#1616c5", "green": "#0e810e", "magenta": "#c5167f", "orchid": "#b416c5", "wine": "#6b2447"}
+SIGNS = {
+    "bulb": _SVG % '<path d="M8 1.5a4.5 4.5 0 0 0-2.5 8.2V11h5V9.7A4.5 4.5 0 0 0 8 1.5z"/><path d="M6 12.8h4M6.8 14.5h2.4"/>',
+    "query": _SVG % '<circle cx="8" cy="8" r="6.3"/><path d="M6.2 6.3a1.9 1.9 0 1 1 2.8 1.7c-.6.3-1 .8-1 1.4M8 11.6v.1"/>',
+    "check": _SVG % '<rect x="2.5" y="2.5" width="11" height="11" rx="2"/><path d="M5.2 8.3l2 2 3.6-4.3"/>',
+    "gem": _SVG % '<path d="M8 1.8l5.4 6.2L8 14.2 2.6 8z"/><path d="M5.6 8L8 10.6 10.4 8"/>',
+    "flag": _SVG % '<path d="M4 14.5V2M4 2.5h7.5l-1.8 3 1.8 3H4"/>',
+    "compass": _SVG % '<circle cx="8" cy="8" r="6.3"/><path d="M10.6 5.4L9 9 5.4 10.6 7 7z"/>',
+    "book": _SVG % '<path d="M3 2.5h8.5A1.5 1.5 0 0 1 13 4v9.5H4.5A1.5 1.5 0 0 1 3 12z"/><path d="M3 12a1.5 1.5 0 0 1 1.5-1.5H13"/>',
+    "star": _SVG % '<path d="M8 1.8l1.9 4 4.3.5-3.2 3 .9 4.3L8 11.4l-3.9 2.2.9-4.3-3.2-3 4.3-.5z"/>',
+    "bolt": _SVG % '<path d="M9 1.5L3.5 9H8l-1 5.5L12.5 7H8z"/>',
+    "eye": _SVG % '<path d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8z"/><circle cx="8" cy="8" r="2"/>',
+    "bubble": _SVG % '<path d="M2.5 3h11v7.5h-6L4.5 13.5v-3h-2z"/>',
+    "flask": _SVG % '<path d="M6.3 1.8h3.4M7 1.8v4.5L3 13.2h10L9 6.3V1.8"/>',
 }
 WAITING = ("parked", "blocked")  # the standings whose card lies on greyer paper
 GEM = {"f0": "#8b877c", "f1": "#6f6b61", "fs": "#5f6973", "fg": "#a37410"}
@@ -520,12 +555,13 @@ def meter_html(m, i, n, cls):
     return f'<span class="m" title="{esc(m["label"])}: {esc(word)}">{esc(m["label"])} {svg}</span>'
 
 
-def face_parts(spec, rec):
-    """What a record prints on a face, by the manifest's `card` paths: a dict, the same for a card and for the record's page."""
+def face_parts(spec, rec, faces=None):
+    """What a record prints on a face, by the manifest's `card` paths: a dict, the same for a card and for the record's page.
+    `faces` is the component's declared faces, as `declare_faces` resolves them."""
     lab = dig(rec, spec["label"]) if spec.get("label") else None
     lab = None if lab in (None, "") else str(lab)
-    face = spec.get("face") if spec.get("face") else (spec.get("faces") or {}).get(lab)
-    face = face if face in FACES else None
+    key = spec.get("face") if spec.get("face") else (spec.get("faces") or {}).get(lab)
+    face = (faces or {}).get(key) if isinstance(key, str) else None
     standing, spath = None, None
     paths = spec.get("standing") or []
     for p in [paths] if isinstance(paths, str) else paths:
@@ -553,17 +589,17 @@ def face_parts(spec, rec):
             "tags": " · ".join(map(str, tags)) if isinstance(tags, list) else (tags or ""),
             "rank": None if rank in (None, "") else rank, "label": lab, "face": face, "standing": standing,
             "place": dig(rec, spec["place"]) if spec.get("place") else None, "lines": lines, "meters": meters, "frame": frame,
-            "word": cap(lab) if lab else FACES[face][0] if face else ""}
+            "word": cap(lab) if lab else face["word"] if face else ""}
 
 
-def card_html(spec, rec):
+def card_html(spec, rec, faces=None):
     """One card, 240 px wide: the band, the title, the type line, the text box, the parameters and the foot, the whole one link."""
-    c = face_parts(spec, rec)
+    c = face_parts(spec, rec, faces)
     face = c["face"]
     waiting = any(w in WAITING for w in (c["standing"] or "").split(", "))
-    cls = " ".join(["cd", "k-" + face if face else "k-x", c["frame"]] + (["wt"] if waiting else []))
+    cls = " ".join(["cd", face["cls"] if face else "k-x", c["frame"]] + (["wt"] if waiting else []))
     pip = f'<span class="pip" title="its place on the ranked list">{esc(c["rank"])}</span>' if c["rank"] is not None else ""
-    band = f'<span class="band">{pip}{FACES[face][1] if face else ""}<span class="cid">{esc(c["id"])}</span></span>'
+    band = f'<span class="band">{pip}{face["sign"] if face else ""}<span class="cid">{esc(c["id"])}</span></span>'
     plate = f'<span class="plate"><span class="ttl">{esc(c["title"])}</span></span>'
     typeline = f'<span class="tl"><b>{esc(c["word"])}</b><i>{esc(c["tags"])}</i></span>'
     summary = (f'<span class="sum">{esc(c["summary"])}</span>' if c["summary"] else
@@ -581,34 +617,82 @@ def card_html(spec, rec):
     return f'<div class="{cls}">{inner}</div>'
 
 
+def declare_faces(manifest, styled):
+    """The faces a manifest declares, `{key: {"word", "sign", "cls"}}`: the sign as its SVG and the class its band colour is styled
+    under.  `styled` (class -> colour name) is shared by every component, so a key two components give different colours is
+    styled twice, the later under a class of its own.  A face whose sign or colour is no name of the palette, or whose key is
+    not a lowercase word, is not declared, and a card that names it is laid neutral; a face with no word takes its key's."""
+    out = {}
+    decl = manifest.get("faces")
+    for key, f in (decl.items() if isinstance(decl, dict) else ()):
+        if not (isinstance(key, str) and re.fullmatch(r"[a-z][a-z0-9_-]*", key) and isinstance(f, dict)):
+            continue
+        sign, colour = f.get("sign"), f.get("colour")
+        if not (isinstance(sign, str) and sign in SIGNS and isinstance(colour, str) and colour in PALETTE):
+            continue
+        cls, n = "k-" + key, 1
+        while styled.get(cls, colour) != colour:
+            n += 1
+            cls = f"k-{key}-{n}"
+        styled[cls] = colour
+        word = f.get("word")
+        out[key] = {"word": word if isinstance(word, str) and word.strip() else cap(key), "sign": SIGNS[sign], "cls": cls}
+    return out
+
+
 class Site:
     def __init__(self, comps):
         self.comps = comps
         self.R = Renderer(comps)
         self.entries = [(ci, n["label"], n["path"]) for ci, c in enumerate(comps) for n in c.manifest.get("nav") or []]
+        self.styled = {}
+        for c in comps:
+            c.faces = declare_faces(c.manifest, self.styled)
+        self.spaces = list(dict.fromkeys(c.space for c in comps))  # the workspaces, in the order their first component was mounted
+
+    def face_css(self):
+        """The band colour of each declared face, on its card and on its small card."""
+        return "".join(f".cd.{cls}{{--band:{PALETTE[col]}}}.mini.{cls} .mb{{--band:{PALETTE[col]}}}\n" for cls, col in self.styled.items())
+
+    def target(self, space):
+        """Where a workspace's link goes: the home of its first component that names one, else its first component's mount."""
+        group = [c for c in self.comps if c.space == space]
+        return next((home_of(c) for c in group if home_of(c)), group[0].mount)
+
+    def current(self):
+        """The workspace of the page being read: that of the component whose mount holds the path, else the first."""
+        where = getattr(_REQ, "where", None)
+        path = where[0] if where else ""
+        comp = max((c for c in self.comps if path == c.mount or path.startswith(c.mount + "/")), key=lambda c: len(c.mount), default=None)
+        return comp.space if comp else self.spaces[0] if self.spaces else None
 
     def nav_html(self):
-        """The header's entries, each component's group after a separator; the entry of the page being read is marked."""
+        """The header's workspaces as plain links, the current one marked, then the current workspace's entries alone, each
+        component's group after a separator; the entry of the page being read is marked."""
         where = getattr(_REQ, "where", None)
+        here = self.current()
+        mark = ' aria-current="true"'
+        spaces = "".join(f'<a href="{esc(self.target(w))}"{mark if w == here else ""}>{esc(w)}</a>' for w in self.spaces)
+        entries = [(ci, label, path) for ci, label, path in self.entries if self.comps[ci].space == here]
         best, most = None, -1
-        for idx, (_, _, path) in enumerate(self.entries):
+        for idx, (_, _, path) in enumerate(entries):
             u = urlparse(path)
             q = parse_qs(u.query)
             if where and u.path == where[0] and all(where[1].get(k) == v for k, v in q.items()) and len(q) > most:
                 best, most = idx, len(q)
         out, last = [], None
-        for idx, (ci, label, path) in enumerate(self.entries):
+        for idx, (ci, label, path) in enumerate(entries):
             if last is not None and ci != last:
                 out.append('<span class="sep">|</span>')
             last = ci
             cur = ' aria-current="page"' if idx == best else ""
             out.append(f'<a href="{esc(path)}"{cur}>{esc(label)}</a>')
-        return "".join(out)
+        return (f'<span class="ws">{spaces}</span><span class="sep">|</span>' if spaces else "") + "".join(out)
 
     def page(self, title, body):
         return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>{esc(title)} · dashboard</title>
-<style>{CSS}</style></head><body><header><nav class="in" aria-label="Dashboard"><a class="brand" href="/">Dashboard</a>{self.nav_html()}
+<style>{CSS}{self.face_css()}</style></head><body><header><nav class="in" aria-label="Dashboard"><a class="brand" href="/">Dashboard</a>{self.nav_html()}
 </nav></header><main>{body}</main></body></html>"""
 
     def home(self):
@@ -616,9 +700,11 @@ class Site:
         for c in self.comps:
             m = c.manifest
             items = "".join(f'<li><a href="{esc(n["path"])}">{esc(n["label"])}</a></li>' for n in m.get("nav") or [])
+            newer = (f'<p class="mut small">its manifest speaks protocol {esc(c.protocol)}, newer than this dashboard\'s {PROTOCOL}: '
+                     f'its pages are laid as far as this dashboard knows them</p>') if c.protocol > PROTOCOL else ""
             cards.append(f'<section class="panel"><h2><a href="{esc(c.mount)}">{esc(m.get("title") or c.name)}</a></h2>'
-                         f'<p class="mut small"><code>{esc(" ".join(Path(x).name if i == 0 else x for i, x in enumerate(c.command)))}</code></p>'
-                         f'<ul class="recs">{items}</ul></section>')
+                         f'<p class="mut small"><code>{esc(" ".join(Path(x).name if i == 0 else x for i, x in enumerate(c.command)))}</code>'
+                         f' in the workspace {esc(c.space)}</p>{newer}<ul class="recs">{items}</ul></section>')
         return self.page("Dashboard", f'<h1>Dashboard</h1><p class="meta">{len(self.comps)} component(s) mounted; '
                          f'every page is the component\'s own answer, through its command with <code>--json</code>.</p>'
                          f'<div class="grid">{"".join(cards)}</div>')
@@ -643,6 +729,8 @@ class Site:
             if query.get(f):
                 args.append("--" + f)
         view = rt.get("view", "markdown")
+        if view not in VIEWS:  # a view of a newer protocol, or of none: the answer's lines
+            view = "lines"
         if view == "tables":
             return self.view_tables(comp, rt, title)
         ans = comp.ask(*args)
@@ -678,10 +766,10 @@ class Site:
 
     def mini(self, comp, item, via):
         """A link of a `refs` section as a small card: the band with the id and the link's field, the title under it."""
-        faces = (comp.manifest.get("card") or {}).get("faces") or {}
-        pre = re.match(r"([a-z]+)-", str(item.get("id")))  # an id that opens with a label of `faces` takes that face's band
-        face = faces.get(pre.group(1)) if pre else None
-        cls = "mini" + (f" k-{face}" if face in FACES else "")
+        by = (comp.manifest.get("card") or {}).get("faces") or {}  # the face `card.faces` gives the item's `type`; none, a neutral band
+        key = by.get(item.get("type")) if isinstance(item.get("type"), str) else None
+        face = comp.faces.get(key) if isinstance(key, str) else None
+        cls = "mini" + (f" {face['cls']}" if face else "")
         href = self.R.href(str(item.get("id")))
         inner = (f'<span class="mb"><i>{esc(item.get("id"))}</i><em>{esc(via.replace("_", " "))}</em></span>'
                  f'<span class="mt">{esc(item.get("title"))}</span>')
@@ -717,14 +805,14 @@ class Site:
         crumb = f'<p class="meta">{esc(comp.manifest.get("title") or comp.name)} / <code>{esc(title)}</code></p>'
         heading = rec.get(rt["heading"]) if rt.get("heading") else None
         if spec:
-            c = face_parts(spec, rec)
+            c = face_parts(spec, rec, comp.faces)
             skip = hide | {p for p in (c["carried"]) if p}
             heading = heading or c["title"] or title
             summary = f"<p>{R.inline(c['summary'])}</p>" if c["summary"] else ""
             dl = "".join(f"<div><dt>{esc(k.replace('_', ' '))}</dt><dd>{h}</dd></div>" for k, h in self.fields(rec, skip, hrefs))
             dl = f'<dl class="dl">{dl}</dl>' if dl else ""
             article = f'<article class="panel article"><h1>{R.inline(heading)}</h1>{summary}{body}{dl}</article>'
-            return self.page(title, f'{crumb}<div class="rec"><div class="face"><div class="big">{card_html(spec, rec)}</div></div>'
+            return self.page(title, f'{crumb}<div class="rec"><div class="face"><div class="big">{card_html(spec, rec, comp.faces)}</div></div>'
                                     f'<div class="main">{article}{secs}</div></div>')
         named = rec.get("title") if not heading else None  # a record's `title` heads its page where the route names no heading field
         rows = "".join(f"<tr><th>{esc(k.replace('_', ' '))}</th><td>{h}</td></tr>"
@@ -777,7 +865,7 @@ class Site:
             meta.append(f'<a href="{esc(path + ("?" + urlencode(q) if q else ""))}">first page</a>')
         head = f"<h1>{esc(title)}</h1>{form}<p class='meta'>{' · '.join(meta)}</p>"
         if spec:  # the component lays its records on a face
-            return self.page(title, head + (f'<div class="cards">{"".join(card_html(spec, r) for r in recs)}</div>' if recs else "<p class='mut'>none</p>"))
+            return self.page(title, head + (f'<div class="cards">{"".join(card_html(spec, r, comp.faces) for r in recs)}</div>' if recs else "<p class='mut'>none</p>"))
         cols = rt.get("columns") or (sorted(recs[0].keys()) if recs else [])
         link = rt.get("link") or {}
         th = "".join(f"<th>{esc(c.split('.')[-1])}</th>" for c in cols)
@@ -807,7 +895,7 @@ class Site:
             return lst + ("?" + q if q else "") if lst else None
 
         def cards(z):
-            return "".join(card_html(spec, r) for r in z.get("cards") or [] if isinstance(r, dict))
+            return "".join(card_html(spec, r, comp.faces) for r in z.get("cards") or [] if isinstance(r, dict))
 
         def heading(z, note=""):
             word = f'<span class="note">{esc(note)}</span>' if note else ""
@@ -908,13 +996,14 @@ def respond(site, path):
     """(status, html) for a request path with its query: what the server sends, usable without one."""
     u = urlparse(path)
     _REQ.where = (u.path, parse_qs(u.query))
-    if u.path == "/":
-        for c in site.comps:  # the first component that names a home page is where `/` goes
-            home = c.manifest.get("home")
-            if isinstance(home, str) and re.fullmatch(r"/(?![/\\])[^\\]*", home):  # one `/` first, and no backslash: `/\x` reads as `//x`
-                return 302, home
-        if len(site.comps) == 1:
-            return 302, site.comps[0].mount
+    if u.path == "/":  # the first workspace opens: the home of its first component that names one, else its first component's mount
+        first = space_of(site.comps[0])
+        group = [c for c in site.comps if space_of(c) == first]
+        for c in group:
+            if home_of(c):
+                return 302, home_of(c)
+        if len(group) == 1:
+            return 302, group[0].mount
         return 200, site.home()
     comp = max((c for c in site.comps if u.path == c.mount or u.path.startswith(c.mount + "/")),
                key=lambda c: len(c.mount), default=None)
@@ -1004,9 +1093,13 @@ CARDS = [
     card(9, "gizmo", "open", "ninth", "a kind nobody knows", "odd"),
 ]
 FACES = {"idea": "idea", "question": "question", "task": "task", "finding": "finding", "goal": "goal", "direction": "direction",
-         "paper": "work", "item": "task"}
+         "paper": "work"}
+DECL = {"idea": {"word": "Idea", "sign": "bulb", "colour": "violet"}, "question": {"word": "Question", "sign": "query", "colour": "blue"},
+        "task": {"word": "Task", "sign": "check", "colour": "teal"}, "finding": {"word": "Finding", "sign": "gem", "colour": "brick"},
+        "goal": {"word": "Goal", "sign": "flag", "colour": "ink"}, "direction": {"word": "Direction", "sign": "compass", "colour": "bronze"},
+        "work": {"word": "Work", "sign": "book", "colour": "slate"}}
 if cmd == "pages":
-    out = {"ok": True, "pages": {"component": "stub", "title": "Stub", "mount": "/stub", "home": "/stub/table",
+    out = {"ok": True, "pages": {"component": "stub", "protocol": 1, "workspace": "Research", "faces": DECL, "title": "Stub", "mount": "/stub", "home": "/stub/table",
         "nav": [{"label": "Table", "path": "/stub/table"}, {"label": "Open", "path": "/stub/list?state=open"}, {"label": "Stub", "path": "/stub"},
                 {"label": "Check", "path": "/stub/check"}],
         "card": {"id": "id", "title": "title", "summary": "summary", "tags": "tags", "rank": "rank", "label": "type", "faces": FACES,
@@ -1025,6 +1118,7 @@ if cmd == "pages":
                           {"field": "sites", "title": "Sites", "as": "sites"}]},
             {"path": "/stub/h/{id}", "view": "record", "run": ["show", "{id}"], "title": "{id}", "fields": "records.0", "heading": "label", "hide": ["label"]},
             {"path": "/stub/lines", "view": "lines", "run": ["state"], "field": "lines", "title": "Lines"},
+            {"path": "/stub/odd", "view": "gizmo", "run": ["state"], "field": "lines", "title": "Odd"},
             {"path": "/stub/tables", "view": "tables", "title": "Tables", "tables": [{"title": "T", "run": ["cands"], "field": "rows", "columns": ["a", "b"]}]},
             {"path": "/stub/check", "view": "check", "run": ["check"], "title": "Check"}]}}
 elif cmd == "index":
@@ -1063,11 +1157,12 @@ elif cmd == "show":
         rec = dict(hit[0], label="Label of one", doi="10.1/x", url=" JavaScript:alert(1)", secret={"path": "hidden", "n": 3})
         out = {"ok": True, "records": [rec],
                "body": "A body naming item-002, [a script](java\tscript:alert(2)) and [a page](https://example.org/).\n",
-               "links": {"serves": [{"id": "goal-0001", "title": "Goal & more"}]},
-               "backlinks": {"references": [{"id": "item-002", "title": "second <i>"}]},
+               "links": {"serves": [{"id": "goal-0001", "title": "Goal & more", "type": "goal"}],
+                         "answers": [{"id": "task-0004", "title": "no type"}, {"id": "idea-0002", "title": "a type nobody declared", "type": "gizmo"}]},
+               "backlinks": {"references": [{"id": "item-002", "title": "second <i>", "type": "task"}]},
                "sites": [{"path": "a.md", "line": 3, "text": "cites item-001"}]}
 elif cmd == "state":
-    out = {"ok": True, "lines": ["a.md:1: one", "a.md:2: item-002 here"]}
+    out = {"ok": True, "lines": ["a.md:1: one", "a.md:2: item-002 here", "a.md:3: note-009 too"]}
 elif cmd == "cands":
     out = {"ok": True, "rows": [{"a": 1, "b": "x"}]}
 elif cmd == "check":
@@ -1077,7 +1172,293 @@ else:
 print(json.dumps(out))
 '''
 # the same component with no `card` and no `home`, mounted elsewhere: it renders rows, and `/` stays as it was
-PLAIN = STUB.replace('"/stub', '"/plain').replace('"card":', '"nocard":').replace('"home":', '"nohome":')
+PLAIN = (STUB.replace('"/stub', '"/plain').replace('"links": [', '"links": [{"pattern": r"\\bnote-\\d{3}\\b", "path": "/plain/n/{0}"}, ').replace('"card":', '"nocard":').replace('"home":', '"nohome":').replace('"workspace": "Research", ', "")
+         .replace('"faces": DECL, ', ""))
+# a manifest of a protocol newer than this dashboard's, with a route of a view it does not know
+FUTURE = PLAIN.replace('"/plain', '"/future').replace('"protocol": 1', '"protocol": 2')
+
+
+# The card of each of the seven kinds as the dashboard laid it before the faces moved into the manifests, held byte for byte:
+# the record of `kit_rec` and the kit's card and faces below must render to these.  Held here, a change to a face cannot go unseen.
+KIT_HTML = {
+    "idea": (
+        '<a class="cd k-idea fg" href="/flow/r/idea-0001">'
+        '<span class="band">'
+        '<span class="pip" title="its place on the ranked list">2</span>'
+        '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="#ffffff" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">'
+        '<path d="M8 1.5a4.5 4.5 0 0 0-2.5 8.2V11h5V9.7A4.5 4.5 0 0 0 8 1.5z"/>'
+        '<path d="M6 12.8h4M6.8 14.5h2.4"/>'
+        '</svg>'
+        '<span class="cid">idea-0001</span>'
+        '</span>'
+        '<span class="plate">'
+        '<span class="ttl">A idea &lt;x&gt;</span>'
+        '</span>'
+        '<span class="tl">'
+        '<b>Idea</b>'
+        '<i>a · b</i>'
+        '</span>'
+        '<span class="box">'
+        '<span class="sum">summary of idea</span>'
+        '<span class="lns">'
+        '<span class="ln">'
+        '<b>serves</b> g</span>'
+        '<span class="ln">'
+        '<b>due</b> d</span>'
+        '</span>'
+        '</span>'
+        '<span class="ms">'
+        '<span class="m" title="value: high">value <svg role="img" aria-label="value: high" width="36" height="12" viewBox="0 0 36 12">'
+        '<path d="M6 1l5 5-5 5-5-5z" fill="#a37410" stroke="#a37410" stroke-width="1.3"/>'
+        '<path d="M18 1l5 5-5 5-5-5z" fill="#a37410" stroke="#a37410" stroke-width="1.3"/>'
+        '<path d="M30 1l5 5-5 5-5-5z" fill="#a37410" stroke="#a37410" stroke-width="1.3"/>'
+        '</svg>'
+        '</span>'
+        '</span>'
+        '<span class="foot">'
+        '<span class="badge s-held">held</span>'
+        '<span class="pl">ann&#x27;s hand</span>'
+        '</span>'
+        '</a>'
+    ),
+    "question": (
+        '<a class="cd k-question fg" href="/flow/r/question-0001">'
+        '<span class="band">'
+        '<span class="pip" title="its place on the ranked list">2</span>'
+        '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="#ffffff" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">'
+        '<circle cx="8" cy="8" r="6.3"/>'
+        '<path d="M6.2 6.3a1.9 1.9 0 1 1 2.8 1.7c-.6.3-1 .8-1 1.4M8 11.6v.1"/>'
+        '</svg>'
+        '<span class="cid">question-0001</span>'
+        '</span>'
+        '<span class="plate">'
+        '<span class="ttl">A question &lt;x&gt;</span>'
+        '</span>'
+        '<span class="tl">'
+        '<b>Question</b>'
+        '<i>a · b</i>'
+        '</span>'
+        '<span class="box">'
+        '<span class="sum">summary of question</span>'
+        '<span class="lns">'
+        '<span class="ln">'
+        '<b>serves</b> g</span>'
+        '<span class="ln">'
+        '<b>due</b> d</span>'
+        '</span>'
+        '</span>'
+        '<span class="ms">'
+        '<span class="m" title="value: high">value <svg role="img" aria-label="value: high" width="36" height="12" viewBox="0 0 36 12">'
+        '<path d="M6 1l5 5-5 5-5-5z" fill="#a37410" stroke="#a37410" stroke-width="1.3"/>'
+        '<path d="M18 1l5 5-5 5-5-5z" fill="#a37410" stroke="#a37410" stroke-width="1.3"/>'
+        '<path d="M30 1l5 5-5 5-5-5z" fill="#a37410" stroke="#a37410" stroke-width="1.3"/>'
+        '</svg>'
+        '</span>'
+        '<span class="m" title="effort: medium">effort <svg role="img" aria-label="effort: medium" width="28" height="12" viewBox="0 0 28 12">'
+        '<rect x="1" y="1" width="6" height="10" rx="1.5" fill="#1d1c1a" stroke="#1d1c1a" stroke-width="1.3"/>'
+        '<rect x="11" y="1" width="6" height="10" rx="1.5" fill="#1d1c1a" stroke="#1d1c1a" stroke-width="1.3"/>'
+        '<rect x="21" y="1" width="6" height="10" rx="1.5" fill="none" stroke="#1d1c1a" stroke-width="1.3"/>'
+        '</svg>'
+        '</span>'
+        '</span>'
+        '<span class="foot">'
+        '<span class="badge s-held">held</span>'
+        '<span class="pl">ann&#x27;s hand</span>'
+        '</span>'
+        '</a>'
+    ),
+    "task": (
+        '<a class="cd k-task fg" href="/flow/r/task-0001">'
+        '<span class="band">'
+        '<span class="pip" title="its place on the ranked list">2</span>'
+        '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="#ffffff" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">'
+        '<rect x="2.5" y="2.5" width="11" height="11" rx="2"/>'
+        '<path d="M5.2 8.3l2 2 3.6-4.3"/>'
+        '</svg>'
+        '<span class="cid">task-0001</span>'
+        '</span>'
+        '<span class="plate">'
+        '<span class="ttl">A task &lt;x&gt;</span>'
+        '</span>'
+        '<span class="tl">'
+        '<b>Task</b>'
+        '<i>a · b</i>'
+        '</span>'
+        '<span class="box">'
+        '<span class="sum">summary of task</span>'
+        '<span class="lns">'
+        '<span class="ln">'
+        '<b>serves</b> g</span>'
+        '<span class="ln">'
+        '<b>due</b> d</span>'
+        '</span>'
+        '</span>'
+        '<span class="ms">'
+        '<span class="m" title="value: high">value <svg role="img" aria-label="value: high" width="36" height="12" viewBox="0 0 36 12">'
+        '<path d="M6 1l5 5-5 5-5-5z" fill="#a37410" stroke="#a37410" stroke-width="1.3"/>'
+        '<path d="M18 1l5 5-5 5-5-5z" fill="#a37410" stroke="#a37410" stroke-width="1.3"/>'
+        '<path d="M30 1l5 5-5 5-5-5z" fill="#a37410" stroke="#a37410" stroke-width="1.3"/>'
+        '</svg>'
+        '</span>'
+        '<span class="m" title="effort: medium">effort <svg role="img" aria-label="effort: medium" width="28" height="12" viewBox="0 0 28 12">'
+        '<rect x="1" y="1" width="6" height="10" rx="1.5" fill="#1d1c1a" stroke="#1d1c1a" stroke-width="1.3"/>'
+        '<rect x="11" y="1" width="6" height="10" rx="1.5" fill="#1d1c1a" stroke="#1d1c1a" stroke-width="1.3"/>'
+        '<rect x="21" y="1" width="6" height="10" rx="1.5" fill="none" stroke="#1d1c1a" stroke-width="1.3"/>'
+        '</svg>'
+        '</span>'
+        '</span>'
+        '<span class="foot">'
+        '<span class="badge s-held">held</span>'
+        '<span class="pl">ann&#x27;s hand</span>'
+        '</span>'
+        '</a>'
+    ),
+    "finding": (
+        '<a class="cd k-finding fg" href="/flow/r/finding-0001">'
+        '<span class="band">'
+        '<span class="pip" title="its place on the ranked list">2</span>'
+        '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="#ffffff" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">'
+        '<path d="M8 1.8l5.4 6.2L8 14.2 2.6 8z"/>'
+        '<path d="M5.6 8L8 10.6 10.4 8"/>'
+        '</svg>'
+        '<span class="cid">finding-0001</span>'
+        '</span>'
+        '<span class="plate">'
+        '<span class="ttl">A finding &lt;x&gt;</span>'
+        '</span>'
+        '<span class="tl">'
+        '<b>Finding</b>'
+        '<i>a · b</i>'
+        '</span>'
+        '<span class="box">'
+        '<span class="sum">summary of finding</span>'
+        '<span class="lns">'
+        '<span class="ln">'
+        '<b>serves</b> g</span>'
+        '<span class="ln">'
+        '<b>due</b> d</span>'
+        '</span>'
+        '</span>'
+        '<span class="ms">'
+        '<span class="m" title="value: high">value <svg role="img" aria-label="value: high" width="36" height="12" viewBox="0 0 36 12">'
+        '<path d="M6 1l5 5-5 5-5-5z" fill="#a37410" stroke="#a37410" stroke-width="1.3"/>'
+        '<path d="M18 1l5 5-5 5-5-5z" fill="#a37410" stroke="#a37410" stroke-width="1.3"/>'
+        '<path d="M30 1l5 5-5 5-5-5z" fill="#a37410" stroke="#a37410" stroke-width="1.3"/>'
+        '</svg>'
+        '</span>'
+        '</span>'
+        '<span class="foot">'
+        '<span class="badge s-held">held</span>'
+        '<span class="pl">ann&#x27;s hand</span>'
+        '</span>'
+        '</a>'
+    ),
+    "goal": (
+        '<a class="cd k-goal f0" href="/flow/r/goal-0001">'
+        '<span class="band">'
+        '<span class="pip" title="its place on the ranked list">2</span>'
+        '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="#ffffff" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">'
+        '<path d="M4 14.5V2M4 2.5h7.5l-1.8 3 1.8 3H4"/>'
+        '</svg>'
+        '<span class="cid">goal-0001</span>'
+        '</span>'
+        '<span class="plate">'
+        '<span class="ttl">A goal &lt;x&gt;</span>'
+        '</span>'
+        '<span class="tl">'
+        '<b>Goal</b>'
+        '<i>a · b</i>'
+        '</span>'
+        '<span class="box">'
+        '<span class="sum">summary of goal</span>'
+        '<span class="lns">'
+        '<span class="ln">'
+        '<b>serves</b> g</span>'
+        '<span class="ln">'
+        '<b>due</b> d</span>'
+        '</span>'
+        '</span>'
+        '<span class="foot">'
+        '<span class="badge s-held">held</span>'
+        '<span class="pl">ann&#x27;s hand</span>'
+        '</span>'
+        '</a>'
+    ),
+    "direction": (
+        '<a class="cd k-direction f0" href="/flow/r/direction-0001">'
+        '<span class="band">'
+        '<span class="pip" title="its place on the ranked list">2</span>'
+        '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="#ffffff" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">'
+        '<circle cx="8" cy="8" r="6.3"/>'
+        '<path d="M10.6 5.4L9 9 5.4 10.6 7 7z"/>'
+        '</svg>'
+        '<span class="cid">direction-0001</span>'
+        '</span>'
+        '<span class="plate">'
+        '<span class="ttl">A direction &lt;x&gt;</span>'
+        '</span>'
+        '<span class="tl">'
+        '<b>Direction</b>'
+        '<i>a · b</i>'
+        '</span>'
+        '<span class="box">'
+        '<span class="sum">summary of direction</span>'
+        '<span class="lns">'
+        '<span class="ln">'
+        '<b>serves</b> g</span>'
+        '<span class="ln">'
+        '<b>due</b> d</span>'
+        '</span>'
+        '</span>'
+        '<span class="foot">'
+        '<span class="badge s-held">held</span>'
+        '<span class="pl">ann&#x27;s hand</span>'
+        '</span>'
+        '</a>'
+    ),
+    "work": (
+        '<a class="cd k-work f0" href="/library/acme2021">'
+        '<span class="band">'
+        '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="#ffffff" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">'
+        '<path d="M3 2.5h8.5A1.5 1.5 0 0 1 13 4v9.5H4.5A1.5 1.5 0 0 1 3 12z"/>'
+        '<path d="M3 12a1.5 1.5 0 0 1 1.5-1.5H13"/>'
+        '</svg>'
+        '<span class="cid">acme2021</span>'
+        '</span>'
+        '<span class="plate">'
+        '<span class="ttl">A work</span>'
+        '</span>'
+        '<span class="tl">'
+        '<b>Article</b>'
+        '<i>x</i>'
+        '</span>'
+        '<span class="box">'
+        '<span class="lns">'
+        '<span class="ln">'
+        '<b>by</b> Acme, 2021</span>'
+        '</span>'
+        '</span>'
+        '<span class="foot">'
+        '<span class="badge s-parts">parts</span>'
+        '<span class="pl">'
+        '</span>'
+        '</span>'
+        '</a>'
+    ),
+}
+
+
+# the card spec of the flow's and of the library's manifests, and the faces they declare
+KIT_FLOW = {"id": "id", "title": "title", "summary": "summary", "tags": "tags", "rank": "rank", "label": "type",
+            "faces": {t: t for t in ("idea", "question", "task", "finding", "goal", "direction")}, "standing": ["standing", "state"], "place": "place",
+            "lines": "lines", "link": "/flow/r/{id}",
+            "meters": [{"label": "value", "field": "value", "scale": ["low", "medium", "high"], "kinds": ["idea", "question", "task", "finding"], "frame": True},
+                       {"label": "effort", "field": "size", "scale": ["small", "medium", "large"], "kinds": ["question", "task"]}]}
+KIT_LIBRARY = {"id": "key", "title": "title", "tags": "tags", "label": "kind", "face": "work", "standing": ["read.grade"], "lines": "lines", "link": "/library/{key}"}
+KIT_DECL = {"idea": {"word": "Idea", "sign": "bulb", "colour": "violet"}, "question": {"word": "Question", "sign": "query", "colour": "blue"},
+            "task": {"word": "Task", "sign": "check", "colour": "teal"}, "finding": {"word": "Finding", "sign": "gem", "colour": "brick"},
+            "goal": {"word": "Goal", "sign": "flag", "colour": "ink"}, "direction": {"word": "Direction", "sign": "compass", "colour": "bronze"},
+            "work": {"word": "Work", "sign": "book", "colour": "slate"}}
 
 
 def css_rules(css, media=""):
@@ -1207,10 +1588,16 @@ def selftest():
         (skills / "plain2").mkdir()
         (skills / "plain2" / "plain2.py").write_text(PLAIN.replace("/plain", "/plain2"))
         (skills / "plain2" / "component.toml").write_text('command = ["python3", "plain2.py"]\nbindings = "stub.toml"\n')
+        for name, text in (("future", FUTURE), ("homed", PLAIN.replace('"nohome":', '"home":').replace('"/plain', '"/homed'))):
+            (skills / name).mkdir()
+            (skills / name / f"{name}.py").write_text(text)
+            (skills / name / "component.toml").write_text(f'command = ["python3", "{name}.py"]\nbindings = "stub.toml"\n')
         by = {c.name: c for c in discover(root, skills=skills)}
-        plain, plain2 = by["plain"].load(), by["plain2"].load()
-        expect("`/` goes to the first mounted component that names a home, not to the first mounted",
-               respond(Site([plain, comps[0]]), "/") == (302, "/stub/table"))
+        plain, plain2, future, homed = by["plain"].load(), by["plain2"].load(), by["future"].load(), by["homed"].load()
+        expect("`/` opens the first workspace, at the home of its first component that names one: the stub's, though a component with none is mounted before it in another workspace",
+               respond(Site([comps[0], plain]), "/") == (302, "/stub/table") and respond(Site([plain, comps[0]]), "/") == (302, "/plain"))
+        expect("`/` goes, in a workspace of several components, to the home of the first that names one, and the components' page where none does",
+               respond(Site([plain, homed]), "/") == (302, "/homed/table") and respond(Site([plain, plain2]), "/")[0] == 200)
         def lone(home):
             return respond(types.SimpleNamespace(comps=[types.SimpleNamespace(manifest={"home": home}, mount="/lone")], home=lambda: ""), "/")
         expect("`/` goes only to a home that begins with one slash and holds no backslash: `//x`, `/\\x` and `x` are refused, the component's mount instead",
@@ -1239,7 +1626,7 @@ def selftest():
         _site = Site([])
         _zones = [{"kind": "hand", "title": "a hand", "count": 1, "note": "1 held", "room": 1, "find": {}, "cards": [{"id": "item-001", "type": "idea", "state": "open", "title": "one"}]},
                   {"kind": "shelf", "title": "a shelf", "count": 1, "note": "1 shelved", "room": 1, "find": {}, "cards": [{"id": "item-002", "type": "goal", "state": "open", "title": "two"}]}]
-        shelf = _site.view_table(types.SimpleNamespace(manifest={"card": {"id": "id", "title": "title", "label": "type", "faces": FACES}}), {"field": "zones"}, {"zones": _zones}, "T")
+        shelf = _site.view_table(types.SimpleNamespace(manifest={"card": {"id": "id", "title": "title", "label": "type", "faces": KIT_FLOW["faces"]}}, faces={}), {"field": "zones"}, {"zones": _zones}, "T")
         expect("table view: a zone of a kind the dashboard does not know is laid as a hand is, its free places included, in the hands' row",
                shelf.count('<div class="hands">') == 1 and 'hands board' not in shelf and shelf.count('class="void"') == 2 and "A shelf" in shelf and '<span class="note">1 shelved</span>' in shelf)
         expect("table view: a deck is a stack of backs carrying the count, the note under it and The whole deck, then its cards face up",
@@ -1261,7 +1648,7 @@ def selftest():
                code == 200 and h.count('<a class="cd ') == 9 and 'href="/stub/r/item-001"' in h and "<table" not in h)
         expect("list view: paging is as it was, a next link from the answer's next", "from=5" in h and "9 card(s)" in h)
         expect("the face: one for each of the seven kinds, each with its sign, and a neutral grey one with no sign for a kind the dashboard does not know",
-               all(f"k-{k}" in h for k in FACES) and h.count('<svg aria-hidden="true" width="16"') == 8 and h.count("k-x ") == 1
+               all(f"k-{k}" in h for k in KIT_DECL) and h.count('<svg aria-hidden="true" width="16"') == 8 and h.count("k-x ") == 1
                and "k-x" in chunk(h, "item-009") and "<svg aria-hidden" not in chunk(h, "item-009"))
         expect("the face: the kind's word in bold with the tags after it, the rank in a white pip where there is one",
                "<b>Idea</b><i>t1 · t2</i>" in chunk(h, "item-001") and '<span class="pip" title="its place on the ranked list">1</span>' in chunk(h, "item-001")
@@ -1298,25 +1685,94 @@ def selftest():
                and [empties(s) for s, _ in sets] == [2, 2, 1, 1, 0, 3]
                and [frame_of(i, 2) for i in (0, 1, 2)] == ["f0", "f1", "fg"] and [filled(i, 2) for i in (0, 1, 2)] == [0, 1, 3])
         cm = {"id": "id", "title": "title", "label": "type", "faces": {"a": "mystery", "b": "work"}}
+        kit_faces = declare_faces({"faces": KIT_DECL}, {})
         expect("the face: a face the dashboard does not know is neutral, `face` gives one face to every record, no label gives no word",
-               "k-x" in card_html(cm, {"id": "1", "title": "t", "type": "a"}) and "k-work" in card_html(dict(cm, face="work"), {"id": "1", "title": "t", "type": "a"})
-               and "<b>Work</b>" in card_html({"id": "id", "title": "title", "face": "work"}, {"id": "1", "title": "t"}))
+               "k-x" in card_html(cm, {"id": "1", "title": "t", "type": "a"}, kit_faces) and "k-work" in card_html(dict(cm, face="work"), {"id": "1", "title": "t", "type": "a"}, kit_faces)
+               and "<b>Work</b>" in card_html({"id": "id", "title": "title", "face": "work"}, {"id": "1", "title": "t"}, kit_faces))
+        # --- the protocol, the faces a component declares, the workspaces
+        def kit_rec(t, **k):
+            return dict({"id": f"{t}-0001", "type": t, "state": "open", "standing": "held", "title": f"A {t} <x>", "summary": f"summary of {t}", "tags": ["a", "b"],
+                         "rank": 2, "value": "high", "size": "medium", "place": "ann's hand",
+                         "lines": [{"label": "serves", "text": "g"}, {"label": "due", "text": "d"}]}, **k)
+        work = {"key": "acme2021", "title": "A work", "tags": ["x"], "kind": "article", "read": {"grade": "parts"}, "lines": [{"label": "by", "text": "Acme, 2021"}]}
+        kit_html = {t: card_html(KIT_FLOW, kit_rec(t), kit_faces) for t in ("idea", "question", "task", "finding", "goal", "direction")}
+        kit_html["work"] = card_html(KIT_LIBRARY, work, kit_faces)
+        expect("the faces moved into the manifests: the card of each of the seven kinds renders byte for byte as the dashboard laid it before",
+               kit_html == KIT_HTML and len(KIT_HTML) == 7)
+        expect("the faces held by the dashboard are none: a manifest that declares no face lays every card neutral, grey, with no sign",
+               all("k-x " in card_html(KIT_FLOW, kit_rec(t)) and "<svg aria-hidden" not in card_html(KIT_FLOW, kit_rec(t)) for t in ("idea", "goal"))
+               and "<b>Idea</b>" in card_html(KIT_FLOW, kit_rec("idea")))
+        expect("the palette: twelve colours, each white on it at 4.5:1 or better and told apart from the others, and twelve signs, each stroke-drawn",
+               len(PALETTE) == 12 and len(SIGNS) == 12 and all(contrast(c, "#ffffff") >= 4.5 for c in PALETTE.values()) and len(set(PALETTE.values())) == 12
+               and all(v.startswith("<svg aria-hidden=") and 'stroke="#ffffff"' in v and "fill=\"none\"" in v for v in SIGNS.values()) and len(set(SIGNS.values())) == 12
+               and all(sum(abs(int(a[i:i + 2], 16) - int(b[i:i + 2], 16)) for i in (1, 3, 5)) >= 60 for a in PALETTE.values() for b in PALETTE.values() if a != b))
+        odd = declare_faces({"faces": {"a": {"word": "A", "sign": "nonesuch", "colour": "violet"}, "b": {"word": "B", "sign": "bulb", "colour": "chartreuse"},
+                                       "c": {"sign": "star", "colour": "green"}, "d": "bulb", "Bad Key": {"sign": "bulb", "colour": "violet"}}}, {})
+        spec_odd = {"id": "id", "title": "title", "label": "type", "faces": {"x": "a", "y": "b", "z": "c", "w": "nowhere"}}
+        odd_html = {k: card_html(spec_odd, {"id": "1", "title": "t", "type": k}, odd) for k in "xyzw"}
+        expect("a face, a sign or a colour the dashboard does not know is the neutral grey face with no sign, a face with no word of its own taking its key's",
+               list(odd) == ["c"] and all("k-x " in odd_html[k] and "<svg" not in odd_html[k] for k in "xyw") and "k-c " in odd_html["z"] and "<svg" in odd_html["z"]
+               and "<b>Z</b>" in odd_html["z"] and card_html({"id": "id", "title": "title", "face": "c"}, {"id": "1", "title": "t"}, odd).count("<b>C</b>") == 1)
+        shared = {}
+        one, two, three = (declare_faces({"faces": {"idea": {"word": "Idea", "sign": "bulb", "colour": c}}}, shared) for c in ("violet", "violet", "green"))
+        expect("a key two components colour alike is styled once, and one they colour differently is styled again under a class of its own",
+               one["idea"]["cls"] == two["idea"]["cls"] == "k-idea" and three["idea"]["cls"] == "k-idea-2" and shared == {"k-idea": "violet", "k-idea-2": "green"})
+        expect("protocol: a manifest without a number, with one that is no whole number from 1, or with 1 is read as 1; a higher one is that number",
+               [protocol_of(m) for m in ({}, {"protocol": 1}, {"protocol": "2"}, {"protocol": True}, {"protocol": 0}, {"protocol": 1.5}, {"protocol": 2})] == [1, 1, 1, 1, 1, 1, 2]
+               and protocol_of({"protocol": True}) is not True and comps[0].protocol == 1 and future.protocol == 2)
+        code, pg = get("/stub/odd")
+        expect("a route whose view the dashboard does not know is rendered as `lines`", code == 200 and "<pre>" in pg and 'href="/stub/r/item-002"' in pg and "a.md:1: one" in pg)
+        sitef = Site([comps[0], future])
+        code, pg = respond(sitef, "/future/odd")
+        code2, home = respond(Site([plain, future]), "/")
+        expect("a manifest of a higher protocol is mounted, and the components' page says its number is newer than the dashboard's",
+               code == 200 and "<pre>" in pg and code2 == 200 and "speaks protocol 2, newer than this dashboard's 1" in home
+               and "newer than" not in respond(Site([plain, plain2]), "/")[1])
+        # the workspaces: the stub is Research, the plain one has no key and is a workspace of its own under its title
+        site2 = Site([comps[0], plain])
+        expect("a manifest's `workspace` names it, and a component without the key is a workspace of its own under its title",
+               (comps[0].space, plain.space, future.space) == ("Research", "Stub", "Stub") and plain2.space == plain.space
+               and space_of(types.SimpleNamespace(manifest={}, name="tool")) == "tool" and space_of(types.SimpleNamespace(manifest={"workspace": " ", "title": "T"}, name="n")) == "T"
+               and site2.spaces == ["Research", "Stub"] and Site([plain, plain2]).spaces == ["Stub"])
+        code, pg = get("/stub/list?state=open", site2)
+        hdr = pg[:pg.index("</header>")]
+        expect("the switcher: the workspaces as plain links in the header, each to the home of its first component that names one, else to its first component's mount, the current one marked",
+               '<span class="ws"><a href="/stub/table" aria-current="true">Research</a><a href="/plain">Stub</a></span>' in hdr and hdr.count('aria-current="true"') == 1)
+        expect("the navigation shows the current workspace's entries alone, the entry of the page marked",
+               'href="/stub/check"' in hdr and 'href="/plain/check"' not in hdr and 'aria-current="page">Open</a>' in hdr)
+        code, pg = get("/plain/list?state=done", site2)
+        hdr = pg[:pg.index("</header>")]
+        expect("the other workspace's page marks its own link and shows its own entries alone",
+               '<a href="/stub/table">Research</a><a href="/plain" aria-current="true">Stub</a>' in hdr and 'href="/plain/check"' in hdr and 'href="/stub/check"' not in hdr)
+        code, pg = get("/plain/lines", site2)
+        code, pgs = get("/stub/lines", site2)
+        expect("a `links` pattern works across workspaces, whichever component holds it: a plain page's text links to the stub's record and the stub's to the plain one's",
+               code == 200 and 'href="/stub/r/item-002"' in pg and 'href="/plain/n/note-009"' in pgs)
+        code, pg = get("/nowhere", site2)
+        expect("a page under no mount shows the first workspace and its entries", code == 404 and pg[:pg.index("</header>")].count('aria-current="true">Research') == 1)
+        expect("the switcher is there with one workspace alone, marked, and the page holds one header", 'aria-current="true">Stub</a></span>' in get("/plain/list", Site([plain]))[1]
+               and pg.count("<header>") == 1)
+        expect("an extension changes nothing of a kit page's card: the card's HTML is the same with a second workspace mounted as with one",
+               chunk(get("/stub/list", site2)[1], "item-001") == chunk(get("/stub/list")[1], "item-001") != "")
+        lst = subprocess.run([sys.executable, __file__, "--list", "--root", str(root), "--component", sys.executable, str(skills / "stub" / "stub.py")], capture_output=True, text=True)
+        expect("--list prints each component's workspace", lst.returncode == 0 and "workspace Research" in lst.stdout and "/stub" in lst.stdout)
         expect("the look: the ground follows prefers-color-scheme, the paper is the same in both, and the frames' gradients are as given",
                "prefers-color-scheme:dark" in CSS and "--bg:#22332d" in CSS and "--bg:#e4e8df" in CSS and "--paper:#f8f5ee" in CSS
                and "linear-gradient(135deg,#7b848e 0%,#f2f5f7 22%,#9aa3ad 45%,#e6eaee 68%,#6f7882 100%)" in CSS
                and "linear-gradient(135deg,#8a6410 0%,#f6dc86 22%,#b98a1c 45%,#fbeeb4 68%,#8a6410 100%)" in CSS
                and "padding-box,var(--frame) border-box" in CSS and "border-radius:10px" in CSS and "max-width:1500px" in CSS and "#243242" in CSS)
+        KIT_COLOURS = ("#6a4c9c", "#2a5599", "#1d6b5c", "#9a3a2e", "#1f2a36", "#8a5a1c", "#4a5560")
         ground = {"#eef1ea": "#22332d", "#bcc6bd": "#22332d", "#1d1c1a": "#e4e8df", "#4f4d47": "#e4e8df"}
         paper = [("#1d1c1a", "#f8f5ee"), ("#5a564d", "#f8f5ee"), ("#1d1c1a", "#e0ddd3"), ("#5a564d", "#e0ddd3"), ("#4a473f", "#e0ddd3"),
                  ("#1a5231", "#d6ecdd"), ("#1f4179", "#d7e3f6"), ("#5f4200", "#f4e3b5"), ("#7f2015", "#f4d5ce"), ("#44423d", "#e2dfd5"),
                  ("#ffffff", "#243242"), ("#1d1c1a", "#d9dee3"), ("#1d1c1a", "#cfd5db"), ("#1d1c1a", "#f1d687"), ("#1d1c1a", "#efd07a")]
-        bands = [(k, "#ffffff") for k in ("#6a4c9c", "#2a5599", "#1d6b5c", "#9a3a2e", "#1f2a36", "#8a5a1c", "#4a5560", "#5b6068")]
+        bands = [(k, "#ffffff") for k in (*PALETTE.values(), "#5b6068")]
         links = [("#9fc2ff", "#22332d"), ("#1c4a9a", "#e4e8df"), ("#1c4a9a", "#f8f5ee"), ("#8fd9a8", "#22332d"), ("#1a5231", "#e4e8df"),
                  ("#ffa59b", "#22332d"), ("#8a1c12", "#e4e8df")]
         everything = list(ground.items()) + paper + bands + links
         expect("the look: text is 4.5:1 or better on its ground in every pair of the palette, white on every band included, each colour in the stylesheet",
-               all(contrast(a, b) >= 4.5 for a, b in everything) and all(x in CSS for pair in everything for x in pair if x != "#ffffff")
-               and all(k in CSS for k, _ in bands))
+               all(contrast(a, b) >= 4.5 for a, b in everything) and all(x in CSS for pair in everything for x in pair if x != "#ffffff" and x not in PALETTE.values())
+               and all(k in CSS + site.face_css() for k, _ in bands if k in KIT_COLOURS) and "#5b6068" in CSS)
         # --- the look, each value held where it is used: the rule the card or the page takes, not the string anywhere in the stylesheet
         rules = css_rules(CSS)
         lt, dark = css_of(rules, ":root"), css_of(rules, ":root", "@media (prefers-color-scheme:dark)")
@@ -1377,9 +1833,11 @@ def selftest():
                and sheet[".cd"].get("--band") == "#5b6068" and style_of(rules, card_html({"id": "id", "title": "title"}, {"id": "k", "title": "t"})).get("--band") == "#5b6068"
                and '<span class="pip"' in chunk(h, "item-001"))
         kinds = {"idea": "#6a4c9c", "question": "#2a5599", "task": "#1d6b5c", "finding": "#9a3a2e", "goal": "#1f2a36", "direction": "#8a5a1c", "work": "#4a5560"}
-        expect("the look, the seven faces: each kind's band colour on its card and on its small card",
-               all(style_of(rules, card_html({"id": "id", "title": "title", "face": k}, {"id": "k", "title": "t"})).get("--band") == v
-                   and css_of(rules, f".mini.k-{k} .mb").get("--band") == v for k, v in kinds.items()) and list(kinds) == list(FACES))
+        frules = css_rules(CSS + site.face_css())
+        expect("the look, the seven faces as the kit declares them: each kind's band colour on its card and on its small card, from the palette",
+               all(style_of(frules, card_html({"id": "id", "title": "title", "face": k}, {"id": "k", "title": "t"}, kit_faces)).get("--band") == v
+                   and css_of(frules, f".mini.k-{k} .mb").get("--band") == v for k, v in kinds.items()) and list(kinds) == list(KIT_DECL)
+               and [PALETTE[f["colour"]] for f in KIT_DECL.values()] == list(kinds.values()))
         expect("the look, the summary's fold: six lines, then an ellipsis, in the box; the title whole",
                sheet[".cd .sum"].get("display") == "-webkit-box" and sheet[".cd .sum"].get("-webkit-box-orient") == "vertical"
                and sheet[".cd .sum"].get("-webkit-line-clamp") == "6" and sheet[".cd .sum"].get("line-clamp") == "6" and sheet[".cd .sum"].get("overflow") == "hidden"
@@ -1485,7 +1943,7 @@ def _main():
     ap.add_argument("--allow-host", action="append", default=[], metavar="NAME",
                     help="another name the server answers to, as a proxy or a tunnel calls it (repeatable)")
     ap.add_argument("--component", action="append", nargs="+", metavar="CMD", help="mount a command by hand (repeatable)")
-    ap.add_argument("--list", action="store_true", help="print what would be mounted and exit")
+    ap.add_argument("--list", action="store_true", help="print what would be mounted, each component's workspace with it, and exit")
     a = ap.parse_args()
     try:
         root = Path(a.root).resolve() if a.root else find_root(os.getcwd())
@@ -1497,7 +1955,7 @@ def _main():
         print(f"dashboard: {e}", file=sys.stderr)
         return 2
     for c in comps:
-        print(f"dashboard: {c.name} at {c.mount}  ({' '.join(c.command)})")
+        print(f"dashboard: {c.name} at {c.mount}  ({' '.join(c.command)})  workspace {c.space}")
     if a.list:
         return 0
     site = Site(comps)

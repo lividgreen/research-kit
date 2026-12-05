@@ -26,6 +26,8 @@ So a skill adds its pages to the one dashboard by being installed beside it — 
 
 ## Writing a component
 
-A component is any command that answers `<command> --json pages` with a page manifest and every other page as `<command> --json <subcommand> …`; `references/protocol.md` is the manifest's shape — the mount, the navigation entries, the link patterns that turn an id in any text into a link across components, and the home page, the `card` key that lays a record on a card's face, and the routes with their views: `markdown`, `lines`, `list`, `table`, `record`, `tables`, `check`.
+A component is any command that answers `<command> --json pages` with a page manifest and every other page as `<command> --json <subcommand> …`; `references/protocol.md` is the manifest's shape — the mount, the navigation entries, the link patterns that turn an id in any text into a link across components, the home page, the `protocol` number, the `workspace` the component's pages belong to, the `faces` its records are laid on (each a word, a sign and a colour from the palette the dashboard owns, which `protocol.md` lists), the `card` key that lays a record on a card's face, and the routes with their views: `markdown`, `lines`, `list`, `table`, `record`, `tables`, `check`; a view the dashboard does not know is laid as `lines`.
+The dashboard holds no kind: the flow's `idea`, `question`, `task`, `finding`, `goal` and `direction` and the library's `work` are faces their manifests declare, as an extension's are.
+The header carries the workspaces as links, the navigation under it shows the current workspace's entries alone, and `dashboard --list` prints each component's workspace.
 A component ships a `component.toml` beside its `SKILL.md` naming its command relative to the skill directory and the project's bindings file.
-`scripts/dashboard.py --selftest` mounts stub components, one with a `card` and one with none, and renders every view.
+`scripts/dashboard.py --selftest` mounts stub components, one with a `card` and faces and one with none, in two workspaces, and renders every view.
