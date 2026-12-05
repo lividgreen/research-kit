@@ -72,6 +72,7 @@ The ground follows the browser's light or dark setting and the paper is the same
 
 Components are found in this order, the first mount of a name winning: a `--component` on the command line; `dashboard.toml` at the project root, with `[[component]]` tables naming a `command` list; the skill directories beside the dashboard's whose `component.toml` names a `command` and a `bindings` file, mounted when the bindings file exists at the project root; the `flow` and `library` commands on PATH when their bindings file exists.
 So a skill adds its pages to the one dashboard by being installed beside it — in the same skills directory, or as a sibling plugin of the same marketplace — and bound in the project: with `flow.toml` at the root the records are mounted, with `library.toml` the cards.
+The `formal` plugin adds a workspace, `Formal`, where `formal.toml` stands at the root and the plugin's directory is beside the research plugin's: the modules of the declaration manifests, a module's declarations, one declaration with what it uses and what uses it, and the check, at `/formal`; its [page](../formal/land.md#formal-modules-formal-decl-and-the-dashboards-pages) names the commands behind them.
 
 ## A project's own pages
 
