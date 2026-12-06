@@ -2,6 +2,8 @@
 
 Each release is a tag; the version is read from the tag and the version fields `docs/development.md` names, and each release's section is headed by its tag and date; a change not yet released goes under an `## Unreleased` heading above them, which becomes the tag and the date at the release.
 
+## Unreleased
+
 ## v0.15.2 — 2026-12-06
 
 **Upgrading**: a release that asks one step of a project that accepts a form of its own, and changes what the setup and two reports print.
