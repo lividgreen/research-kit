@@ -3980,8 +3980,8 @@ def selftest_cases():
                    not r["ok"] and r["target"] == "v99.0.0" and "claude plugin update formal@research-kit --scope project" in r["commands"]
                    and f"after v{ver} up to v99.0.0, in {kit_changelog('v99.0.0')}" in str(r["releases"]), r["detail"])
             expect("kit_changelog names the changelog at a release tag, and at main only for what is no release tag",
-                   kit_changelog("v0.9.1") == "https://github.com/lividgreen/research-kit/blob/v0.9.1/CHANGELOG.md"
-                   and kit_changelog("<tag>") == kit_changelog(None) == "https://github.com/lividgreen/research-kit/blob/main/CHANGELOG.md")
+                   kit_changelog("v0.9.1") == "https://raw.githubusercontent.com/lividgreen/research-kit/v0.9.1/CHANGELOG.md"
+                   and kit_changelog("<tag>") == kit_changelog(None) == "https://raw.githubusercontent.com/lividgreen/research-kit/main/CHANGELOG.md")
             if shutil.which("git"):
                 with tempfile.TemporaryDirectory() as gt:
                     g, w = Path(gt).resolve() / "main", Path(gt).resolve() / "linked"
@@ -4267,7 +4267,7 @@ def kit_tag(tag):
 def kit_changelog(tag):
     """The kit's changelog at a release tag, where the Upgrading paragraphs of that release stand as released; at
     `main`, which carries the Unreleased section, only where `tag` is no release tag."""
-    return f"https://github.com/lividgreen/research-kit/blob/{tag if kit_tag(tag) else 'main'}/CHANGELOG.md"
+    return f"https://raw.githubusercontent.com/lividgreen/research-kit/{tag if kit_tag(tag) else 'main'}/CHANGELOG.md"
 
 
 def kit_latest():

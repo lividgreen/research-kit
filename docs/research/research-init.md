@@ -41,7 +41,7 @@ Where no hook names the kit's repository the item says that no hook pins the kit
 The installed versions come from Claude Code's install record, `~/.claude/plugins/installed_plugins.json` (`CLAUDE_CONFIG_DIR` moves `~/.claude`), where the project's own entry, of scope local or project, stands over a user one.
 The probe asks GitHub for the kit's latest release, with one retry after a timeout, and the item names each pin that differs from it, a marketplace at a tag or at no ref with the move to `latest`, and a plugin the project's settings enable that is not installed; where the install record is absent, under another agent or with nothing installed, it says so and compares the hooks and the marketplace alone.
 Where the latest release cannot be read, offline, refused or with `RESEARCH_KIT_OFFLINE=1` set, the item says so and why, and compares the pins among themselves, against the newest of them.
-The **Upgrading** paragraphs are in the kit's changelog online and in no plugin, by decision until the kit's v1.0; the agent fetches the changelog at the URL the probe prints, reads the paragraphs of the releases in the range, and decides from the project's tree which steps apply.
+The **Upgrading** paragraphs are in the kit's changelog online and in no plugin, by decision until the kit's v1.0; the agent fetches the changelog at the raw address the probe prints, reads the paragraphs of the releases in the range, and decides from the project's tree which steps apply.
 
 The report's `upgrade` section, in the text and under `--json`, names the steps a move to another release still asks, each with its command, in the order an upgrade takes them:
 
@@ -51,12 +51,12 @@ The report's `upgrade` section, in the text and under `--json`, names the steps 
 | `setup` | `[kit] release` in `flow.toml`, against the installed release, the plugin the probe runs from | where the marker is behind, the **Upgrading** paragraphs of each release after it up to the installed one, then the setup run once more, whose verify step moves the marker; where it is ahead, the project brought further on another machine, the moves of this plugin; `--` where `flow.toml` has no such line, written before v0.7.0, the `pins` step's releases from the oldest pin standing in until the marker is written, after which the `pins` step names only the releases after the installed one |
 | `records` | `flow doctor` of the `flow` skill beside this one | the mechanical edits `flow doctor --fix` writes, counted by class, and the things for the hand `flow doctor` lists ([The flow](flow.md#flow-doctor)), a missing `[kit] release` among them; the optional keys a newer `init` writes that the project's `flow.toml` lacks are counted as noted, never pending |
 | `index` | `flow index --check` | a stale index, which `flow index` rewrites |
-| `forms` | `[evidence] offered` in `flow.toml`, against the forms the flow knows, the five it ships and each bound under `[evidence.resolvers]` | pending where a known form is not in `offered`, or where the key is absent, its command the setup's step 2 ([The evidence forms](#the-evidence-forms)); `--` where `flow.toml` is absent, a first setup |
+| `forms` | `[evidence] offered` in `flow.toml`, read by the probe itself, against the forms the flow knows, the five it ships, each bound under `[evidence.resolvers]` and each of `[evidence] forms` | pending where a known form is not in `offered`, or where the key is absent; its line names the missing forms in two groups, those in `forms` and those in neither list, its commands `flow doctor --fix` for the first and for an absent key, and for the second to put the form to the person in one question and add it to the `offered` line by hand ([The evidence forms](#the-evidence-forms)); a key commented out is a decline, and the step is ok; `--` where `flow.toml` is absent, a first setup |
 | `instructions` | the `reviews part` item | pending while a project already set up has no `## Records and method` section (the earlier `Research records` named to rename, a section of its own to rename or move), and while the project has documents with a References section and no `### Reviews` part inside it, the probe's condition for asking about `### Reviews`; its command is the setup's step 5 |
 
 The probe runs the two flow commands, which write nothing, and the probe still writes nothing; a step marked `PENDING` is to take, `NOT RUN` could not be checked and says why (no flow script beside the skill, a `flow.toml` the flow cannot read), and `--` has nothing to bring.
 The pins move to the latest release, so a project whose pins agree on an older tag is shown the upgrade all the same; where the latest release cannot be read, they move to the newest tag among them.
-The probe prints the changelog's URL at the tag that ends the range of releases it names, the latest release or the installed one, and at `main` only where that is no release tag.
+The probe prints the changelog's raw address (`raw.githubusercontent.com/…/CHANGELOG.md`, the file a fetch reads) at the tag that ends the range of releases it names, the latest release or the installed one, and at `main` only where that is no release tag.
 Where `formal.toml` stands at the project root, the section ends with one more line, no step of its own: the formal plugin is set up here, so run `formal probe`, and `/formal:formal-init` only where that probe proposes something, since this probe reads none of that plugin's files; under `--json` it is `upgrade.formal`, the line or null.
 
 ## What it does
@@ -87,6 +87,7 @@ Where `formal.toml` stands at the project root, the section ends with one more l
 7. Runs `flow check`, `library check` and `flow state`, and fixes or names any problem; then, once the steps the probe listed are taken, moves `[kit] release` to the installed release, on your word, and probes once more.
 8. Reports what was written, installed and declined, each declined item with the command to do it later, the upgrade steps left pending, the first move (`/research:whatsnext` on the project's first idea where one was minted), `/formal:formal-init` as the next step where the probe found a Lean workspace, and, where you took `formal` and `formal.toml` is absent, the task minted for the formal plugin, named with its title among the first moves; where you did not take `formal` and no Lean workspace is found, it says nothing of the plugin.
 9. Names the files it wrote or changed and asks you once whether to commit them, with the message `research-kit vA to vB` where the setup moved `[kit] release`, A the marker it stood at and B the release it was moved to, the two tags as the probe printed them, and `research-kit set up` otherwise, a first setup included; on a yes it stages those files alone and commits.
+   The setup writes no log entry: its commit changes files after the log's newest entry, so `flow state --check` fails until the next freeze, whose entry says what the setup moved.
    Where records the setup did not write sit uncommitted, the index committed with the setup is the one rendered from the committed records, by the detached-worktree recipe of the `freeze` skill's step 6.
    It initialises no repository unasked: where the folder is none, it says so and leaves the commit.
 
@@ -97,13 +98,14 @@ The agent runs each skill's script by the path its skill gives, which a plugin i
 ## The evidence forms
 
 `flow.toml` records the forms put to you in `[evidence] offered`, a list.
-The probe's `forms` step is pending where a form the flow knows, the five it ships (`formal`, `statistical`, `peer-reviewed`, `stated`, `reference`) and each bound under `[evidence.resolvers]`, is not in `offered`, or where the key is absent.
+The probe's `forms` step is pending where a form the flow knows, the five it ships (`formal`, `statistical`, `peer-reviewed`, `stated`, `reference`), each bound under `[evidence.resolvers]` and each of `[evidence] forms`, is not in `offered`, or where the key is absent.
 The question asks which forms the project rests results on as a matter of course, and says that a rare finding outside them is an exception, a note you direct (`stated` being the form that holds a person's decision, so a project that wants working values for a question you may postpone lists it, or else holds each as an exception):
 
 - at a first setup every form is put to you, and `offered` is written with them;
-- at a later run, where every known form is in `offered`, no question is asked: the plan states `[evidence] forms` as it stands and that it is changed on your word in `flow.toml`;
-- where a form is known and not in `offered`, that form alone is put to you, in one question, and added to `offered` whatever you answer;
-- where the key is absent, a project set up before it was written, the agent writes it with every form known now and asks nothing, you having been asked at v0.14.0.
+- at a later run, where every known form is in `offered`, no question is asked: the plan states `[evidence] forms` as it stands and that it is changed on your word in `flow.toml`, and that `offered` records the forms put to you and accepts nothing, `forms` alone deciding what a finding may rest on;
+- where a form is in `forms` and not in `offered`, you have accepted it: `flow doctor --fix` adds it to `offered` with no question;
+- where a form is known, in neither list, that form alone is put to you, in one question, and added to the `offered` line by hand whatever you answer;
+- where the key is absent, a project set up before it was written, `flow doctor --fix` writes it with every form the flow knows and the agent asks nothing, you having been asked at v0.14.0.
 
 Wherever the plan states or the question asks the forms, the agent shows what `flow forms` prints beside them: for each form whether it is in `forms`, whether it is in `offered`, how many standing findings carry an item of it, and of those how many would keep an item of another accepted form and how many would be left with none.
 A first setup has no findings, so it shows no numbers.

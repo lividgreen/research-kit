@@ -35,6 +35,7 @@ Where more than ten findings that stood at the base changed, the table has one r
 A Freeze paragraph in the tree and in no commit is this freeze's own and is not the base, so a session that committed an entry before its freeze is compared whole.
 Where no committed entry holds a Freeze paragraph yet, the base is the commit of the log's newest committed entry.
 The line under the heading names the commit compared with and which it is, `the freeze of 2026-03-02` or `the commit of the log's entry of 2026-03-02, no freeze being marked yet`: run after the freeze's commit, the report compares with that commit and lists no card, which is why it is run before it.
+Where no Freeze paragraph is committed yet, a line follows saying that the base is the log's newest committed entry until one is, which the next freeze writes; under `--json` it is `base_note`.
 Every section is printed, an empty one as one short line; the checklist lists every item `flow state --check` lists for the session, answered by the agent, the clean ones on one line, an item that needs its own words keeping its line.
 Without git, or with no committed log entry, the report prints the present state and says which comparison it did not make.
 One report, its titles invented:

@@ -722,7 +722,7 @@ def kit_tag(tag):
 def kit_changelog(tag):
     """The kit's changelog at a release tag, where the Upgrading paragraphs of that release stand as released; at
     `main`, which carries the Unreleased section, only where `tag` is no release tag."""
-    return f"https://github.com/lividgreen/research-kit/blob/{tag if kit_tag(tag) else 'main'}/CHANGELOG.md"
+    return f"https://raw.githubusercontent.com/lividgreen/research-kit/{tag if kit_tag(tag) else 'main'}/CHANGELOG.md"
 
 
 def kit_latest():
@@ -985,32 +985,54 @@ def instructions_step(found, refs, parts, set_up):
     return {"item": "instructions", "state": "none", "detail": "no document with a References section, so no reviews part is asked yet", "commands": []}
 
 
+def known_forms(ev):
+    """(the forms the flow knows, the project's `forms`) read from an `[evidence]` table as `known_forms` of flow.py reads them: the
+    five shipped, each key of `[evidence.resolvers]`, each of `[evidence] forms`."""
+    res = ev.get("resolvers") if isinstance(ev.get("resolvers"), dict) else {}
+    forms = ev.get("forms", SHIPPED_FORMS)
+    forms = [forms] if isinstance(forms, str) else [f for f in forms if isinstance(f, str)] if isinstance(forms, list) else list(SHIPPED_FORMS)
+    return list(dict.fromkeys([*SHIPPED_FORMS, *(f for f in res if isinstance(f, str)), *forms])), forms
+
+
 def forms_step(root):
-    """The upgrade step for the evidence forms: pending where a form the flow knows, the shipped ones and each bound under
-    `[evidence.resolvers]`, is not in `[evidence] offered` of flow.toml, the forms put to the person, or where the key is absent
-    (a project set up before it was written).  `none` where there is no flow.toml, a first setup, which puts every form."""
+    """The upgrade step for the evidence forms: pending where a form the flow knows, the shipped ones, each bound under
+    `[evidence.resolvers]` and each of `[evidence] forms` (as `known_forms` of flow.py has them), is not in `[evidence] offered` of flow.toml, the forms put to the person, or where the key is absent
+    (a project set up before it was written).  The line names the missing forms in two groups, those in `forms`, which the person
+    accepted and `flow doctor --fix` adds, and those in neither list, which are put to the person.  `none` where there is no flow.toml, a first setup, which puts every form."""
     step = lambda state, detail, commands=(): {"item": "forms", "state": state, "detail": detail, "commands": list(commands)}
     try:
-        ev = tomllib.loads((Path(root) / "flow.toml").read_text(encoding="utf-8")).get("evidence", {})
+        flow_toml = (Path(root) / "flow.toml").read_text(encoding="utf-8")
+        ev = tomllib.loads(flow_toml).get("evidence", {})
     except OSError:
         return step("none", "no flow.toml, a first setup: every form is put to the person, and `[evidence] offered` is written with them")
     except (tomllib.TOMLDecodeError, UnicodeDecodeError) as e:
         return step("not run", f"flow.toml does not parse ({e}), so `[evidence] offered` is unread")
     ev = ev if isinstance(ev, dict) else {}
-    res = ev.get("resolvers") if isinstance(ev.get("resolvers"), dict) else {}
-    known = list(dict.fromkeys([*SHIPPED_FORMS, *(f for f in res if isinstance(f, str))]))
+    known, forms = known_forms(ev)
     offered = ev.get("offered")
     if not isinstance(offered, list):
+        if re.search(r"^\s*#\s*offered\s*=", flow_toml, re.M):
+            return step("ok", "`[evidence] offered` is commented out in flow.toml, a decline the doctor leaves: nothing is written")
         return step("pending", "flow.toml has no `[evidence] offered`, a project set up before it was written: the person was asked at v0.14.0, so it is written with "
                     f"every form known now ({', '.join(known)}) and nothing is asked",
-                    [f"run `/research:research-init`, step 2: write `[evidence] offered = [{', '.join(json.dumps(f) for f in known)}]` in flow.toml, and ask nothing"])
-    new = [f for f in known if f not in offered]
-    if not new:
+                    ["run `flow doctor --fix`, which writes `[evidence] offered` with every form the flow knows "
+                     f"({', '.join(known)}), and ask nothing"])
+    accepted = [f for f in known if f in forms and f not in offered]
+    never = [f for f in known if f not in forms and f not in offered]
+    if not accepted and not never:
         return step("ok", f"every form the flow knows ({', '.join(known)}) is in `[evidence] offered`")
-    return step("pending", f"{', '.join(new)} {'is' if len(new) == 1 else 'are'} known to the flow and not in `[evidence] offered`, so the person was never offered "
-                f"{'it' if len(new) == 1 else 'them'}",
-                [f"run `/research:research-init`, step 2: put {', '.join(new)} alone to the person, in one question, and add "
-                 f"{'it' if len(new) == 1 else 'them'} to `[evidence] offered` whatever the answer"])
+    plural = lambda fs, one, many: one if len(fs) == 1 else many
+    detail = [f"{', '.join(accepted)} {plural(accepted, 'is', 'are')} in `[evidence] forms` and not in `[evidence] offered`, so the person accepted "
+              f"{plural(accepted, 'it', 'them')}" if accepted else "",
+              f"{', '.join(never)} {plural(never, 'is', 'are')} known to the flow, in neither list, so the person was never offered "
+              f"{plural(never, 'it', 'them')}" if never else ""]
+    commands = []
+    if accepted:
+        commands.append(f"run `flow doctor --fix`, which adds {', '.join(accepted)} to `[evidence] offered`, and ask nothing")
+    if never:
+        commands.append(f"put {', '.join(never)} alone to the person, in one question, and add "
+                        f"{plural(never, 'it', 'them')} to the `offered` line of flow.toml by hand whatever the answer")
+    return step("pending", "; ".join(d for d in detail if d), commands)
 
 
 def beyond(installed, target):
@@ -1394,18 +1416,41 @@ def forms_scenarios(tmp, v, expect):
     r = step()
     expect("a flow.toml with no `offered` is pending, the key to be written with every form known now and nothing asked",
            r["state"] == "pending" and "has no `[evidence] offered`" in r["detail"] and "and nothing is asked" in r["detail"]
-           and r["commands"] == ['run `/research:research-init`, step 2: write `[evidence] offered = ["formal", "statistical", "peer-reviewed", "stated", "reference"]` in flow.toml, and ask nothing'], str(r))
-    toml('[evidence]\noffered = ["formal", "statistical", "peer-reviewed", "stated"]\n')
+           and r["commands"] == ['run `flow doctor --fix`, which writes `[evidence] offered` with every form the flow knows (formal, statistical, peer-reviewed, stated, reference), and ask nothing'], str(r))
+    toml('[evidence]\nforms = ["stated"]\noffered = ["formal", "statistical", "peer-reviewed", "stated"]\n')
     r = step()
-    expect("a shipped form missing from `offered` is named alone, to be put to the person in one question and added whatever the answer",
-           r["state"] == "pending" and r["detail"].startswith("reference is known to the flow and not in `[evidence] offered`")
-           and "put reference alone to the person, in one question" in r["commands"][0] and "whatever the answer" in r["commands"][0], str(r))
+    expect("a shipped form in neither list is named alone, to be put to the person in one question and added whatever the answer",
+           r["state"] == "pending" and r["detail"].startswith("reference is known to the flow, in neither list")
+           and len(r["commands"]) == 1 and "put reference alone to the person, in one question" in r["commands"][0] and "whatever the answer" in r["commands"][0], str(r))
     toml('[evidence]\noffered = ["formal", "statistical", "peer-reviewed", "stated", "reference"]\nforms = ["stated"]\n')
     expect("every shipped form offered is ok, whatever `forms` holds", step()["state"] == "ok" and step()["commands"] == [])
     toml('[evidence]\noffered = ["formal", "statistical", "peer-reviewed", "stated", "reference"]\n[evidence.resolvers]\nspectra = ["spectra", "resolve"]\nnotes = []\n')
     r = step()
     expect("a form bound under `[evidence.resolvers]`, a disabled binding too, is a form the flow knows and is pending where not offered",
            r["state"] == "pending" and r["detail"].startswith("spectra, notes are known to the flow") and "put spectra, notes alone" in r["commands"][0], str(r))
+    toml('[evidence]\nforms = ["stated", "measured"]\noffered = ["formal", "statistical", "peer-reviewed", "stated"]\n')
+    r = step()
+    expect("a form of `forms` that is not offered is named apart from the shipped form in neither list: the first for the doctor, the second for the person",
+           r["state"] == "pending" and r["detail"] == "measured is in `[evidence] forms` and not in `[evidence] offered`, so the person accepted it; "
+           "reference is known to the flow, in neither list, so the person was never offered it"
+           and r["commands"][0] == "run `flow doctor --fix`, which adds measured to `[evidence] offered`, and ask nothing"
+           and r["commands"][1].startswith("put reference alone to the person, in one question") and "/research:research-init" not in " ".join(r["commands"]), str(r))
+    toml('[evidence]\nforms = ["stated", "measured"]\noffered = ["formal", "statistical", "peer-reviewed", "stated", "reference"]\n')
+    r = step()
+    expect("a form of `forms` alone missing leaves one command, the doctor's", r["state"] == "pending" and len(r["commands"]) == 1 and r["commands"][0].startswith("run `flow doctor --fix`"), str(r))
+    toml('[evidence]\nforms = ["stated"]\n# offered = ["stated"]\n')
+    expect("a key commented out is a decline: ok, nothing to write", step()["state"] == "ok" and "a decline" in step()["detail"])
+    # the probe and the flow know the same forms: the flow's `forms` listing and the probe's, read from one flow.toml each
+    for text in ('[evidence]\nforms = ["stated", "measured"]\n', '[evidence]\n[evidence.resolvers]\nspectra = ["spectra", "resolve"]\nformal = []\n',
+                 '[evidence]\nforms = ["stated", "spectra"]\n[evidence.resolvers]\nspectra = ["spectra", "resolve"]\n', '[paths]\nrecords = "records"\n'):
+        toml(text)
+        got = subprocess.run([sys.executable, str(FLOW), "forms", "--json"], cwd=f, capture_output=True, text=True)
+        try:
+            flows = [x["form"] for x in json.loads(got.stdout)["forms"]]
+        except (ValueError, KeyError):
+            flows = None
+        expect("the forms the probe knows are the ones the flow's `forms` lists, one flow.toml read by both",
+               flows is not None and sorted(known_forms(tomllib.loads(text).get("evidence", {}))[0]) == sorted(flows), f"{text!r}: {got.stdout[:200]} {got.stderr[:200]}")
     toml('[evidence]\noffered = ["formal", "statistical", "peer-reviewed", "stated", "reference", "spectra", "notes"]\n[evidence.resolvers]\nspectra = ["spectra", "resolve"]\nnotes = []\n')
     expect("a bound form that is offered is ok", step()["state"] == "ok")
     toml('[evidence]\noffered = "formal"\n')
@@ -1521,8 +1566,8 @@ def marker_scenarios(tmp, v, expect):
            f"(project scope, read for the main work tree {Path('/main/tree')}, of which this root is a linked one)" in kit_pins(p, v, rec, main_tree=lambda root: Path("/main/tree"))["detail"]
            and "no plugin of research-kit is installed" in kit_pins(p, v, rec, main_tree=lambda root: None)["detail"])
     expect("kit_changelog names the changelog at a release tag, and at main only for what is no release tag",
-           kit_changelog("v0.9.1") == "https://github.com/lividgreen/research-kit/blob/v0.9.1/CHANGELOG.md"
-           and kit_changelog("<tag>") == kit_changelog(None) == "https://github.com/lividgreen/research-kit/blob/main/CHANGELOG.md")
+           kit_changelog("v0.9.1") == "https://raw.githubusercontent.com/lividgreen/research-kit/v0.9.1/CHANGELOG.md"
+           and kit_changelog("<tag>") == kit_changelog(None) == "https://raw.githubusercontent.com/lividgreen/research-kit/main/CHANGELOG.md")
     # the release the setup last brought the project to
     toml = lambda text: (p / "flow.toml").write_text(text, encoding="utf-8")
     expect("no flow.toml is no marker", kit_setup(p, v)["state"] == "none")
