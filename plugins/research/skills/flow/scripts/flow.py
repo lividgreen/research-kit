@@ -107,7 +107,9 @@ check; `pages` (the dashboard's page manifest); `--json` on every command.
                                  the cards each hand holds printed, each with its drawn date and its age
   flow doctor [--fix] [--all]    every record and binding written in an older model's words, and what it reads
                                  now; --fix writes every edit whose line states it, the rest left to the hand,
-                                 and adds one log entry naming each class and the records it wrote
+                                 and adds one log entry naming each class and the records it wrote;
+                                 --fix also writes `[evidence] offered` where flow.toml lacks the key, with
+                                 every form the flow knows, and adds a form of `forms` the key lacks
   flow log add FILE [--freeze]   one entry at the top of the log, reflowed and linted as a record is; --freeze adds the entry's
                                  Freeze paragraph, `**Freeze.** TODAY.`, at its end where FILE holds none
   flow log archive --before DATE the older entries moved verbatim, one file per month, into `[paths] log_archive`
@@ -4998,6 +5000,9 @@ REPORT_MARK = "AGENT:"
 REPORT_TOP = 5  # the cards `Next by rank` lists where --top is not given
 
 
+UNMARKED_BASE_NOTE = "The base is the log's newest committed entry until a Freeze paragraph is committed, which the next freeze writes."
+
+
 def freeze_compare(cfg):
     """(why not, base commit, how the report says it): the previous freeze, the commit in which the newest committed Freeze
     paragraph first appeared; else, a log with none marked yet, the commit of the log's newest committed entry."""
@@ -5383,6 +5388,8 @@ def report_freeze(cfg, recs, a, today):
                 rows.append({"id": r.id, "title": r["title"], "type": r.type, "group": 1, "was": None, "now": "held", "change": "→ held", "clause": None})
     rows.sort(key=lambda x: (x["group"], x["id"]))
     data["cards"] = rows
+    # where no Freeze paragraph is committed yet, the base is the log's newest committed entry: said once, after the `Compared with` line
+    data["base_note"] = (UNMARKED_BASE_NOTE if compared and not a.since and base == freeze_compare(cfg)[1] and marked_base(cfg) is None else None)
     stood = [i for i in sorted(was) if was[i].type == "finding" and was[i]["state"] == "standing" and (i not in recs or changed_since_base(recs[i], was[i]))]
     kinds = {k: [] for k in FINDING_CHANGES}
     for i in stood:
@@ -5401,7 +5408,10 @@ def report_freeze(cfg, recs, a, today):
     if compared:  # the base said, so that a run after the freeze's commit, which compares with that commit, is not read as a freeze with no change
         fc = freeze_compare(cfg)
         said = fc[2] if base == fc[1] else None
-        L += [f"Compared with `{base[:7]}`" + (f", {said}" if said else f" (`--since {a.since}`)" if a.since else "") + ".", ""]
+        L += [f"Compared with `{base[:7]}`" + (f", {said}" if said else f" (`--since {a.since}`)" if a.since else "") + "."]
+        if data["base_note"]:
+            L += [data["base_note"]]
+        L += [""]
     if not compared:
         L += [f"Not compared: {data['not_compared']}; the cards held now are listed, and no change is computed.", ""]
     if rows:
@@ -5663,14 +5673,14 @@ def top_state(log):
     return para if para and STATE_LABEL.match(para[0]) else None
 
 
-def doctor_entry(fixed, changed, written, today, state=None):
+def doctor_entry(fixed, changed, written, today, state=None, toml=False):
     """The log entry `flow doctor --fix` adds where it wrote an edit: the previous entry's State paragraph carried forward
     unchanged (the one a cold session trusts, which a mechanical edit does not move), a line of its own saying what it fixed,
     then each class with the records it was written on, named in the form `flow state --check` and `flow touched --unnamed`
     read, the ids in ranges where they run."""
     edits = f"{sum(fixed.values())} mechanical edit{'' if sum(fixed.values()) == 1 else 's'} in {len(changed)} record{'' if len(changed) == 1 else 's'}"
     rows = [f"- `{cls}`, {DOCTOR_CLASSES[cls]}: {', '.join(id_runs(written[cls]))}" for cls in sorted(fixed)]
-    own = f"`flow doctor --fix` wrote {edits} and nothing else."
+    own = f"`flow doctor --fix` wrote {edits}" + (" and `[evidence] offered` in flow.toml" if toml else "") + " and nothing else."
     head = (state + ["", own + " The State paragraph above is the previous entry's, carried forward unchanged."] if state
             else [f"**State.** {own} The log held no State paragraph to carry forward."])
     return [f"## {today} — flow doctor --fix wrote {edits}", ""] + head + ["", "The edits by class, each with the records it was written on:", ""] + rows
@@ -6415,6 +6425,88 @@ BINDING_READERS = {
 }
 
 
+def offered_lines():
+    """The comment lines and the `offered` line `flow init` writes in `[evidence]`, as the template holds them."""
+    ls = INIT_RESEARCH.split("\n")
+    i = next(n for n, l in enumerate(ls) if l.startswith("offered = "))
+    j = i
+    while ls[j - 1].startswith("#"):
+        j -= 1
+    return ls[j:i]
+
+
+def offered_plan(cfg):
+    """What `flow doctor` finds of `[evidence] offered`, read from flow.toml's text: (state, forms, new text, why not).  `absent`: no
+    such key, set or commented (a commented one is a project's decline, and is left), the forms every form the flow knows, the text
+    with the key written where and as `flow init` writes it, after `forms`, a stray comment of `offered`'s with no key under it
+    replaced by it; `lacks`: the key stands as a one-line list and a form of `forms` is not in it, the forms those, each added;
+    `hand`: either is the case and the doctor cannot write it (the key over several lines, no `forms` line to write it after, a
+    file whose line ends are mixed), the forms what is missing and the last item why; `ok` otherwise (a form that is shipped or
+    bound and in neither list is left for the person).  A file with CRLF line ends is read and written with them."""
+    ok = ("ok", [], None, None)
+    try:
+        raw = (cfg.root / "flow.toml").read_bytes().decode("utf-8")
+    except (OSError, UnicodeDecodeError):
+        return ok
+    crlf = "\r\n" in raw
+    if crlf and raw.count("\n") != raw.count("\r\n"):
+        text, mixed = raw, True
+    else:
+        text, mixed = raw.replace("\r\n", "\n"), False
+    try:  # the file as it stands, not as cfg read it: a run after a write reads the write
+        ev = tomllib.loads(text).get("evidence", {})
+    except tomllib.TOMLDecodeError:
+        return ok
+    ls = text.split("\n")
+    start = next((n for n, l in enumerate(ls) if re.match(r"^\[evidence\]\s*(#.*)?$", l)), None)
+    if start is None:
+        return ok
+    end = next((n for n in range(start + 1, len(ls)) if re.match(r"^\[", ls[n])), len(ls))
+    body = range(start + 1, end)
+    key = next((n for n in body if re.match(r"^#?\s*offered\s*=", ls[n])), None)
+    out = lambda new: new.replace("\n", "\r\n") if crlf else new
+    if key is not None:
+        listed = ev.get("forms", SHIPPED_FORMS)
+        offered = ev.get("offered")
+        missing = [f for f in ([listed] if isinstance(listed, str) else listed) if isinstance(offered, list) and f not in offered]
+        if not missing:
+            return ok
+        m = re.match(r"^(offered\s*=\s*\[)(.*?)(\][ \t]*(?:#.*)?)$", ls[key])
+        if mixed or not m or ls[key].startswith("#"):
+            return "hand", missing, None, "the file's line ends are mixed" if mixed else "`offered` is written over several lines"
+        inner = m.group(2).rstrip()
+        ls[key] = m.group(1) + (inner + ", " if inner.strip() else "") + ", ".join(json.dumps(f) for f in missing) + m.group(3)
+        return "lacks", missing, out("\n".join(ls)), None
+    forms = list(known_forms(cfg))
+    fk = next((n for n in body if re.match(r"^forms\s*=", ls[n])), None)
+    if fk is None or mixed:
+        return "hand", forms, None, ("the file's line ends are mixed" if mixed else "no `forms` line stands in `[evidence]` to write it after")
+    last = fk
+    while last < end:
+        try:
+            tomllib.loads("\n".join(ls[fk:last + 1]))
+            break
+        except tomllib.TOMLDecodeError:
+            last += 1
+    else:
+        return "hand", forms, None, "the `forms` line cannot be placed"
+    stray = last + 1
+    while stray < end and ls[stray] in offered_lines():  # the comment of a key written by hand or half-removed: replaced, not said twice
+        stray += 1
+    ls[last + 1:stray] = [*offered_lines(), f"offered = [{', '.join(json.dumps(f) for f in forms)}]"]
+    return "absent", forms, out("\n".join(ls)), None
+
+
+def fix_offered(cfg):
+    """`flow doctor --fix`'s write of `[evidence] offered`, in place, the file's other bytes kept: (state, forms, why not) as
+    `offered_plan` reads them, the file written only where the state is `absent` or `lacks`."""
+    state, forms, new, why = offered_plan(cfg)
+    if new is not None:
+        with open(cfg.root / "flow.toml", "w", encoding="utf-8", newline="") as fh:
+            fh.write(new)
+    return state, forms, why
+
+
 def doctor_notes(cfg):
     """The keys `flow init` writes now, set or commented, that the project's flow.toml has neither set nor commented
     (a file written by an earlier init): each with the default the template carries and what reads it.  Never a
@@ -6452,6 +6544,20 @@ def doctor_notes(cfg):
             continue
         notes.append({"key": f"[{section}] {key}", "default": default,
                       "reads": BINDING_READERS.get(k, "the record ids of that type" if section == "prefixes" else "the flow's commands")})
+    state, forms, _, why = offered_plan(cfg)
+    for n in notes:
+        if n["key"] == "[evidence] offered":
+            n["default"] = f"offered = [{', '.join(json.dumps(f) for f in known_forms(cfg))}]"
+            n["fix"] = ("`flow doctor --fix` writes it with every form the flow knows" if state == "absent" else
+                        f"`flow doctor --fix` cannot write it ({why or 'no `[evidence]` table stands in flow.toml'}): write it by hand")
+    if state == "lacks":
+        notes.append({"key": "[evidence] offered", "default": ", ".join(forms), "reads": BINDING_READERS["evidence.offered"],
+                      "text": f"[evidence] offered lacks {', '.join(forms)}, of `forms`, which the project accepts; `flow doctor --fix` adds "
+                              f"{'it' if len(forms) == 1 else 'them'}, and no other form"})
+    elif state == "hand" and not any(n["key"] == "[evidence] offered" for n in notes):
+        notes.append({"key": "[evidence] offered", "default": ", ".join(forms), "reads": BINDING_READERS["evidence.offered"],
+                      "text": f"[evidence] offered lacks {', '.join(forms)}, of `forms`, which the project accepts; `flow doctor --fix` cannot add "
+                              f"{'it' if len(forms) == 1 else 'them'} ({why}): add {'it' if len(forms) == 1 else 'them'} to the list by hand"})
     return notes
 
 
@@ -6590,6 +6696,7 @@ sizes = ["small", "medium", "large"]
 # each means here.
 forms = ["formal", "statistical", "peer-reviewed", "stated", "reference"]
 # The forms put to the person where the setup asked which to accept: `flow forms` prints each with whether it is accepted.
+# It records what was put and accepts nothing: `forms` alone decides what a finding may rest on.
 # Each is a form the flow knows, which `flow check` holds it to.
 offered = ["formal", "statistical", "peer-reviewed", "stated", "reference"]
 # What a document's anchor names beside a heading (`doc.md#its-anchor`): a numbered statement, one of these
@@ -11892,6 +11999,10 @@ def _selftest():
                    rc == 0 and fz["base"] == c0 and {x["id"] for x in fz["cards"]} == {t1}
                    and f"Compared with `{c0[:7]}`, the commit of the log's entry of {d0}, no freeze being marked yet." in txt16(["report", "freeze"], d1)
                    and "the log holds no Freeze paragraph" in txt16(["state"], d1))
+            expect("the same report adds, after its `Compared with` line, one line on the base until a Freeze paragraph is committed, and `--json` carries it",
+                   f"no freeze being marked yet.\n{UNMARKED_BASE_NOTE}\n" in txt16(["report", "freeze"], d1) and fz["base_note"] == UNMARKED_BASE_NOTE
+                   and js16(["report", "freeze", "--since", c0], d1)[1]["base_note"] is None
+                   and UNMARKED_BASE_NOTE not in txt16(["report", "freeze", "--since", c0], d1))
             # `flow log add --freeze` writes the paragraph, once
             put16(d1, "frozen (frozen)", f"Frozen; {t1} is named.")
             marked = log16.read_text(encoding="utf-8")
@@ -11922,7 +12033,8 @@ def _selftest():
             by = {x["id"]: x for x in fz["cards"]}
             expect("an entry committed mid-session without the paragraph leaves the report's base at the freeze before: the session's cards are all listed",
                    rc == 0 and fz["base"] == f1 != m and {t2, t3} <= set(by) and by[t2]["change"] == "new, unranked"
-                   and f"Compared with `{f1[:7]}`, the freeze of {d1}." in txt16(["report", "freeze"]))
+                   and f"Compared with `{f1[:7]}`, the freeze of {d1}." in txt16(["report", "freeze"])
+                   and UNMARKED_BASE_NOTE not in txt16(["report", "freeze"]) and js16(["report", "freeze"])[1]["base_note"] is None)
             expect("a card reopened and then removed in one session reads the removal's reason, not the reopening's note",
                    by[q]["change"] == "wrong → removed" and by[q]["clause"] == "duplicate of another")
             expect("a card reopened and then parked reads the park's reason, a card returned and drawn again the draw",
@@ -12046,6 +12158,59 @@ def _selftest():
         c15 = Config(r15)
         expect("the doctor notes the absence of `offered` as it notes any key the current init writes, and `check` fails nothing for it",
                any(n["key"] == "[evidence] offered" for n in doctor_notes(c15)) and say15(["check"], c=c15)[0] == 0)
+        # `flow doctor --fix` writes `[evidence] offered`: absent, as init writes it; lacking a form of `forms`, that form; a commented key, nothing
+        absent15 = (r15 / "flow.toml").read_text(encoding="utf-8")
+        own15 = re.sub(r'^forms = \[(.*)\]$', r'forms = [\1, "measured"]', absent15.replace("\n".join(offered_lines()) + "\n", "", 1), count=1, flags=re.M)
+        (r15 / "flow.toml").write_text(own15, encoding="utf-8")
+        c15 = Config(r15)
+        note15 = [n for n in doctor_notes(c15) if n["key"] == "[evidence] offered"]
+        expect("the doctor notes an absent `offered` with every form the flow knows, `forms`' own among them, and the fix that writes it",
+               len(note15) == 1 and "measured" in note15[0]["default"] and "--fix" in note15[0]["fix"])
+        rc, dj = say15(["doctor", "--fix"], c=c15)
+        wrote15 = (r15 / "flow.toml").read_text(encoding="utf-8")
+        i15 = wrote15.index("\noffered = ") + 1
+        expect("`doctor --fix` writes an absent `offered` after `forms`, with init's comment and every form known, and nothing else of the file changes",
+               dj["offered"] == {"state": "absent", "forms": ["formal", "statistical", "peer-reviewed", "stated", "reference", "measured"], "why": None}
+               and wrote15[:i15].endswith("\n".join(offered_lines()) + "\n") and wrote15.index("offered = ") > wrote15.index('"measured"]')
+               and wrote15.replace("\n".join([*offered_lines(), wrote15[i15:].split("\n")[0]]) + "\n", "", 1) == own15
+               and Config(r15).offered == ("formal", "statistical", "peer-reviewed", "stated", "reference", "measured"))
+        expect("the comment init writes above `offered` says it accepts nothing and `forms` alone decides", any("accepts nothing" in l and "`forms` alone" in l for l in offered_lines()))
+        rc, dj = say15(["doctor", "--fix"], c=Config(r15))
+        expect("a second `doctor --fix` changes nothing", (r15 / "flow.toml").read_text(encoding="utf-8") == wrote15 and dj["offered"] is None)
+        lacking15 = re.sub(r'^offered = .*$', 'offered = ["formal", "stated"]   # kept', wrote15, flags=re.M)
+        (r15 / "flow.toml").write_text(lacking15, encoding="utf-8")
+        c15 = Config(r15)
+        expect("the doctor notes a form of `forms` the standing `offered` lacks, as it notes the absent key, naming it and no shipped form beside it",
+               any(n["key"] == "[evidence] offered" and "lacks" in n["text"] and "measured" in n["text"] for n in doctor_notes(c15)))
+        rc, dj = say15(["doctor", "--fix"], c=c15)
+        expect("`doctor --fix` adds the forms of `forms` the key lacks, no other, the line's comment kept, then changes nothing",
+               dj["offered"]["state"] == "lacks" and (r15 / "flow.toml").read_text(encoding="utf-8")
+               == lacking15.replace('"formal", "stated"]   # kept', ", ".join(json.dumps(f) for f in ["formal", "stated", *[x for x in c15.forms if x not in ("formal", "stated")]]) + "]   # kept")
+               and say15(["doctor", "--fix"], c=Config(r15))[1]["offered"] is None)
+        declined15 = re.sub(r'^offered = .*\n', '', wrote15, flags=re.M).replace("forms = [", "# offered = [\"formal\"]\nforms = [", 1)
+        (r15 / "flow.toml").write_text(declined15, encoding="utf-8")
+        rc, dj = say15(["doctor", "--fix"], c=Config(r15))
+        expect("planted: an `offered` commented out, a decline, is left as it is", dj["offered"] is None and (r15 / "flow.toml").read_text(encoding="utf-8") == declined15)
+        # what the doctor cannot write it says, and leaves the file as it is; line ends and a stray comment
+        multi15 = re.sub(r'^offered = .*$', 'offered = [\n  "formal",\n]', wrote15, flags=re.M)
+        for what, txt in (("an `offered` over several lines", multi15), ("an `[evidence]` with no `forms` line", own15.replace("forms = [", "# forms = [", 1))):
+            (r15 / "flow.toml").write_text(txt, encoding="utf-8")
+            rc, dj = say15(["doctor", "--fix"], c=Config(r15))
+            expect(f"`doctor --fix` leaves {what} as it is and says that it did not write it and what to do by hand",
+                   (r15 / "flow.toml").read_text(encoding="utf-8") == txt and dj["offered"]["state"] == "hand" and dj["offered"]["why"]
+                   and any("not written" in l and "by hand" in l for l in text_of(Config(r15), ["doctor", "--fix"]).splitlines()))
+        k15 = next(iter(DOCTOR_CLASSES))
+        expect("a doctor entry written beside the `offered` write says so, and not that it wrote nothing else",
+               "wrote 1 mechanical edit in 1 record and `[evidence] offered` in flow.toml and nothing else." in doctor_entry({k15: 1}, ["x"], {k15: ["x"]}, today, None, True)[2]
+               and "in 1 record and nothing else." in doctor_entry({k15: 1}, ["x"], {k15: ["x"]}, today, None)[2])
+        crlf15 = own15.replace("\n", "\r\n")
+        (r15 / "flow.toml").write_bytes(crlf15.encode())
+        rc, dj = say15(["doctor", "--fix"], c=Config(r15))
+        got15 = (r15 / "flow.toml").read_bytes().decode()
+        expect("`doctor --fix` writes a file with CRLF line ends in CRLF, its other bytes kept", got15.count("\n") == got15.count("\r\n") and got15.replace("\r\n", "\n") == wrote15)
+        (r15 / "flow.toml").write_text(own15.replace('"measured"]\n', '"measured"]\n' + "\n".join(offered_lines()) + "\n", 1), encoding="utf-8")
+        rc, dj = say15(["doctor", "--fix"], c=Config(r15))
+        expect("`doctor --fix` writes the key under a comment of its own left with no key, the comment once", (r15 / "flow.toml").read_text(encoding="utf-8") == wrote15)
         (r15 / "flow.toml").write_text(bad15, encoding="utf-8")
         c15 = Config(r15)
         # the plan applied: the finding left with none given other evidence, the rows applied, the form dropped, the check clean
@@ -12249,7 +12414,8 @@ def build_parser():
     g.add_argument("--as", nargs=2, metavar=("DEST", "DRAFT"), dest="as_", help="the draft checked as if appended to DEST, a file or a record's id: the reflow and markdownlint")
     g.add_argument("--write", nargs="+", metavar="TARGET", help="rewrite each target's body, a file or a record's id, one sentence per line, then run markdownlint; a file that fails is put back")
     p = sp.add_parser("doctor", help="the records and bindings an older model wrote, and what each reads now")
-    p.add_argument("--fix", action="store_true", help="write every edit whose line states it, in place; what needs judgment stays for the hand")
+    p.add_argument("--fix", action="store_true", help="write every edit whose line states it, in place; what needs judgment stays for the hand; "
+                   "`[evidence] offered` is written where absent, with every form the flow knows, and a form of `forms` is added where the key lacks it, no other")
     p.add_argument("--all", action="store_true", help="list each mechanical edit, not only the count per class")
     sp.add_parser("directions", help="the open directions as the owner's list")
     p = sp.add_parser("tags", help="every tag in use with its records, then the untagged"); p.add_argument("--type")
@@ -12259,7 +12425,7 @@ def build_parser():
     p.add_argument("--ids", action="store_true", help="the ids alone, on one line")
     p = sp.add_parser("report", help="the frame of the report of `whatsnext` or `freeze`: the tables and statuses the script computes, a marked place for each line that is the agent's")
     p.add_argument("which", choices=("whatsnext", "freeze"), help="the report")
-    p.add_argument("--since", metavar="REV", help="the base revision to compare the records with: HEAD for whatsnext, the previous freeze for the freeze (the commit in which the newest committed Freeze paragraph first appeared)")
+    p.add_argument("--since", metavar="REV", help="the base revision to compare the records with: HEAD for whatsnext, the previous freeze for the freeze (the commit in which the newest committed Freeze paragraph first appeared; where none is committed, the log's newest committed entry, said in a line after `Compared with`, and in `base_note` under --json)")
     p.add_argument("--all", action="store_true", help="freeze: a row of its own for every finding that stood at the base and changed, where there are more than "
                    f"{FINDINGS_ROWS} and they are otherwise one row a kind of change; under --json the rows are always all there")
     p.add_argument("--top", type=int, default=REPORT_TOP, help="whatsnext: the cards `Next by rank` lists (five where not given)")
@@ -13033,13 +13199,19 @@ def _dispatch(cfg, a, today, as_json, quiet):
                     emit(f"wrote {sum(fixed.values())} mechanical edit(s) in {len(changed)} record(s)")
                 for cls, n in sorted(fixed.items(), key=lambda x: (-x[1], x[0])):
                     emit(f"fixed {n}: {DOCTOR_CLASSES[cls]}")
+                state, forms, why = fix_offered(cfg)
+                out["offered"] = {"state": state, "forms": forms, "why": why} if forms else None
+                if forms and state == "hand":
+                    emit(f"[evidence] offered not written in flow.toml: {why}; {', '.join(forms)} to be added by hand")
+                elif forms:
+                    emit(f"wrote [evidence] offered in flow.toml: " + (f"the key, with {', '.join(forms)}" if state == "absent" else f"{', '.join(forms)} added"))
                 if fixed:
                     emit(f"index refreshed: {rel(cfg, cfg.index)}")
                     out["log"] = None
                     try:  # one entry a run, naming each class and its records as the freeze check reads a record named
                         if not cfg.log:
                             raise Refused("no log is bound (`[paths] log`)")
-                        insert_entry(cfg, bound_log(cfg), doctor_entry(fixed, changed, written, today, top_state(bound_log(cfg))), today)
+                        insert_entry(cfg, bound_log(cfg), doctor_entry(fixed, changed, written, today, top_state(bound_log(cfg)), state in ("absent", "lacks")), today)
                         out["log"] = rel(cfg, cfg.log)
                         emit(f"log entry added at the top of {rel(cfg, cfg.log)}: the classes written and the records, so the freeze check reads them as named")
                     except Refused as e:  # the records are written: the session names them in its own entry
@@ -13062,7 +13234,9 @@ def _dispatch(cfg, a, today, as_json, quiet):
                 emit(f"{it['path']}: {it['was']} — {it['now']}")
             out["notes"] = doctor_notes(cfg)  # never a failure: a key an earlier init did not write, and its default
             for n in out["notes"]:
-                emit(f"note: flow.toml has no {n['key']}, which `flow init` writes now ({n['default']}); read by {n['reads']}; to decline it, keep it commented in its table, as `flow init` writes it")
+                emit("note: " + (n["text"] if "text" in n else
+                                 f"flow.toml has no {n['key']}, which `flow init` writes now ({n['default']}); read by {n['reads']}; "
+                                 + (n["fix"] + "; " if "fix" in n else "") + "to decline it, keep it commented in its table, as `flow init` writes it"))
             out["card_notes"] = doctor_card_notes(cfg)  # never a failure either: counts, `--all` listing the records
             for n in out["card_notes"]:
                 if n["count"]:

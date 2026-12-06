@@ -4,6 +4,24 @@ Each release is a tag; the version is read from the tag and the version fields `
 
 ## Unreleased
 
+**Upgrading**: a release that asks one step of a project that accepts a form of its own, and changes what the setup and two reports print.
+Move the plugins and the hooks' `rev` as [Install](docs/install.md#following-the-releases) says, `research` and, where the `formal` plugin is set up, `formal` to the same release, and restart.
+A project that accepts a form of its own (a word it keeps in `[evidence] forms` beside the five the kit ships) runs `flow doctor --fix`, which adds it to `[evidence] offered`.
+
+The `research` plugin:
+
+- The setup's `forms` step knows the forms the flow knows, the five shipped, each bound under `[evidence.resolvers]` and each of the project's `[evidence] forms`, and its line names the forms missing from `[evidence] offered` in two groups: those in `forms`, which the person accepted, and those in neither list.
+  The skill and its page add the first to `offered` with no question and put the second alone to the person; a key commented out is a decline, and the step is ok.
+- `flow doctor --fix` writes `[evidence] offered` where the key is absent, after `forms` and with the comment `flow init` writes, with every form the flow knows, and adds to a key that stands the forms of `forms` it lacks and no other; a key commented out is a decline and is left, a second run changes nothing, and where it cannot write the key (it stands over several lines, or `[evidence]` has no `forms` line) it says so and what to add by hand.
+  `flow doctor` notes both cases without `--fix`.
+- The comment `flow init` writes above `offered`, the `research-init` skill's sentence on the plan, and the `flow` page say what the key means: it records the forms put to the person and accepts nothing, `forms` alone deciding what a finding may rest on.
+- `flow report freeze` adds a line after `Compared with` where no Freeze paragraph is committed yet: the base is the log's newest committed entry until one is, which the next freeze writes; `--json` carries it as `base_note`.
+- `research-init`'s step 9 and its page say that the setup writes no log entry, so `flow state --check` fails until the next freeze, whose entry says what the setup moved.
+
+The `formal` plugin:
+
+- The probe prints the kit's changelog at its raw address (`raw.githubusercontent.com`), the file an agent's fetch reads, in place of the page GitHub draws; the `research` plugin's probe does the same.
+
 ## v0.15.1 — 2026-12-06
 
 **Upgrading**: a release that asks no step of a project, and changes one thing it may see: where a `dashboard.toml` component opened at `/`, `Research` now opens there, and the project's own workspace stands beside it in the header.
