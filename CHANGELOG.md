@@ -4,6 +4,22 @@ Each release is a tag; the version is read from the tag and the version fields `
 
 ## Unreleased
 
+**Upgrading**: a release that asks no step of a project, and changes what the probe prints.
+Move the plugins and the hooks' `rev` as [Install](docs/install.md#following-the-releases) says, `research` and, where the `formal` plugin is set up, `formal` to the same release, and restart.
+
+The `research` plugin:
+
+- `research-init`'s step 9 and its page say when `flow state --check` fails after the setup's commit and when it passes (the log's newest entry of today, with its Freeze paragraph and every record changed since named), and that the `flow` skill is loaded before step 1, step 5's `flow init --print-instructions` being a flow command too.
+- The probe's `setup` step names what moves `[kit] release`, the verify step by its number, in place of a line that sends the agent back to the skill it runs from, and its `instructions` commands name step 5 of the setup alone.
+- The probe's `pins at one tag` row prints `PENDING` in place of `MISSING` where the pins differ, the word its upgrade section uses for it.
+- Where `flow doctor --fix` cannot write `[evidence] offered` (the key over several lines or no list, no `[evidence]` table or no `forms` line in it, mixed line ends), the probe's `forms` command says what to add to `flow.toml` by hand and names no doctor.
+- The Freeze paragraph is read with its day on the line after the label too, `**Freeze.**` alone on its line as a project's own reflow module may leave it, by `flow state --check`, `flow report freeze` and `flow log add --freeze`; the `flow` page and skill say that a bound reflow module keeps a short bold label opening a paragraph with the sentence after it.
+- A `--reason` of exactly `REASON`, the placeholder of the printed `flow reopen Q --reason "REASON"` and `flow remove Q --reason "REASON"`, is refused with exit 2.
+
+The `formal` plugin:
+
+- The probe's `pins at one tag` row prints `PENDING` in place of `MISSING` where the pins differ, as the `research` plugin's does.
+
 ## v0.15.2 — 2026-12-06
 
 **Upgrading**: a release that asks one step of a project that accepts a form of its own, and changes what the setup and two reports print.

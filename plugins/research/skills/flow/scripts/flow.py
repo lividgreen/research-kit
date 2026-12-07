@@ -3262,6 +3262,9 @@ def remove_command(id_):
     return f'`flow remove {id_} --reason "REASON"`'
 
 
+REASON_PLACEHOLDER = "REASON"  # what the printed `--reason "REASON"` forms carry; the transitions refuse it as a reason
+
+
 def way_out_of_v25(id_):
     """The three ways out of an answer by a removed finding, the two commands printed."""
     return (f"reopen the question ({reopen_command(id_)}), answer it again with a finding that stands, or, where it never was a question, "
@@ -5493,10 +5496,13 @@ def is_date(s):
         return False
 
 
-# The freeze's mark: a paragraph of a log entry opening `**Freeze.**` and the day, `**Freeze.** 2026-03-02.`; what else it holds
-# is the agent's.  `flow log add FILE --freeze` writes it, `flow state --check` asks for it in today's entry, and
-# `flow report freeze` compares with the commit in which the newest committed one first appeared.
+# The freeze's mark: a paragraph of a log entry opening `**Freeze.**` and the day, `**Freeze.** 2026-03-02.`, or the label alone on a
+# line and the day opening the next, which a project's own reflow module may write; what else it holds is the agent's.
+# `flow log add FILE --freeze` writes it, `flow state --check` asks for it in today's entry, and `flow report freeze` compares with
+# the commit in which the newest committed one first appeared; `freeze_day` is the one reader of it.
 FREEZE_MARK = re.compile(r"^\*\*Freeze\.\*\* (\d{4}-\d{2}-\d{2})\b")
+FREEZE_LABEL = re.compile(r"^\*\*Freeze\.\*\*[ \t]*$")  # the label alone on its line, as a project's own reflow module may leave it
+FREEZE_DAY = re.compile(r"^(\d{4}-\d{2}-\d{2})\b")  # the line after it, opening with the day
 
 
 def freeze_day(lines, start, end):
@@ -5505,6 +5511,8 @@ def freeze_day(lines, start, end):
     for i in range(start + 1, end):
         was, fence = fence, fence_after(fence, lines[i])
         m = None if was or fence else FREEZE_MARK.match(lines[i])
+        if m is None and not (was or fence) and FREEZE_LABEL.match(lines[i]) and i + 1 < end:  # the day on the line after the label
+            m = FREEZE_DAY.match(lines[i + 1])
         if m and is_date(m.group(1)) and not lines[i - 1].strip():
             return m.group(1)
     return None
@@ -7248,6 +7256,12 @@ def _selftest():
         tz = new(["task", "a task to tag and note"])
         for verb in (["park", q3], ["block", q3, "--on", "the release"], ["remove", tz], ["abort", t1], ["reopen", q]):
             run(verb + ["--reason", "  "], ok=False)  # a reason is words, refused here and not left to V15
+        for verb in (["park", q3], ["remove", tz], ["reopen", q]):
+            p = run(verb + ["--reason", "REASON"], ok=False)  # the placeholder of the printed forms
+            expect(f"{verb[0]} refuses `--reason REASON` as the placeholder", "placeholder" in p["problems"][0]["msg"])
+            expect(f"{verb[0]} refuses `--reason REASON` with exit 2", dispatch(cfg, minted(verb + ["--reason", "REASON"], False), today=today, as_json=True, quiet=True)[0] == 2)
+        run(["block", q3, "--on", "the release", "--reason", "REASON given by the owner"])  # words that merely contain the placeholder stay a reason
+        run(["unblock", q3])
         # a record's tags changed after its mint, and a body appended to without its file name
         run(["tag", tz, "+upkeep"])
         run(["tag", tz, "+chore", "-upkeep", "+chore"])
@@ -12046,6 +12060,27 @@ def _selftest():
             log16.write_text(log16.read_text(encoding="utf-8").replace(f"\n\n## {d1} — frozen", f"\n\n**Freeze.** {d2}. {t3} is named.\n\n## {d1} — frozen", 1), encoding="utf-8")
             rc, p = js16(["state", "--check"])
             expect("the entry extended with the paragraph passes `flow state --check`", rc == 0 and not p["problems"])
+            kept = log16.read_text(encoding="utf-8")
+            log16.write_text(kept.replace(f"**Freeze.** {d2}. {t3} is named.", f"**Freeze.**\n{d2}. {t3} is named."), encoding="utf-8")
+            rc, p = js16(["state", "--check"])
+            expect("a Freeze paragraph whose label stands alone on its line and whose day opens the next passes `flow state --check`",
+                   rc == 0 and not p["problems"])
+            ls_split = ["## 2026-03-02 — x", "", "**State.** s.", "", "**Freeze.** ", "2026-03-02. Gates.", "", "**Freeze.**", "2026-03-03."]
+            expect("freeze_day reads the split mark, trailing blanks allowed, as the first paragraph opening with the label and a day",
+                   freeze_day(ls_split, 0, 6) == "2026-03-02" and freeze_day(ls_split, 0, len(ls_split)) == "2026-03-02"
+                   and newest_freeze(["\n".join(ls_split)]) == ("2026-03-02", ls_split[0]))
+            expect("a split mark needs a day on the next line, a paragraph of its own, and no code fence",
+                   freeze_day(["## 2026-03-02 — x", "", "**Freeze.**", "", "2026-03-02."], 0, 5) is None
+                   and freeze_day(["## 2026-03-02 — x", "", "**Freeze.**", "the day", "2026-03-02."], 0, 5) is None
+                   and freeze_day(["## 2026-03-02 — x", "text", "**Freeze.**", "2026-03-02."], 0, 4) is None
+                   and freeze_day(["## 2026-03-02 — x", "", "**Freeze.** now", "2026-03-02."], 0, 4) is None
+                   and freeze_day(["## 2026-03-02 — x", "", "```", "**Freeze.**", "2026-03-02.", "```"], 0, 6) is None
+                   and freeze_day(["## 2026-03-02 — x", "", "**Freeze.**", "2026-13-45."], 0, 4) is None)
+            log16.write_text(kept, encoding="utf-8")
+            put16(d1, "split (frozen)", "Frozen once more.", f"**Freeze.**\n{d1}. The gates passed.")
+            expect("`--freeze` adds no second mark to a file holding the split one",
+                   log16.read_text(encoding="utf-8").count("**Freeze.**") == marked.count("**Freeze.**") + 1)
+            log16.write_text(kept, encoding="utf-8")
             expect("`flow state` prints the day of the newest Freeze paragraph on a line of its own after its first line",
                    txt16(["state"]).split("\n")[1] == f"LOG.md: the newest Freeze paragraph is of {d2}")
             fz = js16(["report", "freeze"])[1]
@@ -13034,6 +13069,8 @@ def _dispatch(cfg, a, today, as_json, quiet):
                 raise Refused("rank takes ID N, --set ID..., or ID --clear")
             if getattr(a, "reason", None) is not None and not a.reason.strip():  # what V15 and the closings need, refused here
                 raise Refused(f"{a.cmd} takes --reason in words: an empty one says nothing")
+            if getattr(a, "reason", None) is not None and a.reason.strip() == REASON_PLACEHOLDER:  # the word the printed forms carry
+                raise NotRun(f"{a.cmd} was given --reason \"{REASON_PLACEHOLDER}\", the placeholder the printed command carries: write the reason in words")
             _JOURNAL.clear()
             _RERANKED.clear()
             _SET_RANKS.clear()

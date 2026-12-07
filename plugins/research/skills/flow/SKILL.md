@@ -277,6 +277,7 @@ An idea removed keeps its `consumed_by`: an idea dropped partly worked keeps wha
 A finding found false is removed: `flow remove F --reason R` keeps its card, out of the index's lists and counts, and the notice names everything that refers to it.
 What rested on it is the session's to review by hand, case by case, and the finding that replaces it references the removed one.
 A question it answered stays `answered`, and `flow remove` prints that question with the two commands, `flow reopen Q --reason "REASON"` and, once it is reopened, `flow remove Q --reason "REASON"`, and refuses nothing.
+A `--reason` that is exactly `REASON`, the placeholder those printed commands carry, is refused with exit 2, as an empty one is: the reason is written in words.
 `flow check` fails the question (V25) until it is reopened, answered again with a finding that stands, or, where it never was a question, reopened and removed with that reason.
 The tag `refuted` keeps its meaning, a finding whose claim is a negation.
 
@@ -500,6 +501,7 @@ The keys under `--json` are `report`, `base`, `compared` and `not_compared`, the
 The `whatsnext` and `freeze` skills say which lines each prints and which are the agent's.
 
 `flow reflow --check PATH…` holds the project's other prose to the reflow the records get: it prints each line, as file and line, that the reflow would change, skipping a front matter block, reads the Markdown files under a directory, and exits 1 on any, or 2 on a path that is not there; the generated index (the file `flow.toml` binds as the index) is not prose under the one-sentence rule, so it is left out of the targets, a directory's among them, with one line saying so, and named alone it is refused with that reason, exit 2; it runs where no `flow.toml` stands, with the built-in reflow, which leaves a sentence unsplit after the common scholarly abbreviations (`cf.`, `e.g.`, `i.e.`, `et al.`, `Prop.`, `Thm.`, `Fig.` and their like) and not after a single capital such as `Theorem A.`, and a project with other abbreviations, a journal's names for one, binds its own reflow module.
+A bound module keeps a short bold label that opens a paragraph with the sentence after it, as the built-in reflow does for a label of at most four words, and the Freeze paragraph is read either way: `**Freeze.** 2026-03-02.` on one line, or the label alone on its line and the day opening the next.
 A line the reflow does not split is left as written, so a hard break's two trailing spaces are not a change, and a line it splits keeps them on its last part; a code fence is read as the log's are.
 `flow reflow --check` prints, under each line the reflow would change, the lines it would become.
 `flow reflow --write TARGET…` rewrites each target, a file's path or a record's id, one sentence per line by that reflow, its front matter left as it is, and prints each file it changed, leaving the generated index out as `--check` does; markdownlint then runs as on any write, and a file that fails is put back as it was and refused with the lint's line, exit 1, the other targets of the run staying rewritten.
