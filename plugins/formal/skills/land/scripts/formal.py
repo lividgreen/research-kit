@@ -3968,7 +3968,10 @@ def selftest_cases():
                    not pins_of(rep)["ok"] and "formal@research-kit differs from" in pins_of(rep)["detail"]
                    and any(p["item"] == "pins" and "claude plugin update formal@research-kit --scope project" in p["commands"]
                            and p["commands"][0].startswith("read the Upgrading paragraph of each release after v0.0.1") for p in rep["proposals"])
-                   and "MISSING  pins at one tag" in render_probe(rep), pins_of(rep)["detail"])
+                   and "PENDING  pins at one tag" in render_probe(rep) and "MISSING  pins at one tag" not in render_probe(rep), pins_of(rep)["detail"])
+            expect("status prints PENDING for the pins that differ and MISSING for any other item not ok",
+                   status({"item": "pins at one tag", "ok": False, "need": "recommended"}) == "PENDING"
+                   and status({"item": "lean", "ok": False, "need": "needed"}) == "MISSING")
             installed(ver)
             rep = probe(root)
             expect("the pins at one tag make no proposal", pins_of(rep)["ok"] and not any(p["item"] == "pins" for p in rep["proposals"]), pins_of(rep)["detail"])
@@ -4561,9 +4564,10 @@ def probe(root):
 
 
 def status(it):
-    """The status column: MISSING for a needed item the machine or the project lacks, `--` for one that is
+    """The status column: MISSING for a needed item the machine or the project lacks (PENDING, the upgrade section's word, for
+    `pins at one tag`, which is not ok only where the pins differ), `--` for one that is
     absent and not needed yet, ok otherwise — the research plugin's probe reads the same."""
-    return "MISSING" if not it["ok"] else "--     " if it["need"] == "absent" else "ok     "
+    return ("PENDING" if it["item"] == "pins at one tag" else "MISSING") if not it["ok"] else "--     " if it["need"] == "absent" else "ok     "
 
 
 def render_probe(rep):

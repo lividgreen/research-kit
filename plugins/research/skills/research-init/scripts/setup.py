@@ -911,8 +911,8 @@ def kit_pins(root, version, record=None, latest=None, dirty=None, main_tree=None
 def kit_setup(root, version):
     """The release the project's setup was last brought to, `[kit] release` in its flow.toml, against the release
     `version` (the plugin this runs from, the installed one): an upgrade step, `ok` where they are one; `pending` where
-    the marker is behind, its commands the releases whose upgrading paragraphs to read and the setup, whose verify
-    step moves the marker, or where it is ahead, the project brought further on another machine, its commands the
+    the marker is behind, its commands the releases whose upgrading paragraphs to read and the setup's verify step (step 7),
+    which writes the marker once the steps before it are taken, or where it is ahead, the project brought further on another machine, its commands the
     moves of this plugin; `none` where flow.toml or its line is absent (written before v0.7.0), the pins' oldest tag
     standing in; `not run` where this script's release is unknown.  `release` is the marker read, or None."""
     step = lambda state, detail, commands=(), release=None: {"item": "setup", "state": state, "detail": detail, "commands": list(commands), "release": release}
@@ -937,7 +937,7 @@ def kit_setup(root, version):
     if kit_tag(marker) < kit_tag(me):
         return step("pending", f"the setup was last brought to {marker}; the installed release is {me}",
                     [f"read the Upgrading paragraph of each release after {marker} up to {me}, in {kit_changelog(me)}",
-                     f"run `/research:research-init`, whose verify step moves `[kit] release` to {me}"], marker)
+                     f"step 7 of the setup, the verify step, writes `[kit] release = \"{me}\"` once the steps before it are taken"], marker)
     return step("pending", f"the project was brought to {marker} on another machine or checkout, and this plugin is {me}, behind it: "
                 "the flow's scripts refuse to write until it moves",
                 ["claude plugin marketplace update research-kit", "claude plugin update research@research-kit --scope project",
@@ -969,14 +969,14 @@ def instructions_step(found, refs, parts, set_up):
     asks, cmds = [], []
     if legacy:
         asks.append(f"the section is still named `{LEGACY_SECTION}`, which is `{SECTION}` now")
-        cmds.append(f"run `/research:research-init`, step 5: rename `## {LEGACY_SECTION}` to `## {SECTION}`")
+        cmds.append(f"step 5 of the setup: rename `## {LEGACY_SECTION}` to `## {SECTION}`")
     elif not sections and set_up:
         asks.append(f"no `## {SECTION}` heading in {', '.join(found)}" if found else "no instructions file")
-        cmds.append(f"run `/research:research-init`, step 5: find the section holding the records rules by reading the file and rename or move it to `## {SECTION}`, or write it")
+        cmds.append(f"step 5 of the setup: find the section holding the records rules by reading the file and rename or move it to `## {SECTION}`, or write it")
     if refs and not reviews:
         asks.append("the project has documents with a References section and " +
                     (f"no `### Reviews` part inside the section of {', '.join(found)}" if found else "no instructions file"))
-        cmds.append("run `/research:research-init`, step 5: the `### Reviews` part formed with the person" +
+        cmds.append("step 5 of the setup: the `### Reviews` part formed with the person" +
                     (f", or the one standing at {stray[0]['file']}:{stray[0]['line']} moved inside the section" if stray else ""))
     if asks:
         return {"item": "instructions", "state": "pending", "detail": "; ".join(asks), "commands": cmds}
@@ -992,6 +992,41 @@ def known_forms(ev):
     forms = ev.get("forms", SHIPPED_FORMS)
     forms = [forms] if isinstance(forms, str) else [f for f in forms if isinstance(f, str)] if isinstance(forms, list) else list(SHIPPED_FORMS)
     return list(dict.fromkeys([*SHIPPED_FORMS, *(f for f in res if isinstance(f, str)), *forms])), forms
+
+
+def offered_by_hand(root):
+    """Why `flow doctor --fix` cannot write `[evidence] offered` in the project's flow.toml, or None where it can: the conditions of
+    `offered_plan` in flow.py, read from the file's text the same way: line ends that are mixed, the key over several lines or no list,
+    no `[evidence]` table, no `forms` line in it to write the key after."""
+    try:
+        raw = (Path(root) / "flow.toml").read_bytes().decode("utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+    mixed = "\r\n" in raw and raw.count("\n") != raw.count("\r\n")
+    text = raw if mixed else raw.replace("\r\n", "\n")
+    ls = text.split("\n")
+    start = next((n for n, l in enumerate(ls) if re.match(r"^\[evidence\]\s*(#.*)?$", l)), None)
+    if start is None:
+        return "flow.toml has no `[evidence]` table"
+    end = next((n for n in range(start + 1, len(ls)) if re.match(r"^\[", ls[n])), len(ls))
+    key = next((n for n in range(start + 1, end) if re.match(r"^#?\s*offered\s*=", ls[n])), None)
+    if mixed:
+        return "the file's line ends are mixed"
+    if key is not None:
+        if not re.match(r"^(offered\s*=\s*\[)(.*?)(\][ \t]*(?:#.*)?)$", ls[key]) or ls[key].startswith("#"):
+            return "`offered` is written over several lines or is no list"
+        return None
+    fk = next((n for n in range(start + 1, end) if re.match(r"^forms\s*=", ls[n])), None)
+    if fk is None:
+        return "no `forms` line stands in `[evidence]` to write it after"
+    last = fk
+    while last < end:
+        try:
+            tomllib.loads("\n".join(ls[fk:last + 1]))
+            return None
+        except tomllib.TOMLDecodeError:
+            last += 1
+    return "the `forms` line cannot be placed"
 
 
 def forms_step(root):
@@ -1010,11 +1045,17 @@ def forms_step(root):
     ev = ev if isinstance(ev, dict) else {}
     known, forms = known_forms(ev)
     offered = ev.get("offered")
+    by_hand = offered_by_hand(root)  # where the doctor cannot write the key, the commands say what to add and name no doctor
     if not isinstance(offered, list):
         if re.search(r"^\s*#\s*offered\s*=", flow_toml, re.M):
             return step("ok", "`[evidence] offered` is commented out in flow.toml, a decline the doctor leaves: nothing is written")
+        if "offered" in ev:  # a key that is no list: the doctor leaves it, and a second `offered` would not parse
+            return step("pending", f"`[evidence] offered` in flow.toml is no list: it is to be a list of every form known now ({', '.join(known)}), and nothing is asked",
+                        [f"replace the `offered` line of flow.toml by hand with `offered = [{', '.join(json.dumps(f) for f in known)}]` ({by_hand}), and ask nothing"])
         return step("pending", "flow.toml has no `[evidence] offered`, a project set up before it was written: the person was asked at v0.14.0, so it is written with "
                     f"every form known now ({', '.join(known)}) and nothing is asked",
+                    [f"add `offered = [{', '.join(json.dumps(f) for f in known)}]` {'under `[evidence]`' if 'no `[evidence]`' not in by_hand else 'in a new `[evidence]` table'} of flow.toml "
+                     f"by hand ({by_hand}), and ask nothing"] if by_hand else
                     ["run `flow doctor --fix`, which writes `[evidence] offered` with every form the flow knows "
                      f"({', '.join(known)}), and ask nothing"])
     accepted = [f for f in known if f in forms and f not in offered]
@@ -1028,7 +1069,8 @@ def forms_step(root):
               f"{plural(never, 'it', 'them')}" if never else ""]
     commands = []
     if accepted:
-        commands.append(f"run `flow doctor --fix`, which adds {', '.join(accepted)} to `[evidence] offered`, and ask nothing")
+        commands.append(f"add {', '.join(accepted)} to the `offered` line of flow.toml by hand ({by_hand}), and ask nothing" if by_hand else
+                        f"run `flow doctor --fix`, which adds {', '.join(accepted)} to `[evidence] offered`, and ask nothing")
     if never:
         commands.append(f"put {', '.join(never)} alone to the person, in one question, and add "
                         f"{plural(never, 'it', 'them')} to the `offered` line of flow.toml by hand whatever the answer")
@@ -1121,9 +1163,10 @@ def probe(root, flow=FLOW):
 
 
 def mark(it):
-    """The status column: MISSING for a needed item the machine or the project lacks, `--` for one that is
+    """The status column: MISSING for a needed item the machine or the project lacks (PENDING, the upgrade section's word, for
+    `pins at one tag`, which is not ok only where the pins differ), `--` for one that is
     not there and is not needed (an init writes it, or the project has none), ok otherwise."""
-    return "MISSING" if not it["ok"] else "--     " if it["need"] in ("absent", "none") else "ok     "
+    return ("PENDING" if it["item"] == "pins at one tag" else "MISSING") if not it["ok"] else "--     " if it["need"] in ("absent", "none") else "ok     "
 
 
 UPGRADE_MARK = {"pending": "PENDING", "ok": "ok     ", "none": "--     ", "not run": "NOT RUN"}
@@ -1267,6 +1310,10 @@ def latest_scenarios(tmp, v, expect):
     kit_hooks(p, f"v{v}")
     expect("pins at one tag where the latest release could not be read say so in the upgrade step",
            "could not be read" in upgrade(p, kit_pins(p, v, rec, latest=lambda: (None, "no network")))[0]["detail"])
+    expect("the pins at one tag print PENDING where they differ, every other item MISSING where not ok and ok where it is",
+           mark({"item": "pins at one tag", "ok": False, "need": "recommended"}) == "PENDING"
+           and mark({"item": "pins at one tag", "ok": True, "need": "recommended"}) == "ok     "
+           and mark({"item": "claude", "ok": False, "need": "needed"}) == "MISSING")
     # kit_latest itself, its request answered by stand-ins for urlopen
     saved_env, saved_open = os.environ.pop("RESEARCH_KIT_OFFLINE", None), urllib.request.urlopen
     asked = []
@@ -1412,11 +1459,32 @@ def forms_scenarios(tmp, v, expect):
     step = lambda: forms_step(f)
     expect("no flow.toml is a first setup: no step to take, every form to be put", step()["state"] == "none" and "first setup" in step()["detail"])
     toml = lambda text: (f / "flow.toml").write_text(text, encoding="utf-8")
-    toml('[paths]\nrecords = "records"\n')
+    toml('[paths]\nrecords = "records"\n[evidence]\nforms = ["stated"]\n')
     r = step()
     expect("a flow.toml with no `offered` is pending, the key to be written with every form known now and nothing asked",
            r["state"] == "pending" and "has no `[evidence] offered`" in r["detail"] and "and nothing is asked" in r["detail"]
            and r["commands"] == ['run `flow doctor --fix`, which writes `[evidence] offered` with every form the flow knows (formal, statistical, peer-reviewed, stated, reference), and ask nothing'], str(r))
+    every = '"formal", "statistical", "peer-reviewed", "stated", "reference"'
+    for what, text, why in (("no `[evidence]` table", '[paths]\nrecords = "records"\n', "flow.toml has no `[evidence]` table"),
+                            ("an `[evidence]` with no `forms` line", '[evidence]\n# forms = ["stated"]\n', "no `forms` line stands in `[evidence]`"),
+                            ("mixed line ends", '[evidence]\r\nforms = ["stated"]\n', "the file's line ends are mixed")):
+        f.joinpath("flow.toml").write_bytes(text.encode())
+        r = step()
+        expect(f"where `offered` is absent and the doctor cannot write it ({what}), the command says what to add by hand and names no doctor",
+               r["state"] == "pending" and len(r["commands"]) == 1 and r["commands"][0].startswith(f"add `offered = [{every}]`")
+               and why in r["commands"][0] and "doctor" not in r["commands"][0], str(r))
+    toml('[evidence]\nforms = ["stated", "measured"]\noffered = [\n  "formal",\n]\n')
+    r = step()
+    expect("where `offered` stands over several lines the missing form of `forms` is to be added by hand, and no doctor is named",
+           r["state"] == "pending" and r["commands"][0] == "add stated, measured to the `offered` line of flow.toml by hand (`offered` is written over several lines or is no list), and ask nothing"
+           and offered_by_hand(f) is not None, str(r))
+    toml('[evidence]\nforms = ["stated"]\noffered = "formal"\n')
+    r = step()
+    expect("an `offered` that is no list is to be replaced by hand, not added a second time, and no doctor is named",
+           r["state"] == "pending" and len(r["commands"]) == 1 and r["commands"][0].startswith(f"replace the `offered` line of flow.toml by hand with `offered = [{every}]`")
+           and "doctor" not in r["commands"][0], str(r))
+    toml('[evidence]\nforms = ["stated", "measured"]\noffered = ["formal"]  # kept\n')
+    expect("a one-line `offered` and a `forms` line are what the doctor writes: no hand", offered_by_hand(f) is None and "flow doctor --fix" in step()["commands"][0])
     toml('[evidence]\nforms = ["stated"]\noffered = ["formal", "statistical", "peer-reviewed", "stated"]\n')
     r = step()
     expect("a shipped form in neither list is named alone, to be put to the person in one question and added whatever the answer",
@@ -1454,7 +1522,7 @@ def forms_scenarios(tmp, v, expect):
     toml('[evidence]\noffered = ["formal", "statistical", "peer-reviewed", "stated", "reference", "spectra", "notes"]\n[evidence.resolvers]\nspectra = ["spectra", "resolve"]\nnotes = []\n')
     expect("a bound form that is offered is ok", step()["state"] == "ok")
     toml('[evidence]\noffered = "formal"\n')
-    expect("an `offered` that is no list is taken as absent", step()["state"] == "pending" and "has no `[evidence] offered`" in step()["detail"])
+    expect("an `offered` that is no list is pending, said to be no list", step()["state"] == "pending" and "is no list" in step()["detail"])
     toml("[evidence\n")
     expect("a flow.toml that does not parse leaves the step not run", step()["state"] == "not run")
     toml('[evidence]\noffered = ["formal"]\n')
@@ -1580,7 +1648,7 @@ def marker_scenarios(tmp, v, expect):
     s = kit_setup(p, v)
     expect("a marker behind names the paragraphs to read after it, then the setup whose verify step moves it",
            s["state"] == "pending" and s["commands"][0] == f"read the Upgrading paragraph of each release after v0.0.1 up to v{v}, in {kit_changelog(f'v{v}')}"
-           and s["commands"][1] == f"run `/research:research-init`, whose verify step moves `[kit] release` to v{v}", str(s))
+           and s["commands"][1] == f"step 7 of the setup, the verify step, writes `[kit] release = \"v{v}\"` once the steps before it are taken", str(s))
     kit_hooks(p, "v0.0.1")
     pins = kit_pins(p, v, tmp / "none.json", latest=lambda: (f"v{v}", None), dirty=clean)
     steps = {x["item"]: x for x in upgrade(p, pins, tmp / "nowhere.py")}
