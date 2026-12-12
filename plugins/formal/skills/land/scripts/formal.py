@@ -1259,6 +1259,8 @@ AXIOM_ROWS = re.compile(r"^(?:axiom\s|#\s*axiom rows:)", re.M)
 NAMESPACE_LINE = re.compile(r"^namespace\s+(\S+)")
 SECTION_LINE = re.compile(r"^(?:@\[[^\]]*\]\s*)?(?:(?:public|private|noncomputable)\s+)*section\b")
 END_LINE = re.compile(r"^end\b")
+WHERE_LINE = re.compile(r"^where\b")
+IDENT_AFTER = r"(?![\w'.!?\u2080-\u209f])"  # no identifier character follows
 
 
 LITERAL = re.compile(r'"(?:\\.|[^"\\])*"|«[^»\n]*»|(?<![\w.\'])\'(?:\\[^\']+|[^\\\'\n])\'')
@@ -1401,7 +1403,8 @@ class Reader:
 
     @staticmethod
     def cut_at_top_level_assign(text):
-        # the proof starts at the first depth-0 `:=` that no `let` or `have` of the statement, at depth 0, still waits for
+        # the proof starts at the first depth-0 `:=` that no `let`, `letI`, `have` or `haveI` of the statement, at depth 0, still
+        # waits for.  The keyword list is a heuristic: no manifest row says where a statement ends.
         def ident(ch):
             return ch.isalnum() or ch in "_'.!?" or "\u2080" <= ch <= "\u209f"
 
@@ -1420,7 +1423,7 @@ class Reader:
                     return text[:i].rstrip()
                 pending -= 1
             elif depth == 0 and c in "lh" and (i == 0 or not ident(text[i - 1])):
-                for kw in ("let", "have"):
+                for kw in ("letI", "haveI", "let", "have"):
                     j = i + len(kw)
                     if text.startswith(kw, i) and (j >= len(text) or not ident(text[j])):
                         pending += 1
@@ -1454,8 +1457,13 @@ class Reader:
                 continue
             break
         j = i + 1
-        while j < len(lines) and (lines[j].strip() == "" or lines[j][0] in " \t"):
-            j += 1
+        while True:
+            while j < len(lines) and (lines[j].strip() == "" or lines[j][0] in " \t"):
+                j += 1
+            if j < len(lines) and WHERE_LINE.match(lines[j]):  # Lean's usual `where`, at column 0, belongs to the declaration
+                j += 1
+                continue
+            break
         body = lines[start:j]
         while body and body[-1].strip() == "":
             body.pop()
@@ -1464,6 +1472,25 @@ class Reader:
             text = self.cut_at_match_arms(self.cut_at_top_level_assign(text))
             text += "\n  -- (proof omitted: the statement is what is read back)"
         return text, start
+
+    def helper_parent(self, lines, path, qname):
+        """The declaration `P` whose block declares `qname` = `P.h` as a `where` helper or a `let rec`, or None.
+        The match is on the source's text, a heuristic: no manifest row says where a helper is declared.  A theorem's
+        block is cut at its proof, so a helper of a proof is never found here."""
+        parent, _, h = qname.rpartition(".")
+        if not parent or not h or self.names.get(parent) != self.names.get(qname):
+            return None
+        j, kind = self.find_decl(lines, parent, self.comment_lines(path))
+        if j is None:
+            return None
+        text, _ = self.source_block(lines, j, kind)
+        name = re.escape(h) + IDENT_AFTER
+        where = re.search(r"\bwhere\b", text)
+        if where and re.search(r"^[ \t]*(?:where\b[ \t]*)?" + name, text[where.end():], re.M):
+            return parent
+        if re.search(r"\blet\s+rec\s+" + name, text):
+            return parent
+        return None
 
     @staticmethod
     def scope_lines(lines, upto, in_comment=frozenset()):
@@ -1487,7 +1514,36 @@ class Reader:
         statement names, and the declarations used that have no source line of their own.  What a block refers to is
         read from the manifests' `uses` rows, to the depth; the source is read only to show each block."""
         sections, missing, cut, theorems_named, unshown = OrderedDict(), [], OrderedDict(), OrderedDict(), OrderedDict()
+        inside = OrderedDict()  # a `where` or `let rec` helper -> the declaration whose block declares it
         queue = [(t, 0, None) for t in targets]
+
+        def follow(qname, d):
+            for n2 in self.uses.get(qname, ()):
+                if n2 == qname or n2 in sections:
+                    continue
+                if n2 not in self.names:
+                    if not any(m.startswith(n2 + " ") for m in missing):
+                        missing.append(f"{n2} (used by `{qname}`, and in no manifest — regenerate the manifest of its package)")
+                elif d + 1 > depth:
+                    if not declared_in_shown(n2, d + 1):
+                        cut.setdefault(n2, qname)
+                else:
+                    queue.append((n2, d + 1, qname))
+
+        def declared_in_shown(n2, d2):
+            """A helper of a declaration already shown is shown with it, whatever the depth bound says."""
+            parent = n2.rpartition(".")[0]
+            if n2 in inside or parent not in sections:
+                return n2 in inside
+            path = module_path(self.cfg, self.names[n2])
+            if not path.is_file() or self.find_decl(self.file_lines(path), n2, self.comment_lines(path))[0] is not None:
+                return False
+            if self.helper_parent(self.file_lines(path), path, n2) != parent:
+                return False
+            inside[n2] = parent
+            follow(n2, d2)
+            return True
+
         while queue:
             tok, d, user = queue.pop(0)
             if d == 0:
@@ -1498,7 +1554,7 @@ class Reader:
                 missing.append(why or tok)
                 continue
             for qname in sorted(hits):
-                if qname in sections:
+                if qname in sections or qname in inside:
                     continue
                 module = self.names[qname]
                 path = module_path(self.cfg, module)
@@ -1508,7 +1564,13 @@ class Reader:
                 lines = self.file_lines(path)
                 i, kind = self.find_decl(lines, qname, self.comment_lines(path))
                 if i is None:
-                    if d > 0:  # an instance Lean named, a derived one: used, and no line of the source is its own
+                    parent = self.helper_parent(lines, path, qname)
+                    if parent:  # a `where` helper or a `let rec`: shown with the declaration it is declared in
+                        inside[qname] = parent
+                        if parent not in sections and not any(t == parent and td <= d for t, td, _ in queue):
+                            queue.append((parent, d, qname))
+                        follow(qname, d)
+                    elif d > 0:  # an instance Lean named, a derived one: used, and no line of the source is its own
                         unshown.setdefault(qname, f"{path.relative_to(self.cfg.root)}")
                     else:
                         missing.append(f"{qname} (declaration line not found in {path.name})")
@@ -1520,17 +1582,22 @@ class Reader:
                 scope = self.scope_lines(lines, start, self.comment_lines(path))
                 sections[qname] = {"module": module, "file": str(path.relative_to(self.cfg.root)), "line": start + 1,
                                    "kind": kind, "text": text, "depth": d, "scope": scope,
-                                   "instances": self.instances.get(qname, []) if d == 0 else []}
-                for n2 in self.uses.get(qname, ()):
-                    if n2 == qname or n2 in sections:
-                        continue
-                    if n2 not in self.names:
-                        if not any(m.startswith(n2 + " ") for m in missing):
-                            missing.append(f"{n2} (used by `{qname}`, and in no manifest — regenerate the manifest of its package)")
-                    elif d + 1 > depth:
-                        cut.setdefault(n2, qname)
-                    else:
-                        queue.append((n2, d + 1, qname))
+                                   "instances": self.instances.get(qname, []) if d == 0 else [], "inside": []}
+                follow(qname, d)
+        more = True
+        while more:  # a helper cut where its parent was not yet shown, the parent shown later: shown with it all the same
+            more = False
+            for n in list(cut):
+                if declared_in_shown(n, depth + 1):
+                    cut.pop(n, None)
+                    more = True
+        for n, parent in inside.items():
+            cut.pop(n, None)
+            unshown.pop(n, None)
+            if parent in sections:
+                sections[parent]["inside"].append(n)
+            else:  # its parent was never shown: the name goes where an unlocated one goes
+                unshown.setdefault(n, f"{module_path(self.cfg, self.names[n]).relative_to(self.cfg.root)}")
         for n in list(cut):
             if n in sections:
                 del cut[n]
@@ -1592,10 +1659,15 @@ def render(sections, missing, cut, theorems_named, unshown, depth):
             out.append(f"-- line {ln}\n{txt}")
         out.append("```\n")
 
+    def emit_inside(s):
+        if s["inside"]:
+            out.append("Declared inside it: " + ", ".join(f"`{h}`" for h in sorted(s["inside"])) + "\n")
+
     out.append("## Declarations to read back\n")
     for n in roots:
         s = sections[n]
         out.append(f"### `{n}` — {s['file']}:{s['line']} ({s['kind']})\n")
+        emit_inside(s)
         emit_scope(s)
         if s["instances"]:
             out.append("Instance binders, from the manifest (classes present; not a tier — see the packet's own "
@@ -1607,6 +1679,7 @@ def render(sections, missing, cut, theorems_named, unshown, depth):
     for n in deps:
         s = sections[n]
         out.append(f"### `{n}` — {s['file']}:{s['line']} ({s['kind']}, depth {s['depth']})\n")
+        emit_inside(s)
         emit_scope(s)
         out.append(f"```lean\n{s['text']}\n```\n")
     if cut:
@@ -3641,6 +3714,77 @@ uses Lib.P Lib.P.viaMatch Lib.P.classify
 """
 
 
+# a module of helpers declared under a `where` clause (at column 0, then indented) and by a `let rec`; its manifest rows are
+# HAND-WRITTEN in the shape of the real ones above (no Lean run wrote them), `check.go` being a declaration of the manifest
+FIXTURE_W = """namespace Lib.W
+
+def step (n : Nat) : Nat := n + 1
+
+def check (n : Nat) : Bool :=
+  go n 0
+where
+  go : Nat → Nat → Bool
+    | 0, acc => acc == 0
+    | k + 1, acc => go k (acc + step 1)
+
+def checkIndented (n : Nat) : Bool :=
+  go n
+  where
+    go (k : Nat) : Bool := k == step 0
+
+def counted (n : Nat) : Nat :=
+  let rec loop : Nat → Nat
+    | 0 => 0
+    | k + 1 => loop k + 1
+  loop n
+
+def plain (n : Nat) : Nat := n
+
+def twin (n : Nat) : Nat := go2 n
+where
+  go2 (k : Nat) : Nat := k
+
+def lone (n : Nat) : Nat := n
+where
+  aux (k : Nat) : Nat := k
+
+def viaAux (n : Nat) : Nat := lone.aux n
+
+def front (n : Nat) : Nat := viaAux n + lone n
+
+end Lib.W
+"""
+FIXTURE_W_MANIFEST = """module Lib.W 16
+Lib.W Lib.W.check
+Lib.W Lib.W.check.go
+Lib.W Lib.W.checkIndented
+Lib.W Lib.W.checkIndented.go
+Lib.W Lib.W.counted
+Lib.W Lib.W.counted.loop
+Lib.W Lib.W.front
+Lib.W Lib.W.lone
+Lib.W Lib.W.lone.aux
+Lib.W Lib.W.plain
+Lib.W Lib.W.plain.ghost
+Lib.W Lib.W.step
+Lib.W Lib.W.twin
+Lib.W Lib.W.twin.go
+Lib.W Lib.W.twin.go2
+Lib.W Lib.W.viaAux
+uses Lib.W Lib.W.check Lib.W.check.go
+uses Lib.W Lib.W.check.go Lib.W.step
+uses Lib.W Lib.W.checkIndented Lib.W.checkIndented.go
+uses Lib.W Lib.W.checkIndented.go Lib.W.step
+uses Lib.W Lib.W.counted Lib.W.counted.loop
+uses Lib.W Lib.W.front Lib.W.viaAux
+uses Lib.W Lib.W.front Lib.W.lone
+uses Lib.W Lib.W.plain Lib.W.plain.ghost
+uses Lib.W Lib.W.twin Lib.W.twin.go
+uses Lib.W Lib.W.twin Lib.W.twin.go2
+uses Lib.W Lib.W.viaAux Lib.W.lone.aux
+"""
+
+
 def readback_scenarios(expect):
     """The read-back over a manifest a real Lean run wrote (`FIXTURE_P_MANIFEST`): what a statement refers to is read
     from its `uses` rows — a field of the binder's structure, an inherited one, a namespace definition through dot
@@ -3651,6 +3795,7 @@ def readback_scenarios(expect):
         (root / "formal.toml").write_text((root / "formal.toml").read_text().replace('# Lib = "."', 'Lib = "."'))
         (root / "ws" / "Lib").mkdir(parents=True)
         (root / "ws" / "Lib" / "P.lean").write_text(FIXTURE_P)
+        (root / "ws" / "Lib" / "W.lean").write_text(FIXTURE_W)
         (root / "scripts").mkdir()
         decls = root / "scripts" / "decls.txt"
         decls.write_text(FIXTURE_P_MANIFEST)
@@ -3685,6 +3830,45 @@ def readback_scenarios(expect):
         out = root / "packet.md"
         r = subprocess.run([sys.executable, __file__, "readback", "dflt", "-o", str(out), "--root", str(root)], capture_output=True, text=True)
         expect("readback exits 0 over such a packet, 0 unresolved", r.returncode == 0 and "0 unresolved" in r.stdout, r.stdout + r.stderr)
+        decls.write_text(FIXTURE_P_MANIFEST + FIXTURE_W_MANIFEST)
+        reader = Reader(Config(root))
+
+        def built(*targets, depth=2):
+            sections, missing, cut, thms, unshown = reader.build(list(targets), depth)
+            return sections, missing, cut, unshown, render(sections, missing, cut, thms, unshown, depth)
+
+        for name, parent, helper, shape, body in (("check", "Lib.W.check", "Lib.W.check.go", "`where` at column 0", "acc == 0"),
+                                                  ("checkIndented", "Lib.W.checkIndented", "Lib.W.checkIndented.go", "an indented `where`", "k == step 0")):
+            sections, missing, cut, unshown, text = built(name)
+            expect(f"a helper under {shape} is shown with its parent, named after the heading, and is in no other list; "
+                   "what it uses is followed one level deeper",
+                   {n: s["depth"] for n, s in sections.items()} == {parent: 0, "Lib.W.step": 2} and sections[parent]["inside"] == [helper]
+                   and f"Declared inside it: `{helper}`" in text and body in text
+                   and not missing and not cut and not unshown and f"* `{helper}`" not in text, f"{list(sections)} {missing} {cut} {unshown}")
+        sections, missing, cut, unshown, text = built("check")
+        expect("the block of a `where` at column 0 goes on through the helper's lines", "| k + 1, acc => go k (acc + step 1)" in text, text)
+        sections, missing, cut, unshown, text = built("counted")
+        expect("a `let rec` is declared inside its definition, which says so", sections["Lib.W.counted"]["inside"] == ["Lib.W.counted.loop"]
+               and "Declared inside it: `Lib.W.counted.loop`" in text and not missing and not cut and not unshown, f"{missing} {cut} {unshown}")
+        sections, missing, cut, unshown, text = built("check.go")
+        expect("a helper named as a target shows its parent, at depth 0, and what the helper uses one level deeper",
+               {n: s["depth"] for n, s in sections.items()} == {"Lib.W.check": 0, "Lib.W.step": 1} and sections["Lib.W.check"]["inside"] == ["Lib.W.check.go"]
+               and not missing and "Declared inside it: `Lib.W.check.go`" in text, f"{list(sections)} {missing}")
+        sections, missing, cut, unshown, text = built("check", depth=0)
+        expect("past the depth bound a helper of a section shown is still shown with it, and not listed as cut",
+               set(sections) == {"Lib.W.check"} and set(cut) == {"Lib.W.step"} and sections["Lib.W.check"]["inside"] == ["Lib.W.check.go"], f"{list(sections)} {dict(cut)}")
+        sections, missing, cut, unshown, text = built("plain")
+        expect("a name no `where` or `let rec` of its parent declares stays listed with no source line of its own",
+               set(unshown) == {"Lib.W.plain.ghost"} and not sections["Lib.W.plain"]["inside"] and "Declared inside" not in text and not missing, f"{dict(unshown)}")
+        sections, missing, cut, unshown, text = built("front", depth=1)
+        expect("a helper cut where its parent was not yet shown is shown with the parent once it is, and is not listed as cut",
+               {n: s["depth"] for n, s in sections.items()} == {"Lib.W.front": 0, "Lib.W.viaAux": 1, "Lib.W.lone": 1}
+               and sections["Lib.W.lone"]["inside"] == ["Lib.W.lone.aux"] and not cut and not missing and not unshown,
+               f"{list(sections)} {dict(cut)}")
+        sections, missing, cut, unshown, text = built("twin")
+        expect("a helper named `go2` is not the declaration of `go`: a name that is only the prefix of another stays listed",
+               sections["Lib.W.twin"]["inside"] == ["Lib.W.twin.go2"] and set(unshown) == {"Lib.W.twin.go"} and not missing and not cut,
+               f"{sections['Lib.W.twin']['inside']} {dict(unshown)}")
         decls.write_text(FIXTURE_P_MANIFEST.replace("uses Lib.P Lib.P.viaMatch Lib.P.card", "uses Lib.P Lib.P.viaMatch Lib.P.vanished"))
         reader = Reader(Config(root))
         got, missing, *_ = depths("viaMatch")
@@ -3756,6 +3940,14 @@ def selftest_cases():
         expect("a plain theorem is cut at its `:=` as before, a `let` of the proof is not reached", cut == "theorem t (h : P) : Q", cut)
         cut = Reader.cut_at_top_level_assign('theorem t : s = "let (" := by\n  simp')
         expect("a `let` or a bracket inside a string literal opens nothing", cut == 'theorem t : s = "let ("', cut)
+        for kw in ("let", "have", "letI", "haveI"):
+            cut = Reader.cut_at_top_level_assign(f"theorem t : {kw} x : A := a; P x := by simp")
+            expect(f"a `{kw}` of the statement is closed by its own `:=`: the cut is at the proof's", cut == f"theorem t : {kw} x : A := a; P x", cut)
+        cut = Reader.cut_at_top_level_assign("theorem t : haveI : Fact (Nat.Prime 211) := ⟨by norm_num⟩; P 211 := by simp")
+        expect("a `haveI` with an anonymous constructor in the statement is not its end",
+               cut == "theorem t : haveI : Fact (Nat.Prime 211) := ⟨by norm_num⟩; P 211", cut)
+        cut = Reader.cut_at_top_level_assign("theorem t (h : P) : Q := by\n  haveI := h\n  simp")
+        expect("a `haveI` of the proof is not reached", cut == "theorem t (h : P) : Q", cut)
         expect("a nested block comment is stripped whole, and a `--` in a string literal is kept",
                strip_comments('a /- x /- y -/ z -/ b "c -- d" -- e\nf \'-\' g\' -- h') == 'a  b "c -- d"\nf \'-\' g\'')
         expect("the theorem's proof is cut at :=", "omega" not in text)

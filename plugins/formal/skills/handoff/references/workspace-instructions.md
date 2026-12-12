@@ -11,6 +11,7 @@ Read freely: anything in the project — reading the documents is MANDATORY for 
 Never write: the documents, the records, the project's README and packaging — unless a handoff names a file explicitly.
 Report drift; do not fix it: when a check names document sites, quote the list in your report; editing them is the root session's job.
 Never commit: the root session sweeps the documents and commits the Lean with them as one change set.
+Never undo what you did not write: the root session may work beside you, so a modified file outside the workspace is expected; do not restore, revert, stash, reset or delete it, and name it in the report where it bears on your work.
 
 ## Verification — the gate
 
