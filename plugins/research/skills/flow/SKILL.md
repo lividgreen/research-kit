@@ -67,6 +67,7 @@ A hand is what its owner is working on now, an idea being processed, a question 
 There are two hands: the agent's, which spans its sessions and holds what its subagents do, and the person's.
 The skills write `agent` and `owner` for them, the names `[hand]` gives them by default, and the names a project's `[hand]` sets are what the commands take; `common` is no owner's name, and a `[hand]` that names one is refused when `flow.toml` is read.
 A task handed to another session, a prover's, stays held in the agent's hand; the handoff's log entry says where it went.
+A question whose remaining step is such a task waits on it and is not held beside it: it is blocked on the task (`flow block Q --on T --reason "…"`), which returns it to its deck with its rank kept, and the task takes its slot in the hand; the task's closing ends the block, and a refill draws the question back by its rank.
 A card that has to wait leaves the hand, since the hand holds only what is being worked: `flow block` and `flow park` on a held card return it to its owner's deck in the same command, and a card whose remaining steps are the person's is passed to the person's deck at that moment.
 
 `state` stores a card's life only: every live card is `open`, a task as an idea and a question are, and a closed one is `done`, `aborted`, `consumed`, `answered`, `wrong`, `impossible` or `removed`.
@@ -109,6 +110,7 @@ The word "ruling" is not used for a record.
 A card whose remaining steps are the person's own work is passed to their deck (`flow pass ID --to owner --note "…"`, the note saying why), and leaves the agent's hand at that moment.
 Parking stays for a card set down by decision, and for nothing waited on: a date and an outside event's words are items of a block.
 Deviations are the person's to rule and the agent's to propose: drawing a card in the middle of a session, taking another after one that took little effort, or drawing a task straight from the deck for a prover that runs in parallel while the session works on something else.
+A task drawn into the slot of the question that is blocked on it is no deviation, one card standing for the other.
 A card drawn by a deviation counts against the hand's limit, one number and no second class of held card; a deviation that finds the hand full is the person's to settle with the ruling, a card returned or the limit raised.
 A project's instructions may carry the person's standing ruling for one.
 A session commits at its freeze, or when the person asks; a transition or a ranking commits nothing by itself.
@@ -468,6 +470,7 @@ The migration lands in the commit that moves the pins, since `flow-check` at the
 `flow log add FILE` writes the entry FILE holds at the top of the log, under its title: reflowed to one sentence per line, a bold label of at most four words ending in a period, such as `**State.**` or `**Theorem 2.1.**`, a parenthetical allowed after its words as in `**Proposition 5.3 (Jen 1990).**`, kept with its sentence, and reverted where markdownlint reports a violation the log did not have, as a record's write is.
 `--freeze` adds the freeze's mark, the paragraph `**Freeze.** TODAY.` with today's date, at the entry's end where FILE holds none; an entry extended by hand takes the paragraph by hand, and what else it holds is the agent's.
 It refuses an entry that does not open with its `## YYYY-MM-DD — headline` and its State paragraph, labelled `**State.**` or `**State (…).**` with a parenthesis of the project's, one dated after today or before the top entry, and a file holding two entries.
+An entry and a note are dated the day they are written: a session that crosses midnight dates its entry by the day of its freeze, and where the work was the day before, the State paragraph or the note's first sentence says so.
 A session's entry says in one sentence what its own approach to a card was, formed before it read what earlier work left, and which approach it took, as the `method` skill's "The problem before the plan" has it.
 Every entry carries a paragraph labelled `**Decided alone.**` of what the agent decided without the person, `nothing` where it decided nothing, so that a reversal costs the person one word.
 Every entry names, in one line, the model and the plugin's version the session ran on, the version being at the end of `flow state`'s first line.
@@ -639,6 +642,9 @@ Such a question is never closed `wrong`, since it is not stated incorrectly, and
 A question in a hand is worked where it stands: a design round on it is a dated note (`flow note Q --body FILE`), and the tasks the work needs are minted where a piece is too big.
 An open end a round finds beyond that is a question of its own, referencing the finding that exposed it (`flow question "…" --summary "…" --ref finding-0001`) or minted from an idea captured first (`--ref IDEA`), and is never appended to the first question's body as what stays open: a question that gathers its residues has no answer anyone can reach, and the next list can no longer rank it by how near it is to done.
 A question whose parts each carry weight alone is split: at its mint, into one question per part; at answering, the part answered closes the question, and each part still open is minted on its own with a pointer to where it is stated.
+That split is for a question that bundled separate questions, each answerable alone.
+A question whose cases together are its answer, every case of a census, every member of a finite list, is neither split nor closed on the cases decided: it stays open, a question is minted for each case still undecided, and the first is blocked on them (`flow block Q --on Q2 --reason "…"`), the findings on the decided cases referenced from it (`flow ref Q +F`) and answering nothing until the last case is in.
+Its body is never narrowed to the decided cases so that a finding can answer it, as the `method` skill's "Changing the target honestly" has it.
 A wrong or impossible question is listed by the index under "Settled, do not re-open" with its word; so is any question but a removed one tagged `do-not-reopen` (`--tag` at its mint, or `flow tag`), the person's mark for a matter that must not be asked again; a removed record is in none of the index's lists and none of its counts, listed only by `flow find --state removed` or `--id`.
 Minting a question's first tasks is the commitment point: anything ready may be drawn without further approval, so mint them with that weight.
 The last cheap "no" is there; most ideas should be removed, and a removal keeps its reason.

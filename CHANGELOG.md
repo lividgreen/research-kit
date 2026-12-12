@@ -15,6 +15,11 @@ The `research` plugin:
 - `flow state --check` notes, and fails nothing, where no git remote is configured, the key `remote` giving it under `--json`; the setup's probe gains the recommended item `git remote`.
 - `flow report whatsnext` says in a `Compared with` line which commit it compared with, and where the log holds an entry no commit has from an earlier day, or more than one, that the statuses include what those sessions changed (`base_note`, `uncommitted_entries` under `--json`).
 - A transition that renumbers more than three cards by the same step prints one line, `re-ranked 29 cards, ranks 2…30, each up by 1`, in place of one for each, `--json` keeping every move; the `flow` skill says that a transition's output is never piped inside a chain joined by `&&`, since a pipe hides a refusal's exit code and may cut a mint's notes.
+- The `flow` skill says that a question whose remaining step is a task handed to another session is blocked on that task, not held beside it, and that a task drawn into the slot of the question blocked on it is no deviation; the `whatsnext` skill says that the question stands in its deck until the landing.
+- The `flow` and `method` skills say that a question whose cases together are its answer stays open, blocked on a question minted for each case still undecided, and that a question's criterion is never narrowed in place so that a finding can answer it.
+- The `whatsnext` skill writes no log entry where a ranking wrote nothing, and says that an entry for a run that wrote something over standing ranks gives the earlier refresh's date.
+- The `whatsnext` skill asks to load the `method` skill beside `flow`, since its steps apply that skill's test.
+- The `flow` skill says that an entry and a note are dated the day they are written, and says where the work was the day before.
 
 The `formal` plugin:
 
