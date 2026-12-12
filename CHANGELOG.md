@@ -4,6 +4,11 @@ Each release is a tag; the version is read from the tag and the version fields `
 
 ## Unreleased
 
+The `research` plugin:
+
+- `library type` also corrects `--kind`, checked as a registration checks it, and the identifiers `--doi`, `--arxiv`, `--openalex`, `--zbmath`, `--isbn` and `--url`, each normalized and refused where another card holds it; each is marked in `metadata.typed`, and a corrected identifier clears `verified` and says to run `library verify KEY`.
+- `library resolve --register` refuses a kind the project holds as internal, the resolver's type `report` among them, which `library check` failed under L17 once the card was written, and says to give `--kind` with the work's kind.
+
 ## v0.15.3 — 2026-12-07
 
 **Upgrading**: a release that asks no step of a project, and changes what the probe prints.

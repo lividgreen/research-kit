@@ -19,7 +19,7 @@ Online lookups — arXiv, Crossref, OpenAlex and others — fill in a card's fie
 | a new card | `library register "Title" --kind article --author "…" --year 1990 --doi …` |
 | how far it was read | `library read KEY --grade parts --what "sections 1 to 3"` |
 | a dated note, an addressed extract | `library note KEY --note "…"`, `library extract KEY ID --at "Theorem 4" --quote "…"` |
-| a field corrected by hand, a link, a work set aside | `library type KEY --title "…"`, `library relate KEY KEY`, `library exclude KEY --reason "…"` |
+| a field, the kind or an identifier corrected by hand, a link, a work set aside | `library type KEY --title "…"` (also `--kind` and the identifiers, `--doi` among them; a corrected identifier clears `verified`), `library relate KEY KEY`, `library exclude KEY --reason "…"` |
 | a copy obtained by hand, its pages, its text searched | `library keep KEY FILE`, `library page KEY`, `library find --text WORDS` |
 | search, links, citing sites | `library find WORDS`, `library show REF`, `library related KEY`, `library cited KEY`, `library claims`, `library entries` |
 | a document's citations against its own references | `library citecheck DOC` |

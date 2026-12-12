@@ -25,7 +25,10 @@ Writers (the only writers of key, state, read, related and copy):
                                        an addressed extract, cited as key#id and anchored by `check`
                                        in the kept copy's text (a line-end hyphen read both ways; a number
                                        fused to a word, a heuristic, matched with the word)
-  library type KEY [--title T] [--author A]... [--year Y] [--venue V]   a field corrected by the hand, and marked
+  library type KEY [--title T] [--author A]... [--year Y] [--venue V] [--kind K]
+             [--doi D] [--arxiv A] [--openalex W] [--zbmath Z] [--isbn I] [--url U]
+                                       a field or an identifier corrected by the hand, and marked; a corrected
+                                       identifier clears `verified`
   library relate KEY KEY [--drop]      a symmetric, non-transitive link
   library exclude KEY --reason R | --undo
   library keep KEY FILE [--from URL | --redistributable] [--on DATE] [--version V] [--move] [--replace]
@@ -2492,6 +2495,9 @@ def cmd_resolve(cfg, cards, a, today):
     kind = a.kind or chosen.get("kind")
     if kind not in cfg.kinds:
         raise Refused(f"the resolver names no kind the library has; give --kind, one of {cfg.kinds}")
+    if kind in cfg.internal_kinds:
+        raise Refused(f"the resolver names the kind {kind}, which is internal here (a card of that kind stands for a file "
+                      "of the project): give --kind with the work's kind")
     if not fields["title"]:
         raise Refused("the candidate has no title; give --title")
     key = a.key or make_key(cards, fields["authors"] or [], fields["year"], fields["title"])
@@ -3038,14 +3044,32 @@ def cmd_verify(cfg, cards, a, today):
     return changed, lines, ok
 
 
+NOTES = []  # lines a writer has to say beside the cards it wrote: printed after them, and in the payload as `lines`
+
+
 def cmd_type(cfg, cards, a, today):
-    """A work's own fields corrected by the hand over what a resolver wrote, and marked so."""
+    """A work's own fields and identifiers corrected by the hand over what a resolver wrote, and marked so."""
     c = by_ref(cards, a.ref)
     new = {"title": a.title, "authors": [x.strip() for x in a.author] if a.author else None,
-           "year": int(a.year) if a.year else None, "venue": a.venue}
+           "year": int(a.year) if a.year else None, "venue": a.venue, "kind": a.kind}
+    new.update({f: norm_ident(f, getattr(a, f)) if getattr(a, f) else None for f in IDENTS + ("url",)})
     changed = [f for f, v in new.items() if v is not None and v != c[f]]
     if not changed:
-        raise Refused("nothing to type: give a field that differs (--title, --author, --year, --venue)")
+        raise Refused("nothing to type: give a field that differs (--title, --author, --year, --venue, --kind, "
+                      "--doi, --arxiv, --openalex, --zbmath, --isbn, --url)")
+    if "kind" in changed:  # refused as a registration refuses one
+        if a.kind not in cfg.kinds:
+            raise Refused(f"kind {a.kind!r} not in {cfg.kinds}")
+        if c["file"]:
+            if a.kind not in cfg.internal_kinds:
+                raise Refused(f"a card naming a file of the project is of an internal kind, one of {cfg.internal_kinds}")
+        elif a.kind in cfg.internal_kinds:
+            raise Refused(f"a card of kind {a.kind} names the project's file it stands for (--file)")
+    for f in IDENTS + ("url",):
+        if f in changed:
+            for other in cards.values():
+                if other is not c and other[f] and str(other[f]).lower() == new[f].lower():
+                    raise Refused(f"{f} {new[f]} is already {other.key}")
     for f in changed:
         c.fm[f] = new[f]
     md = c["metadata"] if isinstance(c["metadata"], dict) else {"from": "hand", "on": today, "typed": None}
@@ -3053,6 +3077,9 @@ def cmd_type(cfg, cards, a, today):
         was = [x.strip() for x in str(md.get("typed") or "").split(",") if x.strip()]
         md["typed"] = ", ".join(was + [f for f in changed if f not in was])
     c.fm["metadata"] = md
+    if c["verified"] and any(f in changed for f in IDENTS + ("url",)):
+        c.fm["verified"] = None
+        NOTES.append(f"{c.key}: verified cleared, the stamp being of the identifier before: run `library verify {c.key}`")
     write_card(cfg, c)
     return [], [c]
 
@@ -3584,6 +3611,8 @@ def selftest():
                                                author=[{"given": "Martin", "family": "Kneser"}], issued={"date-parts": [[1953]]},
                                                **{"container-title": "Mathematische Zeitschrift", "DOI": "10.9/kneser"}))),
                ("doi.org/10.9/gone", (404, b"")),
+               ("doi.org/10.9/rep", (200, csl(type="report", title="A technical report on bounds", author=[{"given": "Ann", "family": "Reporter"}],
+                                            issued={"date-parts": [[2004]]}, **{"container-title": "Lab Series", "DOI": "10.9/rep"}))),
                ("doi.org/10.9/nipkow", (200, csl(type="journal-article", title="Amortized Complexity Verified",
                                                author=[{"given": "Tobias", "family": "Nipkow"}, {"given": "Hauke", "family": "Brinkop"}],
                                                issued={"date-parts": [[2018, 3, 15]]}, **{"published-print": {"date-parts": [[2019, 3]]},
@@ -3709,6 +3738,32 @@ def selftest():
         expect("type corrects a field over the resolver's and marks it", p["records"][0]["authors"] == ["Kneser, Martin"]
                and p["records"][0]["metadata"]["typed"] == "title, authors")
         run(["type", "kneser-tool", "--author", "Kneser, Martin"], ok=False)
+        p = run(["type", "kneser-tool", "--kind", "preprint"])
+        expect("type corrects the kind and marks it", p["records"][0]["kind"] == "preprint"
+               and p["records"][0]["metadata"]["typed"] == "title, authors, kind")
+        run(["type", "kneser-tool", "--kind", "preprint"], ok=False)  # nothing differs
+        p = run(["type", "kneser-tool", "--kind", "novel"], ok=False)
+        expect("a kind outside the library's is refused as a registration refuses it",
+               any("not in" in pr["msg"] for pr in p["problems"]) and parse(cfg.cards / "kneser-tool.md")["kind"] == "preprint")
+        p = run(["type", "kneser-tool", "--kind", "report"], ok=False)
+        expect("an internal kind is refused on a card that names no file",
+               any("names the project's file it stands for" in pr["msg"] for pr in p["problems"]))
+        expect("a field that is no identifier leaves the stamp", parse(cfg.cards / "kneser-tool.md")["verified"] is not None)
+        p = run(["type", "kneser-tool", "--doi", "https://doi.org/10.9/Kneser2"])
+        c = parse(cfg.cards / "kneser-tool.md")
+        expect("a DOI is corrected in its normalized form, marked, and the stamp of the one before is cleared",
+               c["doi"] == "10.9/Kneser2" and c["verified"] is None and c["metadata"]["typed"] == "title, authors, kind, doi"
+               and any("verified cleared" in ln and "library verify kneser-tool" in ln for ln in p.get("lines", [])))
+        p = run(["type", "kneser-tool", "--doi", "10.1/X"], ok=False)
+        expect("a DOI another card holds is refused, compared without case",
+               any("doi 10.1/X is already jen1990" in pr["msg"] for pr in p["problems"]) and parse(cfg.cards / "kneser-tool.md")["doi"] == "10.9/Kneser2")
+        run(["type", "kneser-tool"], ok=False)  # a call that changes nothing
+        p = run(["resolve", "Reporter, A. (2004). A technical report on bounds. Lab Series.", "--doi", "10.9/rep", "--register"], ok=False)
+        expect("a resolver's type report is refused, the kind being internal here",
+               not p["created"] and any("the resolver names the kind report, which is internal here" in pr["msg"] for pr in p["problems"]))
+        p = run(["resolve", "Reporter, A. (2004). A technical report on bounds. Lab Series.", "--doi", "10.9/rep", "--register", "--kind", "article"])
+        expect("the same answer registers with the work's kind given", p["created"] == ["reporter2004"] and p["records"][0]["kind"] == "article")
+        (cfg.cards / "reporter2004.md").unlink()
         (cfg.cards / "kneser-tool.md").unlink()
         (root / "kneser-kept.md").rename(cfg.cards / "kneser1953.md")
         p = run(["verify", "kneser1953", "--take", "venue"])
@@ -3955,6 +4010,11 @@ def selftest():
         run(["register", "A survey of slices", "--kind", "report", "--file", "reports/A Survey 2026.md", "--author", "Surveyor, A.",
              "--year", "2026", "--key", "report-survey", "--read", "full"])
         run(["register", "The same survey again", "--kind", "report", "--file", "reports/A Survey 2026.md", "--key", "report-twice"], ok=False)
+        p = run(["type", "report-survey", "--kind", "article"], ok=False)
+        expect("a non-internal kind is refused on a card that names a file",
+               any("is of an internal kind" in pr["msg"] for pr in p["problems"]) and parse(cfg.cards / "report-survey.md")["kind"] == "report")
+        p = run(["type", "report-survey", "--kind", "document"])
+        expect("an internal kind is taken on a card that names a file", p["records"][0]["kind"] == "document")
         # an internal document's key is its file's stem: a project's reports share an author and carry no year
         (root / "reports" / "cycles").mkdir()
         for f in ("review-1.md", "review-2.md", "cycles/review-1.md"):
@@ -4321,7 +4381,9 @@ def build_parser():
     p.add_argument("--quote", action="append", help="repeatable"); p.add_argument("--says"); p.add_argument("--caveat"); p.add_argument("--rule")
     p.add_argument("--on"); p.add_argument("--edition"); p.add_argument("--unanchored"); p.add_argument("--replace", action="store_true")
     p = sp.add_parser("type"); p.add_argument("ref"); p.add_argument("--title"); p.add_argument("--author", action="append", help="repeatable")
-    p.add_argument("--year", type=int); p.add_argument("--venue")
+    p.add_argument("--year", type=int); p.add_argument("--venue"); p.add_argument("--kind")
+    for f in IDENTS + ("url",):
+        p.add_argument("--" + f)
     p = sp.add_parser("relate"); p.add_argument("a"); p.add_argument("b"); p.add_argument("--drop", action="store_true")
     p = sp.add_parser("exclude"); p.add_argument("ref"); p.add_argument("--reason"); p.add_argument("--undo", action="store_true")
     p = sp.add_parser("resolve"); p.add_argument("entry", nargs="?", default=""); p.add_argument("--doi"); p.add_argument("--arxiv")
@@ -4540,6 +4602,7 @@ def _dispatch(cfg, a, today, as_json, quiet):
             for b in broken:
                 print(f"library: skipped {b['path']}: {b['msg']}", file=sys.stderr)
         if a.cmd in WRITERS:
+            NOTES.clear()
             created, changed = WRITERS[a.cmd](cfg, cards, a, today)
             out["created"] = [c.key for c in created]
             out["changed"] = [c.key for c in changed]
@@ -4548,6 +4611,10 @@ def _dispatch(cfg, a, today, as_json, quiet):
                 emit(f"created {line_of(c)}  ({rel(cfg, c.path)})")
             for c in changed:
                 emit(f"changed {line_of(c)}  ({rel(cfg, c.path)})")
+            if NOTES:
+                out["lines"] = list(NOTES)
+            for line in NOTES:
+                emit(line)
             cards, _ = load_all(cfg)
             cfg.dir.mkdir(parents=True, exist_ok=True)
             write_whole(cfg.index, render_index(cfg, cards))
