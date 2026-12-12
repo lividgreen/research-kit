@@ -4,7 +4,7 @@ description: What we do next, for the whole project — review the cards the age
 license: Apache-2.0
 compatibility: The `flow` skill beside this one, whose script it runs, and the `method` skill, whose test its steps apply.
 metadata:
-  version: "0.15.3"
+  version: "0.16.0"
   requires: flow
 ---
 
