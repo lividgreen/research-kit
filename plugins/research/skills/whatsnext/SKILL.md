@@ -2,7 +2,7 @@
 name: whatsnext
 description: What we do next, for the whole project — review the cards the agent's hand holds, read the inbox and propose what to make of each item, rank the next list under the focus the person gives, refill the agent's hand by rank to its limit, propose additions to the person's hand, and write the log entry. Use as `/research:whatsnext`, optionally with a focus (`/research:whatsnext let's focus on the research tasks`), when the person asks what is next, when the agent recommends it and the person agrees, or when the ranked list is empty. Runs the `flow` skill's commands and decides nothing the person has not. When the person says 'what's next' or 'whatsnext', they mean this skill — call it every time, even if it ran earlier in the session, and take every step.
 license: Apache-2.0
-compatibility: The `flow` skill beside this one, whose script it runs.
+compatibility: The `flow` skill beside this one, whose script it runs, and the `method` skill, whose test its steps apply.
 metadata:
   version: "0.15.3"
   requires: flow
@@ -14,6 +14,7 @@ The ranked records are the schedule the agent's hand is filled from, and this is
 The question is: what do we do next, for the whole project?
 `flow …` below is the `flow` skill's `scripts/flow.py`, run by its path from the project root as that skill says.
 Where the `flow` skill is not loaded, load it before the steps: no record is minted without it.
+Where the `method` skill is not loaded, load it too: steps 1 and 8 apply its test under "Working with the owner", step 3 its part "Evidence", step 4 its rules under "With a prover", and a wall its "Changing the target honestly".
 A focus the person gives with the command, "let's focus on the research tasks", biases the ranking as a direction does and never orders it.
 It works no card: a card is read to be ranked, and what an idea holds, a goal, a direction, its open terms, is found out when the idea is worked from a hand, after the refill; no question about what an idea in a deck holds is put to the person here, and nothing is minted from one.
 
@@ -22,7 +23,7 @@ It works no card: a card is read to be ranked, and what an idea holds, a goal, a
    For each card the agent's hand holds, decide with a note: keep it, where its work goes on and the focus does not put it behind; return it, `flow return ID --note "…"`, where nothing is under way on it; pass it, `flow pass ID --to OWNER --note "…"`, where its remaining steps belong to another deck, the person's among them.
    A card waits on the person's decision only where the `method` skill's test under "Working with the owner" leaves the decision theirs: the agent asks with its question tool in the turn, and one still open becomes a task in the person's deck whose title names the decision, `flow task "…" --summary "…" --for OWNER`, the card that waits blocked on it (`flow block ID --on TASK --reason "…"`), the task's summary saying why no test of the agent's settles it.
    The note says what was done on the card and why it goes, and the log entry names each card kept, returned or passed, one clause each.
-   A task handed to a prover session stays held, since its handoff's landing closes it.
+   A task handed to a prover session stays held, since its handoff's landing closes it; the question it came from is blocked on it and stands in its deck, where the refill passes over it until the landing.
    A card whose work landed was closed by its own transition, which cleared its rank and took it out of the hand; one that stalled is returned or passed here, and parked only where it is set down by decision.
 2. **Read the inbox.**
    `flow state` prints it first, or one line saying that it is empty, then the open goals and directions, the ranked list, the hands, the decks and the log's top State paragraph.
@@ -50,7 +51,9 @@ It works no card: a card is read to be ranked, and what an idea holds, a goal, a
    A rank is a number alone: `flow rank ID N` for one item, `flow rank ID 1 --insert` to take a rank another record holds, moving that record and the ones below it down by one, or `flow rank --set ID …` for the whole order at once, which clears every other rank, writes an order only, refreshing no question's checked date, and prints each record as `ranked ID (rank N) — Title` or `unranked ID (was N) — Title`.
    Why each item stands where it does, and its first move, or "none yet", go in the log entry for this ranking, one clause each, a pointer by ID and never a restatement.
    A goal or a direction a question serves is given with `flow serves Q +G`, on any open question, ranked or not.
-   A list whose ranked records have not changed since its last refresh is left as it is, and the log entry says so with that refresh's date.
+   A list whose ranked records have not changed since its last refresh is left as it is.
+   Where the run wrote nothing at all, no rank, no draw, no return or pass, no mint, no note and no inbox item removed, no log entry is written: the report's lead line says that the list stands as the ranking of that refresh's date left it, and the State paragraph is the freeze's to bring up to date where the session goes on.
+   Where the run wrote something and the ranks stand, its entry says that the ranks are that refresh's, with its date.
    Draft the entry in a scratch file and pass it through the project's text gates before writing it.
 6. **Intake.**
    Park or unpark only for a card set down by decision, with a reason the record carries with a date and a revival, what would bring it back, which a park cannot go without — `flow park ID --reason "…" --revival "…"`, and where the revival is the person's word `--revival "on the owner's word" --tag revival-owner`; `flow unpark ID` — never "no route"; a card waiting on the person's decision is blocked on the task that holds the decision, `flow block ID --on TASK --reason "…"`, and never parked for it.
@@ -73,7 +76,7 @@ It works no card: a card is read to be ranked, and what an idea holds, a goal, a
 
 **On a wall**, in the round an item commissions: change whatever reaches the goal — the statement, the definition, the object or the currency — under the `method` skill's "Changing the target honestly" invariants, the statement before and after written in the round's record, the question's body and the log entry; a result about the changed statement is never registered as settling the original.
 
-**Output.** Run `flow report whatsnext` at the end, once the ranks, the refill and the log entry are written, and answer with its output: the script prints the tables and the lines it can compute exactly, and leaves a line, or a part of one, opening with `AGENT:` for each part that is the agent's, which the agent replaces with its words, none left in the report.
+**Output.** Run `flow report whatsnext` at the end, once the ranks, the refill and, where the run wrote something, the log entry are written, and answer with its output: the script prints the tables and the lines it can compute exactly, and leaves a line, or a part of one, opening with `AGENT:` for each part that is the agent's, which the agent replaces with its words, none left in the report.
 `--since REV` names the base the statuses are computed against (`HEAD` where it is not given), `--top N` the cards `Next by rank` lists (five where not given); without git the view prints the present state and says which comparison it did not make, and nothing is refused.
 The report's `Compared with` line names that base; where it adds that the log holds entries no commit has, an earlier session left its ranking or its work in the tree, and the lead line says so and whose statuses the tables carry, the agent never rewording a status.
 A title is the record's, whole, and a card is backticked; every section is printed, an empty one as one short line (`Inbox: empty`, `Needs you: nothing`), and a status or a change is never reworded, only completed where the list says so.
