@@ -9,6 +9,13 @@ The `research` plugin:
 - `library type` also corrects `--kind`, checked as a registration checks it, and the identifiers `--doi`, `--arxiv`, `--openalex`, `--zbmath`, `--isbn` and `--url`, each normalized and refused where another card holds it; each is marked in `metadata.typed`, and a corrected identifier clears `verified` and says to run `library verify KEY`.
 - `library resolve --register` refuses a kind the project holds as internal, the resolver's type `report` among them, which `library check` failed under L17 once the card was written, and says to give `--kind` with the work's kind.
 
+The `formal` plugin:
+
+- `formal readback` shows a helper declared under a definition's `where` clause (at column 0 or indented) or by a `let rec` with the definition it is declared in, a line under the definition's heading saying ``Declared inside it: `P.h` ``, in place of listing it under "Used, with no source line of their own"; the match is on the source's text, a heuristic, and a helper of a proof is still listed.
+- The read-back cuts a statement at its proof's `:=` past a `letI` or a `haveI` of the statement, as past a `let` or a `have`.
+- The `prover` agent, in each of its five copies, the handoff skill and the workspace instructions' template say that the prover restores, reverts, stashes, resets, checks out and deletes nothing outside its write scope or that it did not write, a record the root session modified among it; `/formal:formal-init` re-reads the instructions against the template.
+- The `handoff` skill blocks a held question on the prover's task it mints (`flow block Q --on T`) and draws the task into the slot the question left, so the draw takes no slot the hand did not have and the person is not asked about the hand; the landing closes the task and the next refill draws the question back.
+
 ## v0.15.3 — 2026-12-07
 
 **Upgrading**: a release that asks no step of a project, and changes what the probe prints.
