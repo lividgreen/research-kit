@@ -8,6 +8,12 @@ The `research` plugin:
 
 - `library type` also corrects `--kind`, checked as a registration checks it, and the identifiers `--doi`, `--arxiv`, `--openalex`, `--zbmath`, `--isbn` and `--url`, each normalized and refused where another card holds it; each is marked in `metadata.typed`, and a corrected identifier clears `verified` and says to run `library verify KEY`.
 - `library resolve --register` refuses a kind the project holds as internal, the resolver's type `report` among them, which `library check` failed under L17 once the card was written, and says to give `--kind` with the work's kind.
+- `flow state` prints one line, `INBOX.md: the inbox is empty`, where the inbox holds no item, as `flow report whatsnext` prints `Inbox: empty`.
+- `flow state` prints, after the Freeze paragraph's line, `git: N uncommitted path(s), M of them record(s)` where the tree holds uncommitted paths, adding that they came after the freeze where the log's top entry is a frozen one; the `freeze` skill says that files an earlier session left are adopted by the session that finds them.
+- A record changed after the commit of the log's newest committed entry is named by what the log gained since that commit, an entry added or the committed one extended, and no longer by that entry itself: `flow state --check`, `flow touched` and `flow touched --since` read it so, and the failure line says that the committed entry describes the record as it stood then.
+- `flow report freeze` lists, in a section `Files changed outside the records`, the files changed since the base that are no record, index or log, each with its lines added and removed, twenty at most and then a count; under `--json` the key `files` lists all of them.
+- `flow state --check` notes, and fails nothing, where no git remote is configured, the key `remote` giving it under `--json`; the setup's probe gains the recommended item `git remote`.
+- `flow report whatsnext` says in a `Compared with` line which commit it compared with, and where the log holds an entry no commit has from an earlier day, or more than one, that the statuses include what those sessions changed (`base_note`, `uncommitted_entries` under `--json`).
 
 The `formal` plugin:
 

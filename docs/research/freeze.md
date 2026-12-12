@@ -24,6 +24,8 @@ Its one rule is to save what is important for the work; its test is the clone: c
 6. A commit with named paths, and the push as the backup; steps 2 to 6 run on a clean tree too.
    The session commits here, or when you ask before it, and no transition or ranking commits by itself.
    Where the tree holds unstaged changes outside those paths, another session's in a shared tree, the commit is made from a `git worktree` of its own, which takes the session's paths alone and none of the files another session has staged, or the turn says it is about to; the flow wrote the session's edits into the tree, uncommitted, so the worktree's commit is not taken in with `git merge --ff-only`, which git refuses over them: the changed paths are copied into the worktree, what a transition archived deleted there, the commit is made there, and the tree's branch is moved to it with `git update-ref`, then `git reset -q -- PATHS`, with an empty `git status --short -- PATHS` as the check ([Install](../install.md#several-sessions-in-one-tree) has the commands).
+   Files an earlier session left, one that ended without a freeze and is not running beside this one (`flow state` named them at the start), are this session's to adopt: it reads them, names their records in its entry, says under `Decided alone` that it adopted them, and commits them with its own; the worktree is for a neighbour that is still running.
+   Where no remote is configured no push is tried, and the report's lead line says that the freeze is committed and not backed up.
 7. The report, whose frame `flow report freeze` prints at the checks step, before the commit, and the agent pastes after the push (see below).
 
 ## The report
@@ -32,6 +34,7 @@ The script prints the tables it can compute exactly, from the records now agains
 A title is the record's, whole, a card backticked, and a change is `was → now` in the fixed words (`held`, `answered`, `done`, `returned`, `passed`, `blocked`, `parked`, `new`, or a closing state's own word); the clause is the first sentence of the note the transition wrote, which the agent may reword.
 The rows are the closed cards first, then those still held, then returned, then newly minted, a new finding a row of its own; the clause of a record new since the base is `minted`, which the agent may reword.
 Where more than ten findings that stood at the base changed, the table has one row a kind of change in their place, and `flow report freeze --all` lists each.
+A section of its own, `Files changed outside the records`, lists the files changed since the base outside the records, the index and the log, each with its lines added and removed, twenty at most and then a count; under `--json` they are `files`, all of them.
 A Freeze paragraph in the tree and in no commit is this freeze's own and is not the base, so a session that committed an entry before its freeze is compared whole.
 Where no committed entry holds a Freeze paragraph yet, the base is the commit of the log's newest committed entry.
 The line under the heading names the commit compared with and which it is, `the freeze of 2026-03-02` or `the commit of the log's entry of 2026-03-02, no freeze being marked yet`: run after the freeze's commit, the report compares with that commit and lists no card, which is why it is run before it.
@@ -74,11 +77,12 @@ The agent's hand is empty; the ranked list's first card is `question-0009`.
 
 ## The check under it
 
-`flow state --check` decides what a machine can see of a freeze and fails on three things: the log's top entry not dated today while the tree changed since the newest committed entry, the log's top entry dated today and holding no Freeze paragraph, and a record changed since then that no entry names.
+`flow state --check` decides what a machine can see of a freeze and fails on three things: the log's top entry not dated today while the tree changed since the newest committed entry, the log's top entry dated today and holding no Freeze paragraph, and a record changed since then that no line the log gained since that commit names, a record the committed entry named and that changed since among them.
 A record whose only change is its rank, which one renumbering gives every record below the one inserted, is not asked to be named, and an entry may name a range of ids written `finding-0015…0035` where it would otherwise write each out.
 `flow touched --unnamed` lists those records before the entry is written, so it names them without the ids gathered by hand.
 It prints each held card, a task handed to a prover session among them, with its drawn date and its age in days, for the State paragraph, and fails on none, since each hand continues its own work.
 An inbox holding items is no failure: the next session reads it.
+Where no git remote is configured it prints a note and fails nothing.
 It prints the steps that are the session's own as a checklist the report answers, since a freeze run from memory still calls this command and so still meets the current steps.
 It exits 1 on a failure and 2 where git or a committed log is missing and a part could not be decided, so a freeze it could not see whole is never read as clean.
 

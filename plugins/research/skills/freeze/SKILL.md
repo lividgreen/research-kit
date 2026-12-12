@@ -23,7 +23,7 @@ Where the `flow` skill is not loaded, load it before the steps: no record is min
    What else the paragraph holds is the agent's; its commit is the base of the next freeze's report.
    The State paragraph says where the work stands and the next move, and never the gates' result or the push, which are facts about the commit and go in the turn's report, step 7.
    A decision that waits on the person is named there by the task in their deck that holds it (step 2), and never carried as prose alone.
-   `flow touched --unnamed` lists the records changed since the newest committed entry that no entry names yet, the ids the entry is to name; `--ids` prints them on one line, and a record only re-ranked by a renumbering is left out, not to be named.
+   `flow touched --unnamed` lists the records changed since the newest committed entry that no line the log gained since that commit names, the ids the entry is to name, a record the committed entry named and that changed since among them; `--ids` prints them on one line, and a record only re-ranked by a renumbering is left out, not to be named.
    The entry may write the ids out or name a run of them as a range, `finding-0015…0035` (an en dash or three dots for the ellipsis, written with no spaces around it), which the check reads as every id of that prefix from 0015 to 0035; `touched` lists each id on its own.
    At the month's first freeze, `flow log archive --before DATE` moves the older entries.
 2. **Flush what only the context holds.**
@@ -53,8 +53,9 @@ Where the `flow` skill is not loaded, load it before the steps: no record is min
    An agent with no subagent says in the freeze's report that the step was not taken, and the findings stay owed.
    The read costs by the size of the evidence and not the length of the claim, some tens of thousands of tokens for a finding resting on a script and several times that for one resting on cited works, which is why one reader takes the session's findings together.
 5. **The checks and the gates, by exit code.**
-   `flow state --check` decides what a machine can see: the log's top entry dated today where the tree changed since the newest committed entry, that entry holding the Freeze paragraph where it is dated today, and every record changed since the newest committed entry named by an entry, a range of ids read and a record only re-ranked not asked for; it prints each held card with its drawn date and its age in days, for the State paragraph, and fails on none.
+   `flow state --check` decides what a machine can see: the log's top entry dated today where the tree changed since the newest committed entry, that entry holding the Freeze paragraph where it is dated today, and every record changed since the newest committed entry named by a line the log gained since that commit, in an entry added or the committed one extended, a range of ids read and a record only re-ranked not asked for; it prints each held card with its drawn date and its age in days, for the State paragraph, and fails on none.
    It exits 1 on a failure, 2 where a part could not be decided, never read as clean; `flow check` and the project's other checks run beside it.
+   Where no git remote is configured it prints a note and fails nothing.
    It also prints the steps that are the session's own as a checklist — the conversation's inventory item by item, the sweep by meaning, the agent's memory checked, the gates by exit code — which the report answers.
    Then run `flow report freeze` before the commit, while the tree still holds the session's changes (run after the commit it compares with that commit, and lists no card): it compares the records with the previous freeze, the commit in which the newest committed Freeze paragraph first appeared (`--since REV` names another base), and prints the report's frame, which step 7 pastes after the push.
    The Freeze paragraph in the tree and in no commit is this freeze's own and is not the base, so a session that committed an entry before its freeze is compared whole.
@@ -65,6 +66,7 @@ Where the `flow` skill is not loaded, load it before the steps: no record is min
    Before the commit, `git status --porcelain` shows whether the tree holds staged or unstaged changes outside the paths committed, another session's files in a shared tree among them: a plain commit takes what the index holds, another session's staged files among them, and the hook runner stashes the unstaged changes while the hooks run, so an edit written in that window can keep the stash from applying.
    Where there are some, commit from a `git worktree` of the freeze's own, as Install's "Several sessions in one tree" says, so that the commit holds the session's paths alone; the hooks are no reason for it, since they check the index and not the working tree.
    Or say in the turn that the runner is about to stash them.
+   Files an earlier session left, one that ended without a freeze and is not running beside this one (`flow state` named them at the start), are this session's to adopt: it reads them, names their records in its entry, says under `Decided alone` that it adopted them, and commits them with its own; the worktree route below is for a neighbour that is still running.
    The flow wrote the session's own edits into the tree, uncommitted, so `git merge --ff-only` from the worktree is refused over them, and the edits travel by copy:
    - `OLD=$(git rev-parse HEAD)` and `WT=../freeze-wt`, then `git worktree add -q --detach "$WT" "$OLD"`, detached since the tree holds the branch;
    - `PATHS` is the list of paths copied and deleted in the worktree, a move's old path among them: each path the session changed is copied there with `cp -p`, the folder made first where it is new, and each path it deleted or moved, what a transition archived among them, is deleted there as `rm -f "${WT:?}/${p:?}"`, the guarded form, where `:?` stops an empty variable from reaching `rm` and which an agent's shell safety check accepts where a plain `rm -f "$WT/$p"` in a loop is refused; `git -C "$WT" add -A -- PATHS` stages them, and `git -C "$WT" status --short` shows what the commit holds, a move as a rename;
@@ -73,7 +75,7 @@ Where the `flow` skill is not loaded, load it before the steps: no record is min
    - `git status --short -- PATHS` prints nothing, which is the check; another session's changes still show as they did;
    - `git worktree remove "$WT"`.
    Steps 2 to 6 run even on a clean tree: a clean tree says nothing about what the conversation still holds.
-   A push stops on a non-fast-forward rather than forcing.
+   A push stops on a non-fast-forward rather than forcing; where `flow state --check` noted that no remote is configured, no push is tried, and the report's lead line says that the freeze is committed and not backed up.
 7. **Report, as the turn's final output.**
    Paste the output of `flow report freeze` from step 5, after the push, each line opening with `AGENT:` replaced by the agent's words, none left in the report.
    The script prints the tables and the lines it can compute exactly and leaves a marked place for each part that is the agent's; a title and a change (`was → now`) are never reworded, a clause may be, and a title is the record's, whole, a card backticked.
@@ -82,10 +84,11 @@ Where the `flow` skill is not loaded, load it before the steps: no record is min
 
    1. a lead line, the agent's: frozen, the commit, pushed or not, the tree;
    2. `Cards since the last freeze`, the script's: a table of card, title, change as `was → now` and one clause on what happened, closed cards first, then those still held, then returned, then newly minted, a new finding a row of its own with `new` as its change, and its clause `minted`, which the agent may reword; for any other record the clause is the first sentence of the note the transition wrote, and where the transition wrote none, the agent's; where more than ten findings that stood at the base changed, the table carries one row a kind of change in place of their rows, and `flow report freeze --all` lists each;
-   3. `Needs you`, the agent's;
-   4. `Also done`, the agent's list of what is no card: what the sweep corrected, a memory note, an archive, a message sent;
-   5. `Checklist`, every item `flow state --check` lists for the session, answered by the agent, the clean ones on one line: the inventory with where each item went, the sweep with the terms searched and the documents read, the second reader's verdicts or that the step was not taken, the agent's memory checked, and the gates by exit code;
-   6. `Next session starts with`, one line, the inbox's directive or the State paragraph's next action, "none" where there is none.
+   3. `Files changed outside the records`, the script's: the paths with their lines added and removed, which `Also done` explains where a file is the session's work and no card says so;
+   4. `Needs you`, the agent's;
+   5. `Also done`, the agent's list of what is no card: what the sweep corrected, a memory note, an archive, a message sent;
+   6. `Checklist`, every item `flow state --check` lists for the session, answered by the agent, the clean ones on one line: the inventory with where each item went, the sweep with the terms searched and the documents read, the second reader's verdicts or that the step was not taken, the agent's memory checked, and the gates by exit code;
+   7. `Next session starts with`, one line, the inbox's directive or the State paragraph's next action, "none" where there is none.
 
 ## The agent's memory
 

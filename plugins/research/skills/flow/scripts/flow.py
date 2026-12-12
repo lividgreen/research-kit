@@ -103,7 +103,8 @@ check; `pages` (the dashboard's page manifest); `--json` on every command.
                                  FILE (`-`, the standard output) the first group as the rows of `flow evidence --retire-from`
   flow state --check             what a machine sees of a freeze: the log's top entry today's where the tree
                                  changed since the newest committed entry and, where it is dated today, holding a
-                                 Freeze paragraph, every record changed since then named;
+                                 Freeze paragraph, every record changed since then named by a line
+                                 the log gained since that commit; a note where no git remote is configured;
                                  the cards each hand holds printed, each with its drawn date and its age
   flow doctor [--fix] [--all]    every record and binding written in an older model's words, and what it reads
                                  now; --fix writes every edit whose line states it, the rest left to the hand,
@@ -4744,6 +4745,45 @@ def parameters_line(p, version=None):
             + (f"; flow script {version}" if version else ""))
 
 
+def uncommitted_paths(cfg):
+    """The paths `git status` lists at the project root, tracked or not, as paths relative to the root; None where git is absent or
+    the root is in no work tree."""
+    out = git(cfg, "status", "--porcelain", "-z", "--untracked-files=all", "--", ".")
+    if out is None:
+        return None
+    prefix = (git(cfg, "rev-parse", "--show-prefix") or "").strip()
+    paths, fields = [], out.split("\0")
+    k = 0
+    while k < len(fields):
+        f = fields[k]
+        k += 1
+        if len(f) < 4:
+            continue
+        paths.append(f[3:].removeprefix(prefix))
+        if f[0] in "RC" or f[1] in "RC":  # a rename's or a copy's second field is the path it came from
+            k += 1
+    return paths
+
+
+def uncommitted_lines(cfg):
+    """The line `flow state` prints after the Freeze paragraph's where the tree holds uncommitted paths, else none: how many, how many
+    of them are records (a path under the records directory whose name is a record's), and, where the log's top entry holds a Freeze
+    paragraph, that they came after that freeze.  A session that ends frozen leaves a clean tree, so the line at a session's start
+    means an earlier session left work behind."""
+    paths = uncommitted_paths(cfg)
+    if not paths:
+        return []
+    research = cfg.research.resolve()
+    records = [p for p in paths if cfg.id_re.match(Path(p).name) and (cfg.root / p).resolve().is_relative_to(research)]
+    frozen = False
+    if cfg.log and cfg.log.is_file():
+        ls = cfg.log.read_text(encoding="utf-8").split("\n")
+        entries = log_entries(ls)
+        frozen = bool(entries) and freeze_day(ls, entries[0][0], entries[0][1]) is not None
+    return [f"git: {len(paths)} uncommitted path(s), {len(records)} of them record(s)"
+            + ("; the log's top entry is frozen, so they came after that freeze" if frozen else "") + " (`flow touched` lists the records)"]
+
+
 def state_lines(cfg, skip=0, budget=14000, recs=None, today=None):
     """The inbox, the index's due list, open goals and directions (their top-level lines), ranked list and hands,
     the dates that have passed, and the log's top entry, every line carrying its FILE:LINE, under a byte budget; returns (lines, next_from).
@@ -4753,12 +4793,15 @@ def state_lines(cfg, skip=0, budget=14000, recs=None, today=None):
         day = newest_freeze(log_texts(cfg))
         day = day[0] if day else None
         out.append(f"{rel(cfg, cfg.log)}: the newest Freeze paragraph is of {day}" if day else f"{rel(cfg, cfg.log)}: the log holds no Freeze paragraph")
+    out += uncommitted_lines(cfg)
     out.append("")
     if cfg.inbox.is_file():
         ls = cfg.inbox.read_text(encoding="utf-8").rstrip("\n").split("\n")
-        # an inbox holding only its heading (and the comment `flow init` writes under it) holds no item: nothing is printed
+        # an inbox holding only its heading (and the comment `flow init` writes under it) holds no item: one line says so
         if any(l.strip() and not l.startswith("# ") for l in re.sub(r"<!--.*?-->", "", "\n".join(ls), flags=re.S).split("\n")):
             out += [f"{rel(cfg, cfg.inbox)}:{i + 1}: {ls[i]}" for i in range(len(ls))] + [""]
+        else:
+            out += [f"{rel(cfg, cfg.inbox)}: the inbox is empty", ""]
     else:
         out += [f"{rel(cfg, cfg.inbox)}: missing — the person's inbox (`[paths] inbox`)", ""]
     if cfg.index.is_file():
@@ -4843,8 +4886,8 @@ def hands(cfg, recs, today):
 
 
 def freeze_base(cfg):
-    """What the freeze's check reads the log by: (why not, the log's lines, its entries, the entries from the top down
-    to the newest committed one, that entry's commit and date); `why` names what is missing where it cannot be read."""
+    """What the freeze's check reads the log by: (why not, the log's lines, its entries, the commit of the newest committed
+    entry, that entry's date); `why` names what is missing where it cannot be read."""
     why = None if cfg.log and cfg.log.is_file() else ("none is bound (`[paths] log`)" if not cfg.log else f"{rel(cfg, cfg.log)} does not exist")
     ls = cfg.log.read_text(encoding="utf-8").split("\n") if why is None else []
     entries = log_entries(ls)
@@ -4854,16 +4897,15 @@ def freeze_base(cfg):
         why = f"git is absent, or {cfg.root} is not in a work tree"
     if why is None and not (git(cfg, "log", "-n", "1", "--format=%H", "--", rel(cfg, cfg.log)) or "").strip():
         why = f"{rel(cfg, cfg.log)} has never been committed"
-    base, base_date, named = None, None, []
+    base, base_date = None, None
     for s, e, d in entries if why is None else []:
-        named.append("\n".join(ls[s:e]))
         base = (git(cfg, "log", "-n", "1", "--format=%H", "-S", ls[s], "--", rel(cfg, cfg.log)) or "").strip()
         if base:
             base_date = d
             break
     if why is None and not base:
         why = f"no entry of {rel(cfg, cfg.log)} is committed"
-    return why, ls, entries, named, base, base_date
+    return why, ls, entries, base, base_date
 
 
 def changed_since(cfg, base):
@@ -4913,14 +4955,14 @@ def names_id(text, id_):
 def close_check(cfg, recs, today):
     """What a machine can see of a freeze, as (failures, what was checked, what could not be): the log's top entry
     dated today where the tree changed since the commit of the newest committed entry; every record changed since
-    that commit named by an entry from the top down to it.  The hands are printed, never failed: each hand
-    continues its own work."""
+    that commit named by a line the log gained since it (`log_gained`), the committed entry's own lines not counting: they
+    describe a record as it stood then.  The hands are printed, never failed: each hand continues its own work."""
     fails, checked, undecided = [], [], []
 
     def fail(path, msg):
         fails.append({"code": "STATE", "id": None, "path": path, "msg": msg})
 
-    why, ls, entries, named, base, base_date = freeze_base(cfg)
+    why, ls, entries, base, base_date = freeze_base(cfg)
     if entries and entries[0][2] == today:  # the freeze's mark, which needs the log alone
         checked.append("the Freeze paragraph")
         if freeze_day(ls, entries[0][0], entries[0][1]) is None:
@@ -4935,35 +4977,38 @@ def close_check(cfg, recs, today):
     if top_date != today and changed:
         fail(f"{rel(cfg, cfg.log)}:{top + 1}", f"the top entry is dated {top_date or 'nothing'}, not today ({today}), and {len(changed)} "
              f"file(s) changed since {base[:12]}, the commit of the entry of {base_date}: today's entry is written (`flow log add FILE`)")
-    text = "\n".join(named)
+    text = log_gained(cfg, base)
     for i, p in sorted(ids.items()):
         if not names_id(text, i) and not reranked_only(cfg, base, p):
-            fail(p, f"{i} changed since {base[:12]}, the commit of the log's entry of {base_date}, and no entry since names it"
-                 " (`flow touched --unnamed` lists them all)")
+            fail(p, f"{i} changed since {base[:12]}, the commit of the log's entry of {base_date}, and no line the log gained since names it: "
+                 "the entry that commit holds describes the record as it stood then (`flow touched --unnamed` lists them all)")
     return fails, checked, undecided
 
 
-def entries_since(cfg, base):
-    """The log's entries from the top down to the newest one the log held at a commit, that one included, as the
-    text an entry since the commit names a record in; every entry where the log was not there, none where there
-    is no log."""
+def log_gained(cfg, base):
+    """The text of the lines the log holds now and did not hold at the commit `base`: the added lines of `git diff -U0 BASE -- LOG`
+    (the diff's header left out), or the whole log where the commit holds no such file; "" where there is no log.  An entry added
+    since the commit and a committed entry extended by hand both count, since both are added lines; the lines the commit holds
+    do not, the entry it holds describing a record as it stood then."""
     if not (cfg.log and cfg.log.is_file()):
-        return []
-    ls = cfg.log.read_text(encoding="utf-8").split("\n")
-    held = set((git(cfg, "show", f"{base}:./{rel(cfg, cfg.log)}") or "").split("\n"))
-    named = []
-    for s, e, d in log_entries(ls):
-        named.append("\n".join(ls[s:e]))
-        if ls[s] in held:
-            break
-    return named
+        return ""
+    if git(cfg, "show", f"{base}:./{rel(cfg, cfg.log)}") is None:
+        return cfg.log.read_text(encoding="utf-8")
+    diff = git(cfg, "diff", "--no-color", "--no-ext-diff", "-U0", base, "--", rel(cfg, cfg.log)) or ""
+    added, hunk = [], False
+    for l in diff.split("\n"):
+        if l.startswith("@@"):
+            hunk = True
+        elif hunk and l.startswith("+"):
+            added.append(l[1:])
+    return "\n".join(added)
 
 
 def cmd_touched(cfg, recs, a, today):
     """The records changed since a commit, for the log's entry to name: by default since the commit of the log's
-    newest committed entry, the base `flow state --check` reads, named by an entry from the top down to that one;
-    `--since REV` since another commit, named by an entry from the top down to the newest the log held at REV;
-    `--unnamed`, those no such entry names.  A record whose only change is its rank (a renumbering moved it) is left
+    newest committed entry, the base `flow state --check` reads, named by a line the log gained since that commit;
+    `--since REV` since another commit, named by a line the log gained since REV;
+    `--unnamed`, those no such line names.  A record whose only change is its rank (a renumbering moved it) is left
     out of the list and returned apart, as the third value: the log's entry need not name it."""
     if a.since:
         if git(cfg, "rev-parse", "--is-inside-work-tree") is None:
@@ -4971,13 +5016,13 @@ def cmd_touched(cfg, recs, a, today):
         base = (git(cfg, "rev-parse", "--verify", "--quiet", a.since + "^{commit}") or "").strip()
         if not base:
             raise Refused(f"--since {a.since}: no such commit")
-        named, base_date = entries_since(cfg, base), None
+        base_date = None
     else:
-        why, ls, entries, named, base, base_date = freeze_base(cfg)
+        why, ls, entries, base, base_date = freeze_base(cfg)
         if why is not None:
             raise NotRun(f"the base is the commit of the log's newest committed entry, and {why}; `--since REV` names another")
     _, ids = changed_since(cfg, base)
-    text = "\n".join(named)
+    text = log_gained(cfg, base)
     out, moved = [], []
     for i, p in sorted(ids.items(), key=lambda x: (x[0].rsplit("-", 1)[0], x[0])):
         if reranked_only(cfg, base, p):
@@ -5012,7 +5057,7 @@ def freeze_compare(cfg):
     marked = marked_base(cfg) if git(cfg, "rev-parse", "--is-inside-work-tree") is not None else None
     if marked:
         return None, marked[0], f"the freeze of {marked[1]}"
-    why, _, _, _, base, base_date = freeze_base(cfg)
+    why, _, _, base, base_date = freeze_base(cfg)
     return (why, None, None) if why is not None else (None, base, f"the commit of the log's entry of {base_date}, no freeze being marked yet")
 
 
@@ -5204,6 +5249,60 @@ def report_log(cfg, base):
     return d, ls[s][3:].strip(), added
 
 
+def files_outside(cfg, base):
+    """The files changed since the commit `base` that are no record, no index, no log and no file of the log's archive, as
+    [{path, added, removed}] sorted by path, `added` and `removed` None for a binary file: the tracked ones from
+    `git diff --numstat`, the untracked ones with their count of lines as added."""
+    skip = [cfg.research.resolve()] + [p.resolve() for p in (cfg.index, cfg.log, cfg.log_archive) if p]
+    rows = {}
+    parts = (git(cfg, "diff", "--numstat", "-z", "--no-renames", "--relative", base) or "").split("\0")
+    for f in parts:
+        n = f.split("\t", 2)
+        if len(n) == 3:
+            rows[n[2]] = (None, None) if n[0] == "-" else (int(n[0]), int(n[1]))
+    for f in (git(cfg, "ls-files", "--others", "--exclude-standard", "-z") or "").split("\0"):
+        if f and f not in rows:
+            try:
+                data = (cfg.root / f).read_bytes()
+            except OSError:
+                continue
+            rows[f] = (None, None) if b"\0" in data[:8000] else (data.count(b"\n") + (1 if data and not data.endswith(b"\n") else 0), 0)
+    out = []
+    for f, (added, removed) in sorted(rows.items()):
+        at = (cfg.root / f).resolve()
+        if any(at == q or q in at.parents for q in skip):
+            continue
+        out.append({"path": f, "added": added, "removed": removed})
+    return out
+
+
+FILES_LISTED = 20  # the files `flow report freeze` lists outside the records, then a count
+
+
+def files_lines(files, base):
+    """The section `## Files changed outside the records` as lines, or "Not compared." where `files` is None."""
+    L = ["## Files changed outside the records", ""]
+    if files is None:
+        return L + ["Not compared.", ""]
+    if not files:
+        return L + [f"No file outside the records changed since `{base[:7]}`.", ""]
+    L += [f"- `{x['path']}` (binary)" if x["added"] is None else f"- `{x['path']}` (+{x['added']} −{x['removed']})" for x in files[:FILES_LISTED]]
+    if len(files) > FILES_LISTED:
+        L += [f"- and {len(files) - FILES_LISTED} more"]
+    return L + [""]
+
+
+def uncommitted_entries(cfg, base):
+    """The log's entries whose heading the log at the commit `base` does not hold, as [{date, headline}], newest first: an
+    earlier session's entry no commit has, whose changes the report's statuses carry."""
+    if not (cfg.log and cfg.log.is_file()):
+        return []
+    ls = cfg.log.read_text(encoding="utf-8").split("\n")
+    held = set((git(cfg, "show", f"{base}:./{rel(cfg, cfg.log)}") or "").split("\n"))
+    return [{"date": d, "headline": re.sub(r"^##\s+(?:\d{4}-\d{2}-\d{2}\s+)?[—-]?\s*", "", ls[s]).strip()}
+            for s, _, d in log_entries(ls) if ls[s] not in held]
+
+
 def report_data(cfg, recs, a, today, freeze):
     base, why = report_base(cfg, a.since, freeze)
     was = records_at(cfg, base) if base else {}
@@ -5295,6 +5394,21 @@ def report_whatsnext(cfg, recs, a, today):
     if not compared:
         L += [f"Not compared: {data['not_compared']}; no `drawn now`, `new` or change of rank is computed, and `Left the hand` is not printed.", ""]
     L += [f"{REPORT_MARK} the lead line: what was done, and whether anything is committed", ""]
+    data["base_note"], data["uncommitted_entries"] = None, []
+    if compared:  # what the report compared with, and where an earlier session's work stands in the tree and in no commit
+        if a.since:
+            L += [f"Compared with `{base[:7]}` (`--since {a.since}`)."]
+        else:
+            day = (git(cfg, "log", "-n", "1", "--format=%cs", base) or "").strip()
+            L += [f"Compared with `{base[:7]}`, `HEAD`" + (f", the commit of {day}" if day else "") + "."]
+        gained = uncommitted_entries(cfg, base)
+        data["uncommitted_entries"] = gained
+        if len(gained) > 1 or gained and gained[0]["date"] != today:
+            days = ", ".join(sorted({x["date"] or "no date" for x in gained}))
+            data["base_note"] = f"The log holds {len(gained)} entr{'y' if len(gained) == 1 else 'ies'} no commit has, of {days}: " \
+                                "the statuses below include what their sessions changed."
+            L += [data["base_note"]]
+        L += [""]
     for h in hands_:
         L += [f"**{h['label']} hand: {h['held']} of {h['limit']}**" if h["limit"] else f"**{h['label']} hand: {h['held']} held**", ""]
         if h["cards"]:
@@ -5405,6 +5519,7 @@ def report_freeze(cfg, recs, a, today):
     data["checklist"] = list(SESSION_STEPS)
     items = inbox_items(cfg)
     data["inbox"] = {"items": None if items is None else len(items), "line": report_inbox_line(cfg)}
+    data["files"] = files_outside(cfg, base) if compared else []
     data["agent"] = ["lead", "clauses_without_a_note", "needs_you", "also_done", "checklist_answers", "next_session"]
     L = [f"{REPORT_MARK} the lead line: frozen, the commit, pushed or not, the tree", ""]
     L += ["## Cards since the last freeze", ""]
@@ -5427,6 +5542,7 @@ def report_freeze(cfg, recs, a, today):
                   "`flow report freeze --all` lists each.", ""]
     else:
         L += [f"No card changed since `{base[:7]}`." if compared else "No card is held.", ""]
+    L += files_lines(data["files"] if compared else None, base or "")
     L += ["## Needs you", "", f"{REPORT_MARK} what needs the person, one item a line, or nothing", "", "## Also done", "",
           f"{REPORT_MARK} what is no card, one item a line: what the sweep corrected, a memory note, an archive, a message sent, or nothing", "",
           "## Checklist", ""]
@@ -8391,9 +8507,11 @@ def _selftest():
             lines3 = state_lines(c3, recs=load_all(c3), today=today)[0]
             expect("state prints no goal or direction line where there are none", not any("## Goals" in l or "## Directions" in l for l in lines3))
             (r3 / "INBOX.md").write_text("# Inbox\n\n\n", encoding="utf-8")
-            expect("state prints no inbox line where the inbox holds only its heading, with blank lines or the comment init writes under it",
-                   not any(l.startswith("INBOX.md") for l in lines3)
-                   and not any(l.startswith("INBOX.md") for l in state_lines(c3, recs=load_all(c3), today=today)[0]))
+            empty3 = lambda ls: [l for l in ls if l.startswith("INBOX.md")]
+            expect("state says in one line that the inbox is empty where it holds only its heading, with the comment init writes under it, and prints none of its lines",
+                   empty3(lines3) == ["INBOX.md: the inbox is empty"] and lines3[lines3.index("INBOX.md: the inbox is empty") + 1] == "")
+            expect("the same with blank lines under the heading",
+                   empty3(state_lines(c3, recs=load_all(c3), today=today)[0]) == ["INBOX.md: the inbox is empty"])
             (r3 / "INBOX.md").write_text("# Inbox\n\n- an item\n", encoding="utf-8")
             expect("and each line of an inbox with an item, the heading's too, with its line number",
                    [l for l in state_lines(c3, recs=load_all(c3), today=today)[0] if l.startswith("INBOX.md")]
@@ -9146,7 +9264,9 @@ def _selftest():
             if git(c2, "rev-parse", "--is-inside-work-tree") is None:
                 rc, pl = dispatched(c2, ["state", "--check"], today=today, as_json=True, quiet=True)
                 expect("state --check outside a work tree says the log's part is not decided and exits 2",
-                       rc == 2 and any("git is absent" in u for u in pl["undecided"]) and pl["checked"] == [] and not pl["problems"])
+                       rc == 2 and any("git is absent" in u for u in pl["undecided"]) and pl["checked"] == [] and not pl["problems"]
+                       and pl["remote"] is None and "no git remote" not in text_of(c2, ["state", "--check"], day=today))
+                expect("state prints no git line outside a work tree", not any(l.startswith("git:") for l in state_lines(c2, recs=load_all(c2), today=today)[0]))
         if shutil.which("git"):
             gitc = ["git", "-c", "user.name=flow", "-c", "user.email=flow@selftest", "-c", "commit.gpgsign=false"]
             for argv in (["init", "-q"], ["add", "-A"], ["commit", "-q", "--no-verify", "-m", "the log"]):
@@ -9175,7 +9295,7 @@ def _selftest():
             expect("touched lists a record an entry names as named, and --unnamed leaves it out",
                    go(["touched"])["touched"][0]["named"] and go(["touched", "--unnamed"])["touched"] == []
                    and [x["id"] for x in go(["touched", "--since", "HEAD"])["touched"]] == ["idea-0001"])
-            # --since REV: named by an entry from the top down to the newest the log held at REV, not only down to the newest committed one
+            # --since REV: named by a line the log gained since REV
             head0, log0 = (git(cfg, "rev-parse", "HEAD") or "").strip(), cfg.log.read_text(encoding="utf-8")
             for argv in (["add", "-A"], ["commit", "-q", "--no-verify", "-m", "the idea and the entry naming it"]):
                 subprocess.run(gitc + argv, cwd=root, capture_output=True, text=True)
@@ -9304,6 +9424,107 @@ def _selftest():
             expect("git is on PATH in CI, where the freeze's log part is tested", False)
         else:
             print("  --  the freeze's log part not tested: no git on PATH")
+
+        # the tree's uncommitted paths said by `flow state`, a record the committed entry named and changed since, a project with no remote
+        if shutil.which("git"):
+            with tempfile.TemporaryDirectory() as tg:
+                tday = dt.date.today().isoformat()  # `flow init` dates the log's first entry by the real day
+                rg = Path(tg)
+                do_init(rg, build_parser().parse_args(["init", "--log", "LOG.md"]))
+                cg = Config(rg)
+
+                def gx(argv, ok=True, c=None):
+                    rc, payload = dispatched(c or cg, argv, today=tday, as_json=True, quiet=True)
+                    expect(" ".join(argv[:2]) + (" refused" if not ok else ""), (rc == 0) == ok)
+                    if (rc == 0) != ok:
+                        for pr in payload["problems"]:
+                            print("      ", pr["code"], pr.get("path") or pr.get("id"), pr["msg"])
+                    return payload
+
+                git_g = lambda *argv: subprocess.run(gitc + list(argv), cwd=rg, capture_output=True, text=True).stdout.strip()
+                git_lines = lambda: [l for l in state_lines(cg, recs=load_all(cg), today=tday)[0] if l.startswith("git:")]
+                eg = rg / "entry.md"
+
+                def freeze_g(headline, body):
+                    eg.write_text(f"## {tday} — {headline}\n\n**State.** {body}\n", encoding="utf-8")
+                    gx(["log", "add", str(eg), "--freeze"])
+
+                def commit_g(msg):
+                    git_g("add", "-A")
+                    git_g("commit", "-q", "--no-verify", "-m", msg)
+
+                git_g("init", "-q")
+                i1 = gx(["idea", "an idea"])["created"][0]
+                freeze_g("an idea", f"The idea {i1} is captured.")
+                commit_g("the idea and its entry")
+                expect("state prints no git line for a clean tree", git_lines() == [])
+                rec_path = load_all(cg)[i1].path
+                rec_path.write_text(rec_path.read_text(encoding="utf-8").rstrip("\n") + "\n\nA later thought.\n", encoding="utf-8")
+                (rg / "data.csv").write_text("a,b\n1,2\n", encoding="utf-8")
+                lines_g = state_lines(cg, recs=load_all(cg), today=tday)[0]
+                expect("a changed record and an untracked data file print `2 uncommitted path(s), 1 of them record(s)`, the frozen words after a frozen top "
+                       "entry, one line directly after the Freeze paragraph's",
+                       git_lines() == ["git: 2 uncommitted path(s), 1 of them record(s); the log's top entry is frozen, so they came after that freeze "
+                                       "(`flow touched` lists the records)"]
+                       and lines_g[lines_g.index(f"LOG.md: the newest Freeze paragraph is of {tday}") + 1].startswith("git: 2 uncommitted"))
+                log_g = cg.log.read_text(encoding="utf-8")
+                cg.log.write_text(log_g.replace("**Freeze.** ", "**Freezer.** "), encoding="utf-8")
+                expect("the frozen words come only where the top entry holds a Freeze paragraph",
+                       git_lines() == ["git: 3 uncommitted path(s), 1 of them record(s) (`flow touched` lists the records)"])
+                cg.log.write_text(log_g, encoding="utf-8")
+                # the committed entry names the record as it stood then: a record changed after that commit is asked for again
+                base_g = git_g("rev-parse", "HEAD")
+                for extra in ([], ["--since", "HEAD"]):
+                    t = gx(["touched", "--unnamed"] + extra)["touched"]
+                    expect(f"a record the committed entry names and that changed after it is listed by touched --unnamed {' '.join(extra)}".rstrip(),
+                           [x["id"] for x in t] == [i1] and not t[0]["named"])
+                p = gx(["state", "--check"], ok=False)
+                expect("planted: state --check fails it, saying that the entry the commit holds describes the record as it stood then",
+                       [x["path"] for x in p["problems"]] == [rel(cg, rec_path)] and f"{i1} changed since {base_g[:12]}" in p["problems"][0]["msg"]
+                       and "no line the log gained since names it" in p["problems"][0]["msg"] and "as it stood then" in p["problems"][0]["msg"])
+                freeze_g("the idea again", f"The idea {i1} is read again.")
+                p = gx(["state", "--check"])
+                expect("an entry added since the commit and naming it passes the check, and touched --unnamed lists nothing, also under --since REV",
+                       not p["problems"] and gx(["touched", "--unnamed"])["touched"] == [] and gx(["touched", "--unnamed", "--since", "HEAD"])["touched"] == [])
+                for what, tail in (("the committed entry extended by a line that names it", f"\nThe idea {i1} was read again.\n"),
+                                   ("a range the log gained that holds its number", "\nThe ideas idea-0001…0003 were read again.\n")):
+                    cg.log.write_text(log_g.rstrip("\n") + "\n" + tail, encoding="utf-8")
+                    p = gx(["state", "--check"])
+                    expect(f"{what} passes the check, in touched too, also under --since REV",
+                           not p["problems"] and gx(["touched", "--unnamed"])["touched"] == []
+                           and gx(["touched", "--unnamed", "--since", "HEAD"])["touched"] == []
+                           and gx(["touched", "--since", "HEAD"])["touched"][0]["named"])
+                cg.log.write_text(log_g, encoding="utf-8")
+                # a project with no remote hears it, and the note fails nothing
+                rc0, p0 = dispatched(cg, ["state", "--check"], today=tday, as_json=True, quiet=True)
+                txt0 = text_of(cg, ["state", "--check"], day=tday)
+                expect("state --check notes that no git remote is configured, and the key `remote` is false",
+                       p0["remote"] is False and "note: no git remote is configured, so the freeze's commit has no backup beyond this clone" in txt0)
+                git_g("remote", "add", "origin", "https://example.org/x.git")
+                rc1, p1 = dispatched(cg, ["state", "--check"], today=tday, as_json=True, quiet=True)
+                expect("with a remote the note is gone, `remote` is true, and the exit code is the same",
+                       p1["remote"] is True and "no git remote" not in text_of(cg, ["state", "--check"], day=tday) and rc0 == rc1)
+                # a project in a subdirectory of its repository: the paths are the project's own, a file outside it not counted
+                with tempfile.TemporaryDirectory() as ts:
+                    top = Path(ts)
+                    sub = top / "proj"
+                    sub.mkdir()
+                    do_init(sub, build_parser().parse_args(["init", "--log", "LOG.md"]))
+                    cs = Config(sub)
+                    gs = lambda *argv: subprocess.run(gitc + list(argv), cwd=top, capture_output=True, text=True).stdout.strip()
+                    gs("init", "-q")
+                    rs = dispatched(cs, ["idea", "an idea", "--summary", "An idea."], today=tday, as_json=True, quiet=True)[1]["created"][0]
+                    gs("add", "-A")
+                    gs("commit", "-q", "--no-verify", "-m", "the project")
+                    rp = load_all(cs)[rs].path
+                    rp.write_text(rp.read_text(encoding="utf-8").rstrip("\n") + "\n\nA later thought.\n", encoding="utf-8")
+                    (sub / "data.csv").write_text("a,b\n1,2\n", encoding="utf-8")
+                    (top / "outside.txt").write_text("not the project's\n", encoding="utf-8")
+                    gl = [l for l in state_lines(cs, recs=load_all(cs), today=tday)[0] if l.startswith("git:")]
+                    expect("in a subdirectory of the repository the line counts the project's paths alone, the record among them found by its path under the project",
+                           len(gl) == 1 and gl[0].startswith("git: 2 uncommitted path(s), 1 of them record(s)"))
+                    expect("and the files outside the records are the project's paths, `data.csv` and not `proj/data.csv`, a file outside the project not listed",
+                           files_outside(cs, gs("rev-parse", "HEAD")) == [{"path": "data.csv", "added": 2, "removed": 0}])
 
         # the release the setup last brought the project to: init writes it; an older script refuses to write over a newer one
         with tempfile.TemporaryDirectory() as t3:
@@ -11787,6 +12008,10 @@ def _selftest():
                    not p13["compared"] and "has never been committed" in p13["not_compared"] and p13["base"] is None)
             expect("whatsnext's report in a repository with no commit says so, as HEAD names none",
                    "no commit yet" in js13(["report", "whatsnext"])[1]["not_compared"])
+            expect("a report that compared nothing prints `Not compared.` under the files' heading and holds no `Compared with` line, no base note",
+                   "## Files changed outside the records\n\nNot compared.\n" in txt13(["report", "freeze"]) and p13["files"] == []
+                   and "Compared with" not in txt13(["report", "whatsnext"]) and js13(["report", "whatsnext"])[1]["base_note"] is None
+                   and js13(["report", "whatsnext"])[1]["uncommitted_entries"] == [])
             q1 = js13(["question", "Does every A have the property B?"], d_old)[1]["created"][0]
             t_ = {}
             for k, title in (("hold", "Write up the table of cases"), ("ret", "Send the note to the list"), ("pas", "Refresh the pins"),
@@ -11847,9 +12072,35 @@ def _selftest():
             ftxt = txt13(["report", "freeze"])
             expect("freeze's text opens with the agent's lead, lists the sections in order, the checklist as `flow state --check` lists it, and marks each line of the agent's",
                    ftxt.startswith("AGENT: ") and [l for l in ftxt.split("\n") if l.startswith("## ")] == [
-                       "## Cards since the last freeze", "## Needs you", "## Also done", "## Checklist", "## Next session starts with"]
+                       "## Cards since the last freeze", "## Files changed outside the records", "## Needs you", "## Also done", "## Checklist",
+                       "## Next session starts with"]
                    and all(f"- {s}: AGENT: " in ftxt for s in SESSION_STEPS) and f"| `{q1}` | Does every A have the property B? | held → answered |" in ftxt
                    and "(the inbox: 2 items)" in ftxt and js13(["report", "freeze"])[1]["checklist"] == list(SESSION_STEPS))
+            fz = js13(["report", "freeze"])[1]
+            fx = {x["path"]: x for x in fz["files"]}
+            sect = ftxt.split("## Files changed outside the records\n\n")[1].split("\n\n")[0].split("\n")
+            expect("freeze's report lists the files changed outside the records with their lines, a tracked file's from the diff and an untracked one's from its "
+                   "count, sorted by path; the records, the index and the log are not listed; under --json a key `files`",
+                   fx["INBOX.md"] == {"path": "INBOX.md", "added": 2, "removed": 0} and fx["n.md"] == {"path": "n.md", "added": 1, "removed": 0}
+                   and fx["e2.md"]["added"] == 5 and [x["path"] for x in fz["files"]] == sorted(fx)
+                   and "- `INBOX.md` (+2 −0)" in sect and "- `n.md` (+1 −0)" in sect
+                   and not any(x["path"].startswith("records/") or x["path"] == "LOG.md" for x in fz["files"]) and not any("LOG.md" in l for l in sect))
+            (r13 / "blob.bin").write_bytes(b"\0\1\2\3")
+            fz = js13(["report", "freeze"])[1]
+            expect("a binary file is listed as binary, `added` and `removed` null under --json",
+                   "- `blob.bin` (binary)" in txt13(["report", "freeze"]) and {x["path"]: x for x in fz["files"]}["blob.bin"] == {"path": "blob.bin", "added": None, "removed": None})
+            (r13 / "blob.bin").unlink()
+            (r13 / "bulk").mkdir()
+            for n in range(22):
+                (r13 / "bulk" / f"f{n:02d}.txt").write_text("x\n", encoding="utf-8")
+            bulk_n = len(js13(["report", "freeze"])[1]["files"])
+            btxt = txt13(["report", "freeze"]).split("## Files changed outside the records\n\n")[1].split("\n\n")[0].split("\n")
+            expect("more than twenty files print twenty and `and N more`, while --json holds every file",
+                   len(btxt) == 21 and btxt[-1] == f"- and {bulk_n - 20} more" and bulk_n >= 22
+                   and sum(1 for x in js13(["report", "freeze"])[1]["files"] if x["path"].startswith("bulk/")) == 22)
+            for f in (r13 / "bulk").iterdir():
+                f.unlink()
+            (r13 / "bulk").rmdir()
             gone = js13(["task", "Duplicate of another"])[1]["created"][0]
             js13(["remove", gone, "--reason", "duplicate of another. Nothing was started."])
             js13(["remove", t_["rm"], "--reason", "the list is stale. Nothing was started."])
@@ -11926,6 +12177,22 @@ def _selftest():
                    rc == 0 and wn["base"] == git13("rev-parse", "HEAD") and hand[t_["fresh"]] == "drawn now, rank 1"
                    and hand[t_["hold"]] == "held since 2026-11-28 (7 days), rank 2")
             wtxt = txt13(["report", "whatsnext"])
+            day13 = git13("log", "-n", "1", "--format=%cs")
+            expect("whatsnext's report says what it compared with after the lead line; one entry of today that no commit has adds no sentence",
+                   f"Compared with `{base13[:7]}`, `HEAD`, the commit of {day13}.\n" in wtxt and wtxt.index("AGENT: the lead line") < wtxt.index("Compared with")
+                   and "no commit has" not in wtxt and wn["base_note"] is None and wn["uncommitted_entries"] == [{"date": d_new, "headline": "the table"}])
+            wlater = txt13(["report", "whatsnext"], day="2026-12-06")
+            expect("one entry no commit has, dated before today, adds the sentence naming it, its day, and what the statuses include; under --json base_note and uncommitted_entries",
+                   f"The log holds 1 entry no commit has, of {d_new}: the statuses below include what their sessions changed.\n" in wlater
+                   and js13(["report", "whatsnext"], "2026-12-06")[1]["base_note"] == f"The log holds 1 entry no commit has, of {d_new}: the statuses below include what their sessions changed."
+                   and js13(["report", "whatsnext"], "2026-12-06")[1]["uncommitted_entries"] == [{"date": d_new, "headline": "the table"}])
+            log13 = (r13 / "LOG.md").read_text(encoding="utf-8")
+            (r13 / "e3.md").write_text(f"## {d_new} — a second session\n\n**State.** Again.\n", encoding="utf-8")
+            js13(["log", "add", str(r13 / "e3.md")])
+            expect("two entries of today no commit has add the sentence too, with the day once",
+                   f"The log holds 2 entries no commit has, of {d_new}: the statuses below include what their sessions changed.\n" in txt13(["report", "whatsnext"]))
+            (r13 / "LOG.md").write_text(log13, encoding="utf-8")
+            (r13 / "e3.md").unlink()
             left = {x["id"]: x for x in wn["left_the_hand"]}
             expect("under the agent's hand a table lists the cards that left it, where each went and why (the note's first sentence): a closed card by its state, a returned and a passed card",
                    left[q1]["went"] == "answered" and left[t_["ret"]]["went"] == "returned" and left[t_["ret"]]["why"] == "Nothing is under way on it"
@@ -11960,6 +12227,11 @@ def _selftest():
             hs = {c["id"]: c["status"] for h in since["hands"] for c in h["cards"]}
             expect("--since REV compares with that commit, as the freeze's base does", rc == 0 and since["base"] == base13 and hs[t_["fresh"]] == "drawn now, rank 1"
                    and js13(["report", "freeze", "--since", base13])[1]["base"] == base13)
+            expect("--since REV is named in the `Compared with` line in its own form",
+                   f"Compared with `{base13[:7]}` (`--since {base13}`).\n" in txt13(["report", "whatsnext", "--since", base13]))
+            expect("run after the session's commit, the freeze's report lists no file outside the records",
+                   f"No file outside the records changed since `{git13('rev-parse', 'HEAD')[:7]}`." in txt13(["report", "freeze"])
+                   and js13(["report", "freeze"])[1]["files"] == [])
             rc, nope = js13(["report", "freeze", "--since", "no-such-rev"])
             expect("planted: --since a commit that does not exist is refused", rc == 1 and "no such commit" in nope["problems"][0]["msg"])
             # the tree without git: the present state, and the comparison said not made, nothing refused
@@ -12456,7 +12728,7 @@ def build_parser():
     p = sp.add_parser("tags", help="every tag in use with its records, then the untagged"); p.add_argument("--type")
     p = sp.add_parser("touched", help="the records changed since the log's newest committed entry, for today's entry to name")
     p.add_argument("--since", metavar="REV", help="since this commit instead")
-    p.add_argument("--unnamed", action="store_true", help="only those no entry since the base names")
+    p.add_argument("--unnamed", action="store_true", help="only those no line the log gained since the base names")
     p.add_argument("--ids", action="store_true", help="the ids alone, on one line")
     p = sp.add_parser("report", help="the frame of the report of `whatsnext` or `freeze`: the tables and statuses the script computes, a marked place for each line that is the agent's")
     p.add_argument("which", choices=("whatsnext", "freeze"), help="the report")
@@ -13206,6 +13478,10 @@ def _dispatch(cfg, a, today, as_json, quiet):
             out["hands"] = hands(cfg, recs, today)
             for h in out["hands"]:
                 emit(f"hand: {h}")
+            remotes = git(cfg, "remote")  # None without git; a note, never a failure: the freeze's commit has no backup beyond this clone
+            out["remote"] = None if remotes is None else bool(remotes.strip())
+            if out["remote"] is False:
+                emit("note: no git remote is configured, so the freeze's commit has no backup beyond this clone")
             for p in problems:
                 emit(f"{p['path']}: {p['msg']}")
             for u in undecided:
@@ -13355,7 +13631,7 @@ def _dispatch(cfg, a, today, as_json, quiet):
             else:
                 for x in rows:
                     emit(f"{x['id']} — {x['title']} ({x['type']}, {x['state']})" if x["type"] else f"{x['id']} — gone ({x['path']})")
-                emit(f"{len(rows)} record(s) changed {said}" + (", not named by an entry since" if a.unnamed else ""))
+                emit(f"{len(rows)} record(s) changed {said}" + (", not named by a line the log gained since" if a.unnamed else ""))
                 if moved:
                     emit(f"re-ranked only: {', '.join(moved)}")
         elif a.cmd == "about":
