@@ -440,6 +440,15 @@ def project(root):
             break
     items.append({"item": "git repository", "need": REQUIRED, "ok": git_root is not None,
                   "detail": f"root {git_root}" + ("" if git_root == root else f"; the project root {root} is inside it") if git_root else "none above the root; the records are tracked and the checks are commit hooks"})
+    if git_root is not None:  # the freeze's commit is pushed to a remote, or it has no copy beyond this clone
+        try:
+            r = subprocess.run(["git", "remote"], cwd=root, capture_output=True, text=True, timeout=30)
+            remotes = r.stdout.split() if r.returncode == 0 else None
+        except (OSError, subprocess.TimeoutExpired):
+            remotes = None
+        if remotes is not None:
+            items.append({"item": "git remote", "need": RECOMMENDED, "ok": bool(remotes),
+                          "detail": ", ".join(remotes) if remotes else "none: a freeze's push has nowhere to go, and this clone is the only copy"})
     for name, tool in (("flow.toml", "flow"), ("library.toml", "library"), ("formal.toml", "formal")):
         present = (root / name).is_file()
         items.append({"item": name, "need": "present" if present else "absent", "ok": True,
@@ -1753,6 +1762,17 @@ def selftest():
         rep = probe(root)
         by = {it["item"]: it for it in rep["project"]}
         expect("a git repository is found at the root", by["git repository"]["ok"] and rep["facts"]["git_root"] == str(root))
+        if shutil.which("git"):  # the item `git remote`: only where git answers, recommended, ok with a remote and not without one
+            expect("a root whose .git git cannot read gets no `git remote` item", "git remote" not in by)
+            gr = Path(tmp) / "gitproj"
+            gr.mkdir()
+            subprocess.run(["git", "init", "-q"], cwd=gr, capture_output=True)
+            ir = {it["item"]: it for it in probe(gr)["project"]}["git remote"]
+            expect("a repository with no remote: the item `git remote` is recommended, not ok, and says the push has nowhere to go",
+                   ir["need"] == RECOMMENDED and not ir["ok"] and ir["detail"].startswith("none: a freeze's push has nowhere to go"), ir)
+            subprocess.run(["git", "remote", "add", "origin", "https://example.org/x.git"], cwd=gr, capture_output=True)
+            ir = {it["item"]: it for it in probe(gr)["project"]}["git remote"]
+            expect("with a remote the item is ok and names it", ir["need"] == RECOMMENDED and ir["ok"] and ir["detail"] == "origin", ir)
         expect("the documents with a References section are reported as globs, node_modules and a submodule skipped",
                rep["facts"]["globs"] == ["notes/*.md", "papers/*.md"] and "papers/*.md (1 file(s))" in by["documents with a References section"]["detail"])
         expect("the Lean workspace is found, and none inside a submodule", rep["facts"]["lake"] == ["formal"] and "formal plugin" in by["Lean workspace"]["detail"])

@@ -25,7 +25,7 @@ It works no card: a card is read to be ranked, and what an idea holds, a goal, a
    A task handed to a prover session stays held, since its handoff's landing closes it.
    A card whose work landed was closed by its own transition, which cleared its rank and took it out of the hand; one that stalled is returned or passed here, and parked only where it is set down by decision.
 2. **Read the inbox.**
-   `flow state` prints it first, then the open goals and directions, the ranked list, the hands, the decks and the log's top State paragraph.
+   `flow state` prints it first, or one line saying that it is empty, then the open goals and directions, the ranked list, the hands, the decks and the log's top State paragraph.
    For each item the person left, propose what it becomes: an idea, a question or a task minted, its kind named by the item's own word as the `flow` skill's part "What the person says" says, a goal or a direction the person opens (`flow goal`, `flow direction`, minted on their word alone), an act done in the turn, or nothing, with the reason.
    Make the records the person agrees to, name each item in the log entry, and remove it from the inbox; an item the person has not answered stays.
    A directive a freeze left for this session is the first move, unless the person says otherwise.
@@ -75,6 +75,7 @@ It works no card: a card is read to be ranked, and what an idea holds, a goal, a
 
 **Output.** Run `flow report whatsnext` at the end, once the ranks, the refill and the log entry are written, and answer with its output: the script prints the tables and the lines it can compute exactly, and leaves a line, or a part of one, opening with `AGENT:` for each part that is the agent's, which the agent replaces with its words, none left in the report.
 `--since REV` names the base the statuses are computed against (`HEAD` where it is not given), `--top N` the cards `Next by rank` lists (five where not given); without git the view prints the present state and says which comparison it did not make, and nothing is refused.
+The report's `Compared with` line names that base; where it adds that the log holds entries no commit has, an earlier session left its ranking or its work in the tree, and the lead line says so and whose statuses the tables carry, the agent never rewording a status.
 A title is the record's, whole, and a card is backticked; every section is printed, an empty one as one short line (`Inbox: empty`, `Needs you: nothing`), and a status or a change is never reworded, only completed where the list says so.
 The report, in this order:
 
