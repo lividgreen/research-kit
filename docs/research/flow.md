@@ -56,7 +56,7 @@ This is guidance and no rule of the flow: the agent judges which card a thought 
 The person's own word for a thing names the card's kind: an idea is minted with `flow idea`, a question with `flow question`, a task with `flow task`, and a goal or a direction is opened on their word alone.
 A thought not yet formed is an idea, the early stage of anything: it may become any other card, several of them, or a decision of the project's outside the research, and it may stay an idea.
 An idea is held to no one thing; a card is better small, so an idea that holds several things is split where that makes sense.
-A fresh project starts from the idea of the project, which, as it is worked, may grow into a goal, a direction and other cards, as "The mints" of the skill says: where the person names no other kind, the agent starts from an idea, and the next `whatsnext` ranks and draws it and the session works it from the hand.
+A fresh project starts from the idea of the project, which, as it is worked, may grow into a goal, a direction and other cards, as "The mints" of the skill (`references/mints.md`) says: where the person names no other kind, the agent starts from an idea, and the next `whatsnext` ranks and draws it and the session works it from the hand.
 Elsewhere, where they name no kind and the agent is not sure, it proposes the kind in one question and mints on the answer.
 The agent writes the body from the dialog, keeping the person's words and adding context where it is needed, and the title, which says what the card is, and the summary, which explains it, as at any mint (below); the source says the record came from the person, and the day.
 The card is minted into a deck, and drawn only where the person's message asks for work on it now.
@@ -230,7 +230,7 @@ Under `--json` the keys `drop`, `kept` and `left` carry the ids and the items, `
 
 `--plan FILE` with `--drop` (`-` for the standard output, where the rows stand alone) writes the first group as rows for `flow evidence --retire-from`, `{"id", "old", "reason"}`, the reason reading `the form FORM is no longer accepted`, and writes no row for the second group; `--plan` without `--drop` is refused.
 The flow applies no rule across the project in one command: the plan is a file the agent reads and edits, the person sees the second group where the change is theirs to rule, and `flow evidence --retire-from FILE` applies the rows all or none, each checked as the single `--retire` checks it, with a dated note and the undo.
-The `flow` skill's part on a project-level operation gives the order.
+The `flow` skill's part on a project-level operation (`references/project.md`) gives the order.
 No command retires a form in one step.
 
 ## The notice

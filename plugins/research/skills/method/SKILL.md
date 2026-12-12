@@ -33,7 +33,7 @@ These are one project's rules, earned over a research programme that pairs writt
 
 - Where the documents form a dependency graph, a core document never cites the sink: a citation of the capstone that imports the others runs against the direction; if the citing sentence is load-bearing, the documents are reorganized — the content moves to the capstone or the dependency is cut — and that is put to the owner; if it is not, the citation goes.
 - One document holds a class and its generalization, never two siblings; when two documents fit a result, the later one in the graph takes it and cites the earlier, or the statement is split so each part lands where it is owned.
-- A document states results the records hold as findings and names each by its label (`<!-- finding-0090 -->`, the flow skill's "Documents compiled from findings"); a result is minted as a finding before a document states it.
+- A document states results the records hold as findings and names each by its label (`<!-- finding-0090 -->`, the flow skill's "Documents compiled from findings" (`references/evidence.md`)); a result is minted as a finding before a document states it.
 - Where the project has no rule of its own, a landed result enters a document when it:
   - changes a sentence the document already has — settles or narrows a stated open, falsifies a negative-coverage sentence, closes a gap a boundary names;
   - is a step on an open the document names, registered as a step with one sentence saying how it falls short;
@@ -115,7 +115,7 @@ These invariants keep that honest.
   A check that stops at a term the criterion leaves open makes a question of that term.
   What goes to the owner is the goal and the directions, an outward act, and options a test leaves apart that lead to different programmes, each put with what it leads to.
 - A design answer is a recommendation, its consequences and the alternatives, briefly, with the evidence after.
-- A question the owner cannot answer but may postpone, the answer being the research's and the working value the owner's, is neither closed nor answered by that value; it takes the `flow` skill's four steps, in "Questions in practice":
+- A question the owner cannot answer but may postpone, the answer being the research's and the working value the owner's, is neither closed nor answered by that value; it takes the `flow` skill's four steps, in "Questions in practice" (`references/closings.md`):
   the owner's decision is written where the project keeps its own word;
   a finding says what is true, the working value and whose decision of which day it is, with `stated:FILE#anchor` as its evidence and the question in `--ref`, no `--answers`;
   the question is parked, its reason naming the finding and its revival what reopens the search;
@@ -125,7 +125,7 @@ These invariants keep that honest.
 - Reversible options are paths, not forks: take the one of highest benefit and go; a wall is a pivot, not a question.
 - The owner's test is applied literally: a binary test as given, with the borderline cases listed, never widened into a category of the agent's own.
 - The owner's statements are captured as they are made — an idea in their words with its date and source, a ruling where the project's rules live, a preference in the agent's memory — and a task is minted when its shape is already there.
-- A record is written for a reader with no other record open: its title says what the card is and its summary explains it, by the `flow` skill's part "Writing a title and a summary".
+- A record is written for a reader with no other record open: its title says what the card is and its summary explains it, by the `flow` skill's part "Writing a title and a summary" (`references/mints.md`).
 - The owner's own ideas get the citation discipline: checked against the exporting statements before they are agreed with.
 - Publication is the owner's alone: no session schedules, proposes or sequences it, and nothing is sent anywhere without the owner's word for that item.
 - Messages are terse and deliver results: no line counts or statistics in a message, a commit message or release notes, and the framing of a result's significance is the owner's.

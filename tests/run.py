@@ -342,7 +342,8 @@ def main():
 
     print("subcommands named in the skills")
     FS = PLUGINS["formal"] / "skills"
-    skill_text = {"flow": (SKILLS / "flow/SKILL.md").read_text(), "library": (SKILLS / "library/SKILL.md").read_text(),
+    flow_parts = [(SKILLS / "flow/SKILL.md"), *sorted((SKILLS / "flow/references").glob("*.md"))]
+    skill_text = {"flow": "".join(p.read_text() for p in flow_parts), "library": (SKILLS / "library/SKILL.md").read_text(),
                   "formal": (FS / "handoff/SKILL.md").read_text() + (FS / "land/SKILL.md").read_text() + (FS / "formal-init/SKILL.md").read_text(),
                   "setup": (SKILLS / "research-init/SKILL.md").read_text()}
     for name in ("flow", "library", "formal", "setup"):
@@ -355,6 +356,16 @@ def main():
             flags = sorted(set(re.findall(r"(--[a-z][a-z-]*)", h.stdout)) - {"--help"})
             missing = [f for f in flags if f"`{f}" not in skill_text[name] and f"{f} " not in skill_text[name] and f"{f}`" not in skill_text[name]]
             check(f"{name} {sub} --help runs outside a project and every flag it lists is named in the skill", h.returncode == 0 and not missing, ", ".join(missing))
+    print("the flow skill's body and its references")
+    flow_body = flow_parts[0].read_text()
+    check("every file under flow/references/ is named in SKILL.md",
+          all(f"references/{p.name}" in flow_body for p in flow_parts[1:]) and len(flow_parts) > 1,
+          ", ".join(p.name for p in flow_parts[1:] if f"references/{p.name}" not in flow_body))
+    flow_headings = {m for p in flow_parts for m in re.findall(r"^#+ (.+?)\s*$", p.read_text(), re.M)}
+    named = {(d.name, n) for d in SKILL_DIRS
+             for n in re.findall(r"`?\bflow`? skill's (?:part )?\"([^\"]+)\"", (d / "SKILL.md").read_text(encoding="utf-8"))}
+    check("every part of the flow skill that a skill names is a heading of SKILL.md or of a reference",
+          bool(named) and all(n in flow_headings for _, n in named), ", ".join(f"{d}: {n}" for d, n in sorted(named) if n not in flow_headings))
     print("skill versions")
     for d in SKILL_DIRS:
         fm = (d / "SKILL.md").read_text(encoding="utf-8").split("---")[1]
