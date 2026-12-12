@@ -2341,6 +2341,18 @@ _RERANKED = []
 _SET_RANKS = []
 
 
+def rerank_lines(recs, moves):
+    """The text lines for the ranks a transition renumbered: one `re-ranked ID (N → M) — Title` for each move, or, where more than
+    three cards moved and every one by the same step in the same direction, the one line `re-ranked N cards, ranks LO…HI, each up by K`
+    (`down` where the ranks rose), LO and HI the smallest and the largest rank the cards held before."""
+    steps = {n - f for i, f, n in moves if isinstance(f, int) and isinstance(n, int)}
+    if len(moves) > 3 and len(steps) == 1 and all(isinstance(f, int) and isinstance(n, int) for i, f, n in moves) and steps != {0}:
+        step = steps.pop()
+        before = [f for i, f, n in moves]
+        return [f"re-ranked {len(moves)} cards, ranks {min(before)}…{max(before)}, each {'up' if step < 0 else 'down'} by {abs(step)}"]
+    return [f"re-ranked {i} ({f} → {n}){dash_title(recs, i)}" for i, f, n in moves]
+
+
 def close_ranks(cfg, recs):
     """The ranked records renumbered 1..n in their order, after a transition cleared one of them:
     the list stays contiguous without a hand on it.  Each move is recorded in _RERANKED."""
@@ -7964,6 +7976,35 @@ def _selftest():
         expect("rank --insert at the rank the record holds moves no one, prints no re-ranked line, and --json lists the placement",
                p["reranked"] == [] and p["ranked"] == [{"id": q3, "rank": 1}])
         run(["rank", q7, "4", "--insert"], ok=False)  # past the end of the ranks
+        # a uniform renumbering of more than three cards prints one line; --json keeps every move
+        top = len([r for r in load_all(cfg).values() if r.type in CARDS and r["rank"] is not None])
+        bulk = [new(["question", f"Q bulk {k}"]) for k in range(6)]
+        for k, b in enumerate(bulk, top + 1):
+            run(["rank", b, str(k)])
+        txt = text_of(cfg, ["rank", bulk[0], "--clear"])
+        expect("a clear that moves five cards each up by one prints one line for them, and no line for each",
+               f"re-ranked 5 cards, ranks {top + 2}…{top + 6}, each up by 1\n" in txt and txt.count("re-ranked ") == 1)
+        txt = text_of(cfg, ["rank", bulk[0], str(top + 1), "--insert"])
+        expect("an insert at the top of five ranked cards prints one line, each down by one",
+               f"re-ranked 5 cards, ranks {top + 1}…{top + 5}, each down by 1\n" in txt and txt.count("re-ranked ") == 1)
+        p = run(["rank", bulk[0], "--clear"])
+        expect("--json keeps every move of a uniform renumbering",
+               [(x["id"], x["from"], x["to"]) for x in p["reranked"]] == [(b, top + k + 1, top + k) for k, b in enumerate(bulk[1:], 1)])
+        for b in reversed(bulk[1:]):
+            run(["rank", b, "--clear"])
+        for b in bulk:  # minted for the test alone
+            run(["remove", b, "--reason", "minted to test the one-line renumbering"])
+        # the line itself, for moves a transition may not produce together
+        rr = load_all(cfg)
+        expect("rerank_lines: four moves each up by two read as one line",
+               rerank_lines(rr, [(q3, n, n - 2) for n in range(5, 9)]) == ["re-ranked 4 cards, ranks 5…8, each up by 2"])
+        expect("rerank_lines: three moves, or moves of different steps, print a line each",
+               len(rerank_lines(rr, [(q3, n, n - 1) for n in range(2, 5)])) == 3
+               and len(rerank_lines(rr, [(q3, 2, 1), (q3, 3, 2), (q3, 4, 2), (q3, 6, 5)])) == 4)
+        expect("rerank_lines: four moves of a step of 0, or with a rank that is no integer, never collapse into one line",
+               len(rerank_lines(rr, [(q3, n, n) for n in range(2, 6)])) == 4
+               and len(rerank_lines(rr, [(q3, 2, 1), (q3, 3, 2), (q3, 4, 3), (q3, "5", 4)])) == 4
+               and len(rerank_lines(rr, [(q3, 2, 1), (q3, 3, 2), (q3, 4, 3), (q3, 5.0, 4)])) == 4)
         # --set writes an order and asserts no read: no question's checked date moves; a rank given to one record refreshes it
         later = "2026-09-20"  # another day than the one the questions were checked on (a later one would be in the future)
         was = {i: load_all(cfg)[i]["checked"] for i in (q3, q7, q4)}
@@ -13425,8 +13466,8 @@ def _dispatch(cfg, a, today, as_json, quiet):
             for i in _ORPHANED:  # a question the removed finding answered stays answered, and `flow check` fails it (V25) until it is reopened
                 emit(f"{i} was answered by {a.id} and now fails `flow check`: {way_out_of_v25(i)}{dash_title(recs, i)}")
             out["reranked"] = [{"id": i, "from": f, "to": n} for i, f, n in _RERANKED]
-            for i, f, n in _RERANKED:
-                emit(f"re-ranked {i} ({f} → {n}){dash_title(recs, i)}")
+            for line in rerank_lines(recs, _RERANKED):
+                emit(line)
             say_cleared(out, recs, emit)
             if _LIFTED:  # an evidence change left a finding with items of accepted forms alone: its exception goes, its words kept in a dated note
                 out["exceptions_removed"] = [{"id": i, "exception": e} for i, e in _LIFTED]

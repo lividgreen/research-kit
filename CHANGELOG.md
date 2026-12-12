@@ -14,6 +14,7 @@ The `research` plugin:
 - `flow report freeze` lists, in a section `Files changed outside the records`, the files changed since the base that are no record, index or log, each with its lines added and removed, twenty at most and then a count; under `--json` the key `files` lists all of them.
 - `flow state --check` notes, and fails nothing, where no git remote is configured, the key `remote` giving it under `--json`; the setup's probe gains the recommended item `git remote`.
 - `flow report whatsnext` says in a `Compared with` line which commit it compared with, and where the log holds an entry no commit has from an earlier day, or more than one, that the statuses include what those sessions changed (`base_note`, `uncommitted_entries` under `--json`).
+- A transition that renumbers more than three cards by the same step prints one line, `re-ranked 29 cards, ranks 2…30, each up by 1`, in place of one for each, `--json` keeping every move; the `flow` skill says that a transition's output is never piped inside a chain joined by `&&`, since a pipe hides a refusal's exit code and may cut a mint's notes.
 
 The `formal` plugin:
 
