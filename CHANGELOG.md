@@ -4,6 +4,12 @@ Each release is a tag; the version is read from the tag and the version fields `
 
 ## Unreleased
 
+**Upgrading**: a release that migrates no record.
+Move the plugins and the hooks' `rev` as [Install](docs/install.md#following-the-releases) says, `research` and, where the `formal` plugin is set up, `formal` to the same release, and restart.
+Where the `formal` plugin is set up, run `/formal:formal-init` once: it re-reads the prover's instructions against the template, which gained a sentence on what the prover leaves alone.
+Where a project's instructions name a part of the `flow` skill by its heading, check the name: six parts moved to files under the skill's `references/`.
+`flow state --check` reads the log more strictly: a record changed after the commit of the log's newest committed entry is named by a line the log gained since, and no longer by that entry.
+
 The `research` plugin:
 
 - `library type` also corrects `--kind`, checked as a registration checks it, and the identifiers `--doi`, `--arxiv`, `--openalex`, `--zbmath`, `--isbn` and `--url`, each normalized and refused where another card holds it; each is marked in `metadata.typed`, and a corrected identifier clears `verified` and says to run `library verify KEY`.
@@ -20,6 +26,7 @@ The `research` plugin:
 - The `whatsnext` skill writes no log entry where a ranking wrote nothing, and says that an entry for a run that wrote something over standing ranks gives the earlier refresh's date.
 - The `whatsnext` skill asks to load the `method` skill beside `flow`, since its steps apply that skill's test.
 - The `flow` skill says that an entry and a note are dated the day they are written, and says where the work was the day before.
+- The `flow` skill's body is a quarter of its size: six parts moved, each whole and word for word, to files under `references/`, `mints.md`, `closings.md`, `evidence.md`, `fields.md`, `log.md` and `project.md`, which a part of the body, "The commands and where the rest is", says when to open; the `whatsnext`, `method` and `research-init` skills and the `flow` and `research-init` pages name the file with each part they name.
 
 The `formal` plugin:
 

@@ -49,7 +49,8 @@ runs each script's `--selftest` (one planted defect per rule; `formal`'s over a 
 - the duplicated helpers agree;
 - the three marketplaces list the two plugins, and each plugin's manifests agree on name, version and description;
 - every `SKILL.md` has the frontmatter the standard asks for and names a script that exists;
-- every subcommand of each CLI and every flag it takes is named in its skill, and every skill's `metadata.version` is its plugin's;
+- every subcommand of each CLI and every flag it takes is named in its skill, the `flow` skill's `SKILL.md` and its `references/` read together, and every skill's `metadata.version` is its plugin's;
+- every file under the `flow` skill's `references/` is named in its `SKILL.md`, and every part of the `flow` skill that a skill names in the form `` `flow` skill's "X" `` or `` `flow` skill's part "X" `` is a heading of `SKILL.md` or of one reference;
 - the research plugin's hook script, fed the JSON Claude Code gives it for each case: the skill loaded, the first flow command refused once, a command that is no flow command, no `flow.toml`, a subagent keyed apart, input it cannot read;
 - the hooks' entries, `flow check --staged` and `library check --staged`, and the two scripts' `--staged`, each selftest running it against a scratch git repository (skipped where `git` is not on PATH, run in CI);
 - the shell blocks of [Getting started](research/getting-started.md) run in order in one fresh directory;

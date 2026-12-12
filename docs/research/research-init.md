@@ -112,7 +112,7 @@ The question asks which forms the project rests results on as a matter of course
 
 Wherever the plan states or the question asks the forms, the agent shows what `flow forms` prints beside them: for each form whether it is in `forms`, whether it is in `offered`, how many standing findings carry an item of it, and of those how many would keep an item of another accepted form and how many would be left with none.
 A first setup has no findings, so it shows no numbers.
-Where you narrow the list, the agent follows [the flow](flow.md)'s part on a project-level operation.
+Where you narrow the list, the agent follows [the flow](flow.md)'s part on a project-level operation (`references/project.md` of its skill).
 Each form is put as an option saying what the form is, giving one example and saying which findings cannot be made without it, as a multi-select with one option a form, split where the agent's tool takes fewer options than the forms put, with no form left out; `formal`'s option says, where the probe finds no `formal.toml`, that taking it brings the `formal` plugin installed and its setup run, which needs a Lean workspace.
 A part of the question left unanswered means the forms it lists stay as `flow.toml` has them, and the forms are never narrowed on silence.
 
