@@ -4,6 +4,11 @@ Each release is a tag; the version is read from the tag and the version fields `
 
 ## Unreleased
 
+**Upgrading**: a release that migrates no record.
+Move the plugins and the hooks' `rev` as [Install](docs/install.md#following-the-releases) says, `research` and, where the `formal` plugin is set up, `formal` to the same release, and restart.
+`/research:research-init` now writes its own entry in the log before its commit, so `flow state --check` asks for that entry's Freeze paragraph until the next freeze.
+A script of the project's that reads a finding's `value` reads a cleared one as an absent key, no longer as `null`.
+
 The `research` plugin:
 
 - Opening `/components` asks again each component that did not answer its manifest, and mounts one that now answers, its workspace in the header and its mount served; one that still fails shows its latest reason, and no other request asks again.
