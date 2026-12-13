@@ -166,6 +166,24 @@ def find_root(start):
     raise Refused(f"no library.toml found above {start}")
 
 
+def reflow_abbreviations(raw, toml):
+    """The words `[reflow] abbreviations` lists, each without its one trailing full stop; a value that is no list of
+    words, or an entry that is no abbreviation, is refused."""
+    table = raw.get("reflow", {})
+    if not isinstance(table, dict):
+        raise Refused(f"{toml}: [reflow] is a table, `abbreviations` a list of words")
+    listed = table.get("abbreviations", [])
+    if not isinstance(listed, list):
+        raise Refused(f"{toml}: [reflow] abbreviations is a list of words")
+    out = []
+    for e in listed:
+        word = e[:-1] if isinstance(e, str) and e.endswith(".") else e
+        if not (isinstance(word, str) and re.fullmatch(r"[A-Za-z]+(?:\.[A-Za-z]+)*", word)):
+            raise Refused(f"{toml}: [reflow] abbreviations holds {e!r}: an abbreviation is letters, with a full stop only inside it (`Phys`, `e.g`)")
+        out.append(word)
+    return tuple(dict.fromkeys(out))
+
+
 class Config:
     def __init__(self, root):
         self.root = Path(root)
@@ -189,6 +207,7 @@ class Config:
         self.kept_name = paths.get("kept")
         self.kept = self.root / self.kept_name if self.kept_name else None
         self.reflow_module = paths.get("reflow_module")
+        self.abbreviations = reflow_abbreviations(raw, "library.toml")
         self.kinds = as_tuple(raw.get("card", {}).get("kinds", (
             "article", "book", "chapter", "preprint", "thesis", "report", "document", "web", "repository", "dataset")))
         cite = raw.get("cite", {})
@@ -222,7 +241,7 @@ class Config:
                 mod = importlib.util.module_from_spec(spec)
                 spec.loader.exec_module(mod)
                 fn = getattr(mod, "reflow_text", None)
-            self._reflow = fn or _builtin_reflow
+            self._reflow = fn or (lambda t: _builtin_reflow(t, self.abbreviations))
         lines = text.split("\n")
         if not any(EX_HEAD_START.match(ln) for ln in lines):
             return self._reflow(text)
@@ -241,7 +260,9 @@ class Config:
 
     @property
     def reflow_source(self):
-        return self.reflow_module if self.reflow_module and (self.root / self.reflow_module).is_file() else "built-in"
+        if self.reflow_module and (self.root / self.reflow_module).is_file():
+            return self.reflow_module
+        return f"built-in with {len(self.abbreviations)} abbreviation(s) of the project's" if self.abbreviations else "built-in"
 
     def scan_files(self):
         out = []
@@ -262,11 +283,14 @@ def as_tuple(v):
 _SENT = re.compile(r"([.?!])([\"”’')\]*`]*)[ \t]+(?=[A-Z0-9*`(\[“\"§_])")
 FENCE_RUN = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 # The abbreviations the built-in reflow does not split after: the lowercase Latin ones are compared in any case, the capitalised
-# ones as spelled, and `et al.` by the `et ` before it.  A project with others (journal names such as `Amer.` and `Math.`) binds
-# its own reflow module, which is the escape that exists.
+# ones as spelled, and `et al.` by the `et ` before it.  A project with others (journal names such as `Amer.` and `Math.`) lists
+# them under `[reflow] abbreviations`, and binds its own reflow module only where it wants another splitter.
 BUILTIN_ABBREVIATIONS = frozenset((
     "cf", "e.g", "i.e", "vs", "resp", "approx", "ibid",
     "Prop", "Thm", "Lem", "Def", "Eq", "Fig", "Sec", "Ch", "No", "Vol", "Eqs", "Figs", "Secs", "Thms", "Props"))
+# The words after which a full stop is no sentence's end where a number follows (`p. 12`, `vol. 54`), compared in lowercase; a single
+# capital letter (the matrix `P.`) is still a sentence's end.
+BUILTIN_LOCATORS = frozenset(("p", "pp", "vol", "no", "eq", "eqs", "ch", "sec", "secs", "fig", "figs"))
 
 
 def fence_after(fence, line):
@@ -299,7 +323,8 @@ def in_code_span(line, pos):
     return False
 
 
-def _builtin_reflow(text):
+def _builtin_reflow(text, abbreviations=()):
+    own = re.compile(r"(?<![A-Za-z])(?:%s)$" % "|".join(map(re.escape, sorted(abbreviations, key=len, reverse=True)))) if abbreviations else None
     out, fence = [], None
     for line in text.split("\n"):
         was, fence = fence, fence_after(fence, line)
@@ -314,6 +339,11 @@ def _builtin_reflow(text):
             word = re.search(r"(?:[A-Za-z]\.)*[A-Za-z]+$", body[:b.start()])
             if b.group(1) == "." and word and (word.group() in BUILTIN_ABBREVIATIONS or word.group().lower() in BUILTIN_ABBREVIATIONS
                                                or re.search(r"\bet al$", body[:b.start()])):  # `cf.`, `Thm.`, `et al.`, but `A.` is a sentence
+                continue
+            if b.group(1) == "." and word and word.group().lower() in BUILTIN_LOCATORS and body[b.end():b.end() + 1] in tuple("0123456789") \
+                    and not (len(word.group()) == 1 and word.group().isupper()):  # `p. 12`, `pp. 3–4`, `vol. 54`; the matrix `P. 12` is a sentence
+                continue
+            if own and b.group(1) == "." and own.search(body[:b.start()]):  # a word of the project's `[reflow] abbreviations`, as spelled
                 continue
             if in_code_span(body, b.start()) or re.match(r"^(?:[-*+](?:[ \t]|$)|\d+[.)](?:[ \t]|$)|#|>|\|)", body[b.end():]) \
                     or re.fullmatch(r"(\*\*|__)(?:[^*_\s]+ ){0,3}[^*_\s]+(?: \([^()]*\))?\.\1", body[start:b.end(2)].strip()):  # a label, **State.**, **Lemma 2 (Jen 1990).**
@@ -3154,6 +3184,9 @@ library = "{dir}"                 # cards/<key>.md, one per work; INDEX.md, gene
 store = "{dir}/.store"            # IGNORED by version control: fetched copies and the derived full-text index
 {kept}# reflow_module = "scripts/reflow.py"   # exports reflow_text(text): one sentence per line; built-in otherwise
 
+# [reflow]
+# abbreviations = ["Phys", "Rev"]   # words the built-in reflow never splits after, as spelled, without the last full stop: a journal's names, the project's own; unused where reflow_module is bound
+
 [card]
 kinds = ["article", "book", "chapter", "preprint", "thesis", "report", "document", "web", "repository", "dataset"]
 
@@ -4340,6 +4373,49 @@ def selftest():
         (root / "library.toml").write_text((root / "library.toml").read_text(encoding="utf-8").replace('library = "refs"', 'library = "library"', 1), encoding="utf-8")
         rc, pl = dispatch(cfg, ["register", "A first work", "--kind", "book", "--author", "Hand, B.", "--year", "1980"], today="2026-10-23", as_json=True, quiet=True)
         expect("init: the first register lands", rc == 0 and pl["created"] == ["hand1980"])
+        init_toml = (root / "library.toml").read_text(encoding="utf-8")
+        listed = init_toml.replace("# [reflow]\n# abbreviations", "[reflow]\nabbreviations")
+        expect("library init writes [reflow] abbreviations as two commented lines after [paths] and before [card], and a file with them uncommented parses",
+               '# [reflow]\n# abbreviations = ["Phys", "Rev"]   # words the built-in reflow never splits after' in init_toml
+               and init_toml.index("# [reflow]") < init_toml.index("[card]") and "\n\n# [reflow]\n" in init_toml and "\n\n[card]" in init_toml
+               and tomllib.loads(listed)["reflow"]["abbreviations"] == ["Phys", "Rev"])
+        (root / "library.toml").write_text(listed, encoding="utf-8")
+        cfgl = Config(root)
+        rc, pl = dispatch(cfgl, ["note", "hand1980", "--note", "Published in Phys. Rev. D in 2025."], today="2026-10-23", as_json=True, quiet=True)
+        expect("a note with a journal's name the project lists under [reflow] abbreviations stays one line on the card, and the coverage line says how many",
+               rc == 0 and f"2026-10-23 \u2014 Published in Phys. Rev. D in 2025.\n" in (root / "library" / "cards" / "hand1980.md").read_text(encoding="utf-8")
+               and cfgl.abbreviations == ("Phys", "Rev") and cfgl.reflow_source == "built-in with 2 abbreviation(s) of the project's"
+               and cfgl.reflow("It is p. 12 of Phys. Rev. D.") == "It is p. 12 of Phys. Rev. D.")
+        rc, pl = dispatch(cfg, ["note", "hand1980", "--note", "Published in Phys. Rev. D in 2025."], today="2026-10-23", as_json=True, quiet=True)
+        expect("with no list the same note is split after each abbreviated word",
+               rc == 0 and "Published in Phys.\nRev.\nD in 2025." in (root / "library" / "cards" / "hand1980.md").read_text(encoding="utf-8")
+               and cfg.reflow_source == "built-in")
+        for bad, said in (('["Phys. Rev"]', "holds 'Phys. Rev': an abbreviation is letters, with a full stop only inside it (`Phys`, `e.g`)"),
+                          ('[""]', "holds '': an abbreviation is letters"), ('[1]', "holds 1: an abbreviation is letters"),
+                          ('"Phys"', "[reflow] abbreviations is a list of words")):
+            (root / "library.toml").write_text(listed.replace('["Phys", "Rev"]', bad, 1), encoding="utf-8")
+            try:
+                Config(root)
+                refused_ = False
+            except Refused as e:
+                refused_ = "library.toml: [reflow] abbreviations" in str(e) and said in str(e)
+            expect(f"[reflow] abbreviations = {bad} is refused when library.toml is read, in the words of the binding", refused_)
+        (root / "library.toml").write_text(init_toml, encoding="utf-8")
+        expect("a project's abbreviation is compared as spelled and as a whole word: phys. and Aphys. are split by Phys, kept at a line's start, before a quote and a bracket",
+               _builtin_reflow("See phys. Then it holds.", ("Phys",)) == "See phys.\nThen it holds."
+               and _builtin_reflow("See Aphys. Then it holds.", ("Phys",)) == "See Aphys.\nThen it holds."
+               and _builtin_reflow("See Maths. Then it holds.", ("Math",)) == "See Maths.\nThen it holds."
+               and _builtin_reflow("Phys. Rev. D holds.", ("Phys", "Rev")) == "Phys. Rev. D holds."
+               and _builtin_reflow('See "Phys." Then (Rev.) Then it holds.', ("Phys", "Rev")) == 'See "Phys." Then (Rev.) Then it holds.'
+               and _builtin_reflow("See Ph.D. Then X.", ("Ph.D",)) == "See Ph.D. Then X.")
+        expect("the built-in reflow keeps a locator before a number whole, splits after `no.` and a capital `P.` as it did, and keeps a listed journal name",
+               all(_builtin_reflow(t) == t for t in (
+                   "The bound is stated on p. 12 of the book.", "See pp. 3\u20134 for the proof.", "It appeared in vol. 54, no. 7 of the journal.",
+                   "Compare eq. 3 with the display above.", "This is ch. 2 of the monograph.", "See sec. 4 and Sec. 5 there."))
+               and _builtin_reflow("The answer is no. Then it holds.") == "The answer is no.\nThen it holds."
+               and _builtin_reflow("See matrix P. 12 rows follow.") == "See matrix P.\n12 rows follow."
+               and _builtin_reflow("Published in Phys. Rev. D in 2025.").startswith("Published in Phys.\n")
+               and _builtin_reflow("Published in Phys. Rev. D in 2025.", ("Phys", "Rev")) == "Published in Phys. Rev. D in 2025.")
         try:
             do_init(root, a)
             expect("init refuses over an existing library.toml", False)
