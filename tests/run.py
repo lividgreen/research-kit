@@ -352,10 +352,13 @@ def main():
 
     print("subcommands named in the skills")
     FS = PLUGINS["formal"] / "skills"
-    flow_parts = [(SKILLS / "flow/SKILL.md"), *sorted((SKILLS / "flow/references").glob("*.md"))]
-    skill_text = {"flow": "".join(p.read_text() for p in flow_parts), "library": (SKILLS / "library/SKILL.md").read_text(),
-                  "formal": (FS / "handoff/SKILL.md").read_text() + (FS / "land/SKILL.md").read_text() + (FS / "formal-init/SKILL.md").read_text(),
-                  "setup": (SKILLS / "research-init/SKILL.md").read_text()}
+    def skill_parts(*dirs):
+        # a skill's text is its SKILL.md files followed by every references/*.md beside them, sorted
+        return [*(d / "SKILL.md" for d in dirs), *(r for d in dirs for r in sorted((d / "references").glob("*.md")))]
+    skill_dirs = {"flow": [SKILLS / "flow"], "library": [SKILLS / "library"],
+                  "formal": [FS / "handoff", FS / "land", FS / "formal-init"], "setup": [SKILLS / "research-init"]}
+    skill_text = {name: "".join(p.read_text() for p in skill_parts(*dirs)) for name, dirs in skill_dirs.items()}
+    flow_parts = skill_parts(*skill_dirs["flow"])
     for name in ("flow", "library", "formal", "setup"):
         r = subprocess.run([sys.executable, str(SCRIPTS[name]), "--help"], capture_output=True, text=True, cwd=tempfile.gettempdir())
         m = re.search(r"\{([a-z,-]+)\}", r.stdout)
@@ -366,11 +369,14 @@ def main():
             flags = sorted(set(re.findall(r"(--[a-z][a-z-]*)", h.stdout)) - {"--help"})
             missing = [f for f in flags if f"`{f}" not in skill_text[name] and f"{f} " not in skill_text[name] and f"{f}`" not in skill_text[name]]
             check(f"{name} {sub} --help runs outside a project and every flag it lists is named in the skill", h.returncode == 0 and not missing, ", ".join(missing))
-    print("the flow skill's body and its references")
-    flow_body = flow_parts[0].read_text()
-    check("every file under flow/references/ is named in SKILL.md",
-          all(f"references/{p.name}" in flow_body for p in flow_parts[1:]) and len(flow_parts) > 1,
-          ", ".join(p.name for p in flow_parts[1:] if f"references/{p.name}" not in flow_body))
+    print("a skill's body and its references")
+    for d in SKILL_DIRS:
+        if (d / "references").is_dir():
+            body = (d / "SKILL.md").read_text(encoding="utf-8")
+            refs = sorted((d / "references").glob("*.md"))
+            check(f"every file under {d.name}/references/ is named in SKILL.md",
+                  bool(refs) and all(f"references/{p.name}" in body for p in refs),
+                  ", ".join(p.name for p in refs if f"references/{p.name}" not in body))
     flow_headings = {m for p in flow_parts for m in re.findall(r"^#+ (.+?)\s*$", p.read_text(), re.M)}
     named = {(d.name, n) for d in SKILL_DIRS
              for n in re.findall(r"`?\bflow`? skill's (?:part )?\"([^\"]+)\"", (d / "SKILL.md").read_text(encoding="utf-8"))}

@@ -4,6 +4,14 @@ Each release is a tag; the version is read from the tag and the version fields `
 
 ## Unreleased
 
+The `research` plugin:
+
+- The `library` skill's body is cut to what a session reads each time: "Internal documents", "Claims" and "Reference entries of the project's documents" moved, each whole and word for word, to `references/documents.md`, and "Rules the check enforces" to `references/checks.md`, a short sentence staying in each part to say when to open the file.
+
+The repository:
+
+- `tests/run.py` reads each skill's `SKILL.md` and every file under its `references/` together for the subcommands and flags a skill names, and checks for every skill with a `references/` directory that each file in it is named in its `SKILL.md`, as it did for the `flow` skill alone.
+
 ## v0.16.2 — 2026-12-13
 
 **Upgrading**: a release that migrates no record.

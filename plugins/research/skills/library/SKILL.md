@@ -90,12 +90,7 @@ A copy with an address goes to the store, which version control ignores; one wit
 
 ## Internal documents
 
-A document of the project itself — a deep-research report, a survey, a review, a dated record, anything made here or handed in — is a work like any other and has a card: a kind the project lists as internal, and `file`, the tracked path it stands for.
-It is the special case in three ways and no more.
-Its file is its copy: nothing is fetched, kept or hashed, `library page` reads it by its headings, `library find --text` searches it with the kept copies, and an extract on it is anchored in the file.
-No bound document may cite it: a reference entry that agrees with an internal card fails the check, since a reader of the document cannot open it; a record, a log entry or another card cites it by its key as it cites any card.
-Every file under the directories the project binds has its card, so a new document lands with one: `library register "Title" --kind report --file PATH`, with whoever produced it as its author where that is known and nobody where it is not.
-Its notes are what the notes of any card are, and matter more: what of it was confirmed at a primary source or by a call, what was not, where it disagrees with another, and that nothing rests on it alone.
+A document of the project itself, a report, a survey, a review, anything made here or handed in, is a work like any other and has a card, of a kind the project lists as internal, with `file`, the tracked path it stands for: `library register "Title" --kind report --file PATH`; `references/documents.md` is what is special about it.
 
 ## Extracts
 
@@ -115,10 +110,7 @@ A card graded unread carries no extract unless it names the card the work is kno
 
 ## Claims
 
-`library claims` reads the bound documents for sentences of the shapes that credit the document against a named work — a verb of settling, a first, an identification — and lists each one that carries the first author's surname and the year of a card the document's references are tied to, with that card's extracts.
-The shapes are regular expressions the project may replace in `library.toml` (`[claims] shapes`); the defaults are generic, and a project with a prover adds its own words there.
-A sentence at a card with no extract is unverifiable from the library: the work is to be read and the extract written before the sentence is trusted; the `attribution` skill runs that check from this list.
-The list is a worklist and never a verdict, and a sentence that names no carded work is not on it.
+`library claims` lists the sentences of the bound documents that credit the document against a named work, a worklist and never a verdict; `references/documents.md` is how it reads them.
 
 ## The watch
 
@@ -127,20 +119,7 @@ A candidate is not a card, and a run is online and never part of `library check`
 
 ## Reference entries of the project's documents
 
-A document's reference entry writes no key: it names the work, and the check ties it to a card.
-An entry is a line of the section under the bound level-2 heading (`## References` by default) that opens with the authors and the year in parentheses — `Jen, E. (1990). *Title*. Venue.`, `(2005, March 3)` and `(n.d.)` or `(in press)` as well, an entry with no year tied only to a card with none — one entry per line; a numbered bibliography, a BibTeX file or a level-3 heading is not read, and the check names each line under the heading that is written like an entry — a list item, a line opening with a surname and an initial, a year in parentheses with only names before it — and is not read as one, while a paragraph of prose under the heading that mentions a year late is left alone.
-An entry is tied to a registered card when the card's title agrees with the entry's — the two normalized, agreeing at a similarity of at least 0.85 — and the card's first author's surname and its year both stand in the entry as words: the same check a candidate passes, made offline.
-Every entry must be tied to exactly one card: an entry with no card fails, and so does an entry two cards agree with.
-So a new entry in a document needs its card in the same change, and an entry whose year, title or first author is wrong fails until the document or the card is corrected — whichever the work's own record contradicts.
-The failure names the nearest card and which of title, first author and year disagreed, and where the year disagreed and the card's venue names the entry's year, says so: a card typed from a preprint carries the preprint's year, and a work cited in its journal version takes the journal's.
-A work a document cites that is graded `unread` and names no `via` fails: either it was read, or it is known through a work that was.
-The title of an entry is read from its emphasized span where it has one, else from the first sentence after the year; an annotation after the work's own data is set aside.
-
-`library check` ties each entry to a card; `library citecheck` ties the document's text to its entries, so the two close the chain from a sentence to a card.
-It reads the author-year citations of the text outside the references section, its code and its front matter — `Jen (1990)`, `Brummitt and Rowland (2012)`, `Smith et al.'s (2001)`, `van der Waals (1873)` and, inside parentheses, `(Kneser, 1953; see also Jen, 1990a, b, p. 4)`, a letter alone continuing the year before it — and leaves a capitalized word before a year that is no author, such as `(In 2020)` or `(March 2021)`, alone.
-A word written as no surname is — in capitals, with three capitals in one of its hyphen-joined parts (`NeurIPS`, never `Garcia-MacDonald`) or with a digit, such as `(NeurIPS 2019)` or `(Q3 2021)` — is read as a citation only where an entry's first author bears it, as `(OECD, 2019)` does.
-A citation is answered by an entry whose first author's surname, the name before the first comma, `and` or `&`, is the cited name and whose date is the cited one, a letter suffix included, so `Jen (1990a)` needs the entry of `(1990a)` and a citation of the second author answers nothing; every entry must be cited at least once, and a line under the heading written like an entry and not read as one is named, since no citation reaches it.
-A numbered citation, a key and a footnote are not read, and the last line says how many citations and entries were; a file that is not there, or no document given and none bound, exits 2.
+A document's reference entry writes no key: it names the work, and the check ties it to a card; `references/documents.md` is how an entry is matched, what the check fails and how a failure is mended.
 
 ## Searching
 
@@ -172,33 +151,7 @@ A subagent's report is a candidate and never a read, as above.
 
 ## Rules the check enforces
 
-- A card's front matter is in the form the tool writes, its fields are the card's fields and no other, and its kind is one the project lists.
-- The key is the file's name, in lowercase letters, digits and hyphens.
-- No two cards share a DOI, an arXiv identifier or any other identifier.
-- The read grade is legal, a read in parts names the parts, a read carries its date unless the card is seeded and the date was never recorded, and only a seeded card is ungraded.
-- `via` and `related` name other cards, every related link is named back, and a card's body cites only keys that are cards.
-- A recorded copy lies inside the store when it has an address and inside the kept directory when it has none, and, when it is on disk, matches its hash.
-- The extracts are in the addressed form, each id once on its card, each saying something, each dated; a card graded unread carries one only with a `via`; a body cites an extract only where the card carries it.
-- Where a copy with text is kept and the extract does not declare itself unanchored, its quotations and its numbered locator stand in the kept text.
-- A card naming a file of the project is of an internal kind and its file exists; a card of an internal kind names its file; no file has two cards; an internal card records no other copy; every file under a bound directory has a card; no reference entry of a bound document is tied to an internal card.
-- An excluded card carries its reason and date, and a registered one carries no exclusion.
-- Every date is a date and none is in the future.
-- The body is one sentence per line, and is `## Notes` then `## Extracts` with no other section.
-- The committed index equals a fresh render.
-- The watches and the candidates parse: a watch has a name of its own, one of the four kinds, a card that exists or a query, and a `since` that is a date; a candidate has an identifier and a state, and one set aside gives its reason.
-- Every reference entry of the bound documents is tied to exactly one registered card, and every line under the heading written like an entry is read as one.
-- A card an entry is tied to is not graded `unread` without a `via`.
-
-`library check` ends with six coverage lines, so a green says what it did not look at, and that it asked no resolver:
-
-1. the cards by grade, the cards set aside, the copies verified, the copies recorded but not on disk, the copies with no text and the copies obtained by hand, each by its key, the store, the kept directory, and the files citing sites are computed from;
-2. the cards written by a resolver and the cards typed by hand, how many carry a verify stamp and the oldest stamp's date;
-3. the internal documents and the directories held to them;
-4. the extracts, how many a kept copy bears out and how many are unanchored for which reason;
-5. the watches, how many have never run, the identifiers seen and the candidates proposed and set aside, with the statement that no run is due;
-6. the entries read, in how many documents, the cards they are tied to by read grade, and the registered cards no entry cites.
-
-`library.py --selftest` plants one defect per code the check reports, fails when one is planted nowhere, and must stay green.
+`library check` prints each failure with its code and what failed; `references/checks.md` lists what it holds a card and a document to.
 
 ## Writing discipline
 
