@@ -38,7 +38,7 @@ carries one too, optional: a finding without the key reads as not judged.
 
 Transitions (the only writers of state and links).  Every mint takes the title as its positional, --summary S, --ref ID
 (repeatable), --tag T (repeatable), --source S and --body FILE; an idea, a question, a task and a finding are refused with
-no --summary, a goal and a direction may have none:
+no --summary, and an idea, a question and a task with no --body (`-` for the standard input), a goal and a direction may have none:
 
   flow idea TITLE [--value V] [--for O]                        an open idea, in O's deck (the common deck without --for)
   flow question TITLE [--serves ID]... [--size s] [--value V] [--for O]    an open question
@@ -91,6 +91,8 @@ no --summary, a goal and a direction may have none:
   flow serves Q +G -D...         an open question's goals and directions
   flow tag ID +T -U...           a record's tags after its mint: +T adds one, -U removes one, the rest kept
   flow note ID --body FILE       FILE's text appended to the record's body under today's date; no field changes
+  flow restate ID --body FILE [--note WHY]   a live record's statement, its body before the first dated note, replaced by FILE's
+                                 text, and a dated note appended that holds what it read; a question's `checked` moves to today
 
 A transition that changes a record's state, or parks, unparks, blocks or unblocks it, names the records that refer
 to it, which may need a follow-up; it refuses nothing for them.
@@ -98,6 +100,9 @@ to it, which may need a follow-up; it refuses nothing for them.
 Views: find, show, about, table (the hands, the decks and the piles as they lie), graph, state (the cold-start bundle), directions, tags, artifacts, parts, forms, index [--check | --print],
 check; `pages` (the dashboard's page manifest); `--json` on every command.
 
+  flow show ID [--all | --budget N]  a record's file, standing and links; where the print is over `[read] budget` (14000 where unset) the
+                                 older dated notes are left out for one line that counts them, the statement, the newest notes, the
+                                 links kept; --all prints the whole file, --budget N another bound, and --json is always whole
   flow forms [--drop FORM]... [--plan FILE]  a read, no record written: each evidence form with whether [evidence] forms and `offered` hold it and
                                  how many standing findings carry it; --drop FORM the findings that keep an item of another accepted form
                                  (each with the items that would go) and those left with none (each with the question it answers); --plan
@@ -191,6 +196,7 @@ OPTIONAL = {"finding": ("value", "exception", "crosscheck")}
 LIST_FIELDS = ("references", "serves", "evidence", "consumed_by", "tags")
 # The limits of a card's title and summary, in characters, where `[card]` of flow.toml binds none.
 TITLE_MAX, SUMMARY_MAX = 100, 500
+READ_BUDGET, READ_BUDGET_MIN = 14000, 2000  # the characters a read prints before it cuts, `[read] budget`, and the least it may be set to
 # The levels of a card's value, in rising order, where `[card] values` of flow.toml binds none.
 VALUES = ("low", "medium", "high")
 # The kinds whose mint is refused with no summary: a goal and a direction may have none.
@@ -497,6 +503,14 @@ class Config:
             raise Refused(f"flow.toml: [card] values {values!r} is not a list of distinct words, in rising order, none of them `none` "
                           "(the word that clears a value)")
         self.values = tuple(values)
+        # [read]: the characters a read prints before it cuts (`flow state`, `flow show`, `flow about`); 14000 where unset
+        read = raw.get("read", {})
+        if not isinstance(read, dict):
+            raise Refused("flow.toml: [read] is a table of budget, a number of characters")
+        budget = read.get("budget", READ_BUDGET)
+        if isinstance(budget, bool) or not isinstance(budget, int) or budget < READ_BUDGET_MIN:
+            raise Refused(f"flow.toml: [read] budget {budget!r} is not a whole number of characters ({READ_BUDGET_MIN} or more)")
+        self.read_budget = budget
         # [documents]: the documents compiled from the records.  `globs` the files read (unset or empty: the feature is off),
         # `must` the regular expressions a line matches to be a part that must name a finding, `strict` whether the check
         # fails such a part with no label.
@@ -1371,6 +1385,7 @@ def check_value(cfg, value):
 
 
 def new_record(cfg, type_, fields, body="", today=None):
+    check_card_body(type_, body)
     if fields.get("size") not in (None, *cfg.sizes):
         raise Refused(f"size {fields['size']!r} is not one of {', '.join(cfg.sizes)}")
     check_value(cfg, fields.get("value"))
@@ -1435,15 +1450,36 @@ def read_body(path):
 BADGE_PREFIX = "badge-"
 
 
+# A line that opens a dated note: the day, a dash, a space (`append_note` writes every note so); a line that opens with a date and
+# no dash ("2026-03-02 is the deadline") is the text's own, in a statement and in a note alike.
+NOTE_START = re.compile(r"\d{4}-\d{2}-\d{2} — ")
+
+
 def dated_notes(body):
-    """The notes of a body: the text from a line that opens with a date (`YYYY-MM-DD`) to the next such line, one string each."""
+    """The notes of a body: the text from a line that opens `YYYY-MM-DD — ` to the next such line, one string each."""
     notes = []
     for line in body.split("\n"):
-        if re.match(r"\d{4}-\d{2}-\d{2}\b", line):
+        if NOTE_START.match(line):
             notes.append(line)
         elif notes:
             notes[-1] += "\n" + line
     return notes
+
+
+def statement_of(body):
+    """The statement of a body, the text before its first dated note, without the blank lines around it, and where the notes begin:
+    (the statement, the line the first note opens at, or the number of lines where there is none).  The rest is the history."""
+    lines = body.split("\n")
+    first = next((i for i, l in enumerate(lines) if NOTE_START.match(l)), len(lines))
+    return "\n".join(lines[:first]).strip("\n"), first
+
+
+def check_card_body(type_, body):
+    """The body an idea, a question and a task are minted with: written first, the title and the summary derived from it; a body
+    that is empty or blank is refused, for these three kinds alone (a finding, a goal and a direction mint as they did)."""
+    if type_ in CARDS and not (body or "").strip():
+        raise Refused(f"{kind_word(type_)} is minted with its body, --body FILE or --body - with the text piped in: the body is written first, "
+                      "and the title and the summary are derived from it")
 
 
 def append_note(rec, today, text, block=""):
@@ -2255,7 +2291,7 @@ def validate(cfg, recs, today):
                 bad("V25", r, f"answered by {by}, a finding that was removed: {way_out_of_v25(r.id)}")
             if unread_after_tasks(recs, tasks_of, r):
                 warnings.append(f"{r.id}: its tasks are all closed and it was not read since: answer it, mint a task "
-                                f"(`flow task TITLE --summary S --ref {r.id}`), park it, or `flow checked {r.id}`")
+                                f"(`flow task TITLE --summary S --body FILE --ref {r.id}`), park it, or `flow checked {r.id}`")
         if t == "idea":
             into = consumed_list(r)
             if not isinstance(r["consumed_by"], list) and r["consumed_by"]:
@@ -3970,6 +4006,35 @@ def cmd_note(cfg, recs, a, today):
     return [], [r]
 
 
+def cmd_restate(cfg, recs, a, today):
+    """`flow restate ID --body FILE [--note WHY]`: the statement of a live record, the body before its first dated note, replaced by
+    FILE's text through the record's own write, and one dated note appended that holds what the statement read, so the history is kept."""
+    r = get(recs, a.id)
+    live = "standing" if r.type == "finding" else "open"
+    if r["state"] != live:
+        raise Refused(f"{r.id} is {r['state']}: a closed record's statement is its history")
+    text = read_body(a.body)
+    if not text.strip():
+        raise Refused(f"{'the standard input' if a.body == '-' else a.body} is empty: a statement needs words")
+    for n, ln in enumerate(text.split("\n"), 1):
+        if NOTE_START.match(ln):
+            raise Refused(f"line {n} opens as a dated note: a statement holds none")
+    why = a.note.strip() if a.note is not None else ""
+    if a.note is not None and (not why or "\n" in why or "\r" in why):
+        raise Refused("--note is the reason in words, on one line")
+    old, first = statement_of(r.body)
+    new = cfg.reflow(text).strip("\n")
+    if new == old:
+        raise Refused("nothing to change: the statement reads so already")
+    history = "\n".join(r.body.split("\n")[first:]).strip("\n")
+    r.body = new + ("\n\n" + history if history else "") + "\n"
+    append_note(r, today, "restated" + (f"; {why}" if why else "") + ("; it read:" if old else "; it had no statement"), old)
+    if r.type == "question":
+        r.fm["checked"] = today  # a restate is a judgment about the record, a read of it
+    save(cfg, r)
+    return [], [r]
+
+
 def crosscheck_row(line):
     """A row of `flow crosscheck --from` as (id, by, body): the body is the note's text, as a row of `set --from` holds its note."""
     return string_row(line, ("id", "by", "body"), "{\"id\": \"finding-0012\", \"by\": \"WHO\", \"body\": \"what was opened and what was not checked\"}")
@@ -4177,6 +4242,7 @@ def split_read(cfg, recs, x, source, today):
             for key in ("title", "summary", "body"):
                 if r.get(key) is not None and not isinstance(r[key], str):
                     raise Refused(f"\"{key}\" is a string")
+            check_card_body(x.type, r.get("body"))
             tags = r.get("tags", template["tags"])
             if not isinstance(tags, list) or not all(isinstance(t, str) and t.strip() for t in tags):
                 raise Refused("\"tags\" is a list of words")
@@ -5162,8 +5228,13 @@ def standing_line(cfg, recs, r, today):
     return f"pile: {pile_of(r)} (a card {r['state']} is in no deck and no hand)"
 
 
-def show_text(cfg, recs, r, today):
-    lines = [f"{rel(cfg, r.path)}", render(with_rank(r), r.body).rstrip("\n"), ""]
+SHOW_REFERRERS = 20  # the back-references `flow show` lists one by one within its budget; more are one line a field
+
+
+def show_tail(cfg, recs, r, today, count=False):
+    """The lines of `flow show` after the file's text: the standing, the exception, the crosscheck, the links, the back-references
+    (with `count`, and more than SHOW_REFERRERS of them, one line a field) and the parts of the documents that state the record."""
+    lines = []
     if standing_line(cfg, recs, r, today):
         lines += [standing_line(cfg, recs, r, today), ""]
     if isinstance(r["exception"], str) and r["state"] != "removed":
@@ -5178,13 +5249,54 @@ def show_text(cfg, recs, r, today):
     if bl:
         lines.append("back-references:")
         for f, ids in bl.items():
+            if count and sum(len(v) for v in bl.values()) > SHOW_REFERRERS:
+                lines.append(f"  {f} ← {len(ids)} record(s): flow find --refers {r.id}")
+                continue
             for i in ids:
                 lines.append(f"  {f} ← {i} — {recs[i]['title']}")
     stated = stated_in(cfg, r)
     if stated:
         lines.append("stated in:")
         lines += [f"  {p['path']}:{p['line']} — {p['text']}" for p in stated]
-    return "\n".join(lines)
+    return lines
+
+
+def show_text(cfg, recs, r, today, budget=None):
+    """What `flow show` prints: the path, the file, the standing and the links.  Within `budget` characters (None: no bound) it is
+    whole; over it, the file's order is kept and the history is cut: the statement, the newest dated notes that fit and, in place
+    of the others, one line that counts them, then the standing and the links, the back-references one line a field where
+    they are many.  A statement over the budget alone is cut at a line's end."""
+    path = rel(cfg, r.path)
+    whole = "\n".join([path, render(with_rank(r), r.body).rstrip("\n"), "", *show_tail(cfg, recs, r, today)])
+    if budget is None or len(whole) <= budget:
+        return whole
+    statement, first = statement_of(r.body)
+    notes = [n.strip("\n") for n in dated_notes(r.body)]
+    front = render(with_rank(r), "").rstrip("\n")
+    tail = show_tail(cfg, recs, r, today, count=True)
+    lines = statement.split("\n")
+    cut = len(statement) > budget  # a statement over the budget alone is cut at a line's end
+
+    def build(shown, upto=len(lines)):
+        """The text with the first `upto` lines of the statement, the newest `shown` notes and one line for the rest."""
+        text = "\n".join(lines[:upto]).rstrip("\n")
+        if upto < len(lines):
+            text += f"\n\n[the statement goes on, {len(statement) - len(text)} more character(s): flow show {r.id} --all]"
+        out = [path, front] + (["", text] if text else [])
+        left = notes[:len(notes) - shown]
+        if left:
+            out += ["", f"[{len(left)} earlier note(s), {left[0][:10]} to {left[-1][:10]}, not shown: flow show {r.id} --all]"]
+        if shown:
+            out += ["", "\n\n".join(notes[len(notes) - shown:])]
+        return "\n".join(out + ["", *tail])
+
+    shown = 1 if notes else 0  # the newest note is always printed
+    upto = len(lines)
+    if cut:  # as many lines of the statement as leave room for the rest that is always printed: the newest note, the standing, the links
+        upto = next((k for k in range(len(lines) - 1, 0, -1) if len(build(shown, k)) <= budget), 1)
+    while shown < len(notes) and len(build(shown + 1, upto)) <= budget:
+        shown += 1
+    return build(shown, upto)
 
 
 GRAPH_DEPTH = 2  # the links `flow graph --from ID` follows from ID where --depth is not given
@@ -7140,6 +7252,7 @@ BINDING_READERS = {
     "card.title_max": "`flow idea`, `flow question`, `flow task`, `flow finding`, `flow goal`, `flow direction` and `flow set … title`: the longest a title may be",
     "card.summary_max": "the same mints and `flow set … summary`: the longest a summary may be",
     "card.values": "`flow idea`, `flow question`, `flow task`, `flow set … value` and `flow find --value`: the levels of a card's value, in rising order",
+    "read.budget": "`flow state`, `flow show` and `flow about`: the characters a read prints before it cuts",
     "question.sizes": "`flow question`, `flow task` and `flow set … size`: the sizes a question or a task takes",
     "evidence.offered": "`flow check` and `flow forms`: the forms put to the person where the setup asked which to accept; `flow check` fails one the flow does not know",
     "evidence.statement_words": "`flow check` and the evidence mints: the words a numbered statement's anchor takes",
@@ -7456,6 +7569,9 @@ title_max = 100     # the longest a card's title may be, in characters: it says 
 summary_max = 500   # the longest a card's summary may be: one paragraph that explains it; a mint or a set over it is refused
 values = ["low", "medium", "high"]   # the levels of an idea's, a question's and a task's value, in rising order; a word outside is refused
 
+[read]
+budget = 14000      # the characters a read prints before it cuts: `flow state`, `flow show`, `flow about`; `flow balance` lists a card whose statement is over it
+
 {research}[index]
 recent_findings = 10
 oldest_ideas = 5
@@ -7703,12 +7819,14 @@ SOURCE = Path(__file__).read_text(encoding="utf-8")
 def selftest():
     """The selftest, under the linter's stand-in, which is left off however the run ends."""
     try:
-        return _selftest()
+        with tempfile.TemporaryDirectory() as bodies:  # the file a case's mint takes as its body where the case gives none, outside every tree
+            (Path(bodies) / "mint-body.md").write_text("A body, written first.\n", encoding="utf-8")
+            return _selftest(str(Path(bodies) / "mint-body.md"))
     finally:
         _MDLINT_STANDIN[0] = False
 
 
-def _selftest():
+def _selftest(mint_body):
     failures = []
     _MDLINT_STANDIN[0] = True  # the linter's stand-in, but in the cases that test linting (they say so, and are skipped where markdownlint is not on PATH)
 
@@ -7718,9 +7836,12 @@ def _selftest():
             failures.append(name)
 
     def minted(argv, bare=False):
-        """A mint of an idea, a question, a task or a finding carries a summary of its own, which the kit refuses it without:
-        the cases that plant the lack say `bare`."""
-        return argv + ["--summary", f"an explanation of {argv[1]}"] if argv and argv[0] in NEEDS_SUMMARY and "--summary" not in argv and not bare else argv
+        """A mint of an idea, a question, a task or a finding carries a summary of its own, which the kit refuses it without: the
+        cases that plant the lack say `bare`.  A mint of an idea, a question or a task carries a body too, which it is refused
+        without; the cases that plant that lack call `dispatch` and not this."""
+        if argv and argv[0] in NEEDS_SUMMARY and "--summary" not in argv and not bare:
+            argv = argv + ["--summary", f"an explanation of {argv[1]}"]
+        return argv + ["--body", mint_body] if argv and argv[0] in CARDS and "--body" not in argv else argv
 
     def dispatched(c, argv, **kw):
         """`dispatch` with a mint given the summary it is refused without (`minted`)."""
@@ -9001,7 +9122,7 @@ def _selftest():
             r.path.write_text(render(r.fm, r.body))
 
         WARN = (f"{q4}: its tasks are all closed and it was not read since: answer it, mint a task "
-                f"(`flow task TITLE --summary S --ref {q4}`), park it, or `flow checked {q4}`")
+                f"(`flow task TITLE --summary S --body FILE --ref {q4}`), park it, or `flow checked {q4}`")
         named = lambda: WARN in validate(cfg, load_all(cfg), today)[1]
         in_section = lambda: re.search(rf"## Tasks all closed, not read since\n\n(?:- .*\n)*?- `{q4}` — .*\[1 tasks, all closed\]", cfg.index.read_text(encoding="utf-8"))
         closed_on(today)
@@ -9417,7 +9538,7 @@ def _selftest():
                r.returncode == 0 and card(t1)["owner"] is None and card(t1)["drawn"] is None and "passed from owner to common" in card(t1).body)
         flow_cmd = [sys.executable, __file__, "--root", str(root), "--today", today]
         was_clean = subprocess.run(flow_cmd + ["check"], capture_output=True, text=True).returncode == 0
-        pipe = subprocess.Popen([flow_cmd[0], "-u", *flow_cmd[1:]] + ["idea", "An idea minted with the output closed", "--summary", "s"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        pipe = subprocess.Popen([flow_cmd[0], "-u", *flow_cmd[1:]] + minted(["idea", "An idea minted with the output closed", "--summary", "s"]), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         pipe.stdout.close()  # unbuffered, so the first print meets the closed pipe, as `| head -1` goes
         pipe.wait()
         r = subprocess.run(flow_cmd + ["check"], capture_output=True, text=True)
@@ -9852,8 +9973,8 @@ def _selftest():
                    r.returncode == 2 and "no command 'done'" in r.stderr and "`make T --resolution FILE`" in r.stderr and "idea, question" not in r.stderr)
             words = {w: subprocess.run([sys.executable, __file__, w, "x"], capture_output=True, text=True, cwd=bare) for w in ("capture", "frame", "refine")}
             expect("a command that went is answered with the new way: capture, frame and refine",
-                   all(r.returncode == 2 for r in words.values()) and "`idea TITLE --summary S`" in words["capture"].stderr
-                   and "`question TITLE --summary S`" in words["frame"].stderr and "`task TITLE --summary S --ref Q`" in words["refine"].stderr)
+                   all(r.returncode == 2 for r in words.values()) and "`idea TITLE --summary S --body FILE`" in words["capture"].stderr
+                   and "`question TITLE --summary S --body FILE`" in words["frame"].stderr and "`task TITLE --summary S --body FILE --ref Q`" in words["refine"].stderr)
             r = subprocess.run([sys.executable, __file__, "chekced"], capture_output=True, text=True, cwd=bare)
             expect("a misspelt verb is answered with the nearest names", r.returncode == 2 and "the nearest: checked" in r.stderr)
 
@@ -13976,6 +14097,224 @@ def _selftest():
             expect("markdownlint is on PATH in CI, where the split's lint is tested", False)
         else:
             print("  --  the split's lint not tested: no markdownlint on PATH")
+    # the card's form: a body at the mint, `flow restate`, `flow show` within the budget
+    with tempfile.TemporaryDirectory() as t18:
+        r18 = Path(t18)
+        do_init(r18, build_parser().parse_args(["init"]))
+        toml18 = (r18 / "flow.toml").read_text(encoding="utf-8")
+        c18 = Config(r18)
+        d18 = "2026-09-25"
+        raw18 = lambda argv, c=None, day=d18: dispatch(c or c18, argv, today=day, as_json=True, quiet=True)  # around `minted`: no body is added
+        js18 = lambda argv, c=None, day=d18: dispatched(c or c18, argv, today=day, as_json=True, quiet=True)
+        mk18 = lambda argv, c=None: js18(argv, c)[1]["created"][0]
+        ld18 = lambda c=None: load_all(c or c18)
+        put18 = lambda name, text: [(r18 / name).write_text(text, encoding="utf-8"), str(r18 / name)][1]
+        msg18 = lambda pl: "\n".join(x["msg"] for x in pl["problems"])
+        files18 = lambda: sorted(x.name for x in (r18 / "records").rglob("*.md"))
+        expect("flow init writes [read] budget = 14000 with its comment, Config reads it, and it is 14000 where the section is absent",
+               "\n[read]\nbudget = 14000      # the characters a read prints before it cuts: `flow state`, `flow show`, `flow about`; `flow balance` lists a card whose "
+               "statement is over it\n" in toml18 and c18.read_budget == 14000
+               and Config(r18).read_budget == 14000 and all(Config(r18).read_budget == 14000 for _ in [(r18 / "flow.toml").write_text(
+                   toml18.replace("[read]\nbudget = 14000", "# [read]\n# budget = 14000"), encoding="utf-8")]))
+        (r18 / "flow.toml").write_text(toml18.replace("budget = 14000", "budget = 2000"), encoding="utf-8")
+        c18 = Config(r18)
+        expect("[read] budget sets the bound, and the three --budget flags default to it", c18.read_budget == 2000
+               and all(build_parser().parse_args(argv).budget is None for argv in (["state"], ["about", "idea-0001"], ["show", "idea-0001"])))
+        for bad in ("100", "1999", "-1", "true", '"2000"', "2000.5"):
+            (r18 / "flow.toml").write_text(toml18.replace("budget = 14000", f"budget = {bad}"), encoding="utf-8")
+            try:
+                Config(r18)
+                said18 = ""
+            except Refused as e:
+                said18 = str(e)
+            expect(f"planted: [read] budget = {bad} is refused when flow.toml is read, saying so", "[read] budget" in said18 and "2000 or more" in said18)
+        no_read18 = re.sub(r"\[read\]\nbudget = .*\n\n", "", toml18)
+        (r18 / "flow.toml").write_text("read = 5\n" + no_read18, encoding="utf-8")
+        try:
+            Config(r18)
+            said18 = ""
+        except Refused as e:
+            said18 = str(e)
+        expect("planted: [read] that is no table is refused", "[read] is a table" in said18)
+        (r18 / "flow.toml").write_text(no_read18, encoding="utf-8")
+        expect("flow doctor notes the [read] budget key an older flow.toml lacks, with what reads it", any(
+            n["key"] == "[read] budget" and n["reads"].startswith("`flow state`, `flow show` and `flow about`") for n in doctor_notes(Config(r18))))
+        (r18 / "flow.toml").write_text(toml18.replace("budget = 14000", "budget = 2000"), encoding="utf-8")
+        c18 = Config(r18)
+
+        # a body at the mint: refused for an idea, a question and a task, with no body and with a blank one; a finding, a goal and a direction mint as they did
+        blank18 = put18("blank.md", "  \n\n")
+        stmt18 = put18("stmt.md", "What counts as an answer.\nThe second line.\n")
+        was = files18()
+        for kind in ("idea", "question", "task"):
+            for what, extra in (("no body", []), ("a blank body", ["--body", blank18])):
+                rc, pl = raw18([kind, "A card", "--summary", "What it is", *extra])
+                expect(f"planted: {kind_word(kind)} minted with {what} is refused, in the words that say the body is written first",
+                       rc == 1 and msg18(pl) == f"{kind_word(kind)} is minted with its body, --body FILE or --body - with the text piped in: the body is written first, "
+                       "and the title and the summary are derived from it" and pl["created"] == [])
+        expect("a refused mint of a card writes no file", files18() == was)
+        rc, pl = raw18(["idea", "A card"])
+        expect("planted: a mint with neither a body nor a summary is refused for the body first", rc == 1 and "is minted with its body" in msg18(pl))
+        rc, pl = raw18(["question", "A card", "--body", stmt18])
+        expect("planted: a question with a body and no summary is refused for the summary", rc == 1 and "needs a summary" in msg18(pl))
+        was_stdin = sys.stdin
+        try:
+            sys.stdin = io.StringIO("A thought piped in.\n")
+            rc, pl = raw18(["idea", "Piped", "--summary", "From the standard input", "--body", "-"])
+            piped18 = pl["created"][0] if rc == 0 else None
+            sys.stdin = io.StringIO("\n")
+            rc2, pl2 = raw18(["idea", "Piped blank", "--summary", "From the standard input", "--body", "-"])
+        finally:
+            sys.stdin = was_stdin
+        expect("--body - reads the body from the standard input, and a blank one is refused", piped18 is not None and ld18()[piped18].body == "A thought piped in.\n"
+               and rc2 == 1 and "is minted with its body" in msg18(pl2))
+        rc, pl = raw18(["idea", "Inline", "--summary", "Words", "--body", "words given inline"])
+        expect("planted: inline words are still refused as a file not found", rc == 1 and "body file not found" in msg18(pl))
+        for argv in (["finding", "A finding", "--summary", "What it states", "--evidence", "reference:https://example.org/rate"], ["goal", "A goal"], ["direction", "A direction"]):
+            rc, pl = raw18(argv)
+            expect(f"a {argv[0]} is minted with no body, as it was", rc == 0 and ld18()[pl["created"][0]].body == "")
+        # a part of a plan of `flow split` is held to the same, in the same words with its row's line
+        qs18 = mk18(["question", "What to split", "--body", stmt18])
+        put18("plan18.jsonl", "")
+        raw18(["split", qs18, "--plan", str(r18 / "plan18.jsonl")])
+        rows18 = [json.loads(l) for l in (r18 / "plan18.jsonl").read_text(encoding="utf-8").splitlines()]
+        for row in rows18:
+            if "part" in row:
+                row.update(title=f"Part {row['part']}", summary="What the part asks", body="" if row["part"] == "B" else "It asks.\n")
+            elif "to" in row:
+                row["to"] = ["A"]
+        put18("plan18.jsonl", "".join(json.dumps(x) + "\n" for x in rows18))
+        was = files18()
+        rc, pl = raw18(["split", qs18, "--from", str(r18 / "plan18.jsonl")])
+        expect("planted: a part of a question with no body is refused, naming its line and the part, and nothing is written",
+               rc == 1 and msg18(pl) == "line 3: part B: a question is minted with its body, --body FILE or --body - with the text piped in: the body is written first, "
+               "and the title and the summary are derived from it" and files18() == was)
+
+        # flow restate: the statement replaced, what it read kept in a dated note
+        old18 = put18("old.md", "Old statement, line one.\nLine two.\n")
+        qa = mk18(["question", "A question to restate", "--body", old18])
+        for n, day in enumerate(("2026-09-26", "2026-09-27")):
+            js18(["note", qa, "--body", put18(f"n{n}.md", f"Note {n}.\n")], day=day)
+        new18 = put18("new.md", "The restated statement. It holds two sentences.\n")
+        hist18 = ld18()[qa].body.split("\n\n", 1)[1]
+        rc, pl = js18(["restate", qa, "--body", new18, "--note", "the design round chose B"], day="2026-10-01")
+        q = ld18()[qa]
+        expect("flow restate replaces the statement, reflowed, keeps the notes after it and appends a dated note holding the old statement, the note's words after a semicolon; "
+               "a question's checked moves to the day",
+               rc == 0 and pl["changed"] == [qa] and pl["created"] == []
+               and q.body == "The restated statement.\nIt holds two sentences.\n\n" + hist18.rstrip("\n") + "\n\n2026-10-01 — restated; the design round chose B; it read:\n\n"
+               "Old statement, line one.\nLine two.\n" and q["checked"] == "2026-10-01")
+        qn = mk18(["question", "A question with no statement", "--body", put18("only.md", "2026-09-01 — a note written first.\n")])
+        rc, pl = js18(["restate", qn, "--body", new18], day="2026-10-02")
+        expect("a card with no statement is restated, the note saying so and holding no old text",
+               rc == 0 and ld18()[qn].body == "The restated statement.\nIt holds two sentences.\n\n2026-09-01 — a note written first.\n\n2026-10-02 — restated; it had no statement\n")
+        rc, pl = js18(["restate", qa, "--body", old18], day="2026-10-03")
+        expect("a card restated again keeps the first restate's note and adds another, the day by day history in order",
+               rc == 0 and ld18()[qa].body.count(" — restated; ") == 2 and ld18()[qa].body.rstrip("\n").endswith(
+                   "2026-10-03 — restated; it read:\n\nThe restated statement.\nIt holds two sentences."))
+        gi = mk18(["idea", "An idea to restate", "--body", old18])
+        rc, pl = js18(["restate", gi, "--body", new18], day="2026-10-04")
+        expect("an idea is restated, and a restate is no read: it has no checked date", rc == 0 and "checked" not in ld18()[gi].fm and ld18()[gi].body.startswith("The restated"))
+        fi = mk18(["finding", "A finding to restate", "--summary", "What it states", "--evidence", "reference:https://example.org/rate", "--body", old18])
+        js18(["crosscheck", fi, "--by", "a fresh reader", "--body", put18("cc.md", "Opened it.\n")])
+        cc18 = ld18()[fi]["crosscheck"]
+        rc, pl = js18(["restate", fi, "--body", new18], day="2026-10-05")
+        expect("a standing finding is restated and its crosscheck stays, the claim being its title, its summary and its evidence",
+               rc == 0 and ld18()[fi]["crosscheck"] == cc18 and ld18()[fi].body.startswith("The restated") and ld18()[fi]["state"] == "standing")
+        gd = mk18(["goal", "A goal to restate", "--body", old18])
+        rc, pl = js18(["restate", gd, "--body", new18], day="2026-10-06")
+        expect("an open goal is restated", rc == 0 and ld18()[gd].body.startswith("The restated") and " — restated; it read:" in ld18()[gd].body)
+        for what, argv, why in (
+                ("an empty file", ["restate", qa, "--body", blank18], "is empty: a statement needs words"),
+                ("a text with a line that opens as a dated note", ["restate", qa, "--body", put18("dated.md", "Fine.\n2026-10-07 — a note.\n")], "line 2 opens as a dated note: a statement holds none"),
+                ("a text equal to the statement", ["restate", qa, "--body", old18], "nothing to change: the statement reads so already"),
+                ("a note of nothing", ["restate", qa, "--body", new18, "--note", "  "], "--note is the reason in words, on one line"),
+                ("a note of two lines", ["restate", qa, "--body", new18, "--note", "one\ntwo"], "--note is the reason in words, on one line"),
+                ("a missing file", ["restate", qa, "--body", "missing.md"], "body file not found")):
+            was = {x: x.read_text(encoding="utf-8") for x in (r18 / "records").rglob("*.md")}
+            rc, pl = js18(argv)
+            expect(f"planted: restate with {what} is refused, saying `{why[:60]}`, and no record is written",
+                   rc == 1 and why in msg18(pl) and was == {x: x.read_text(encoding="utf-8") for x in (r18 / "records").rglob("*.md")})
+        js18(["remove", gi, "--reason", "only for the refusal"])
+        was = {x: x.read_text(encoding="utf-8") for x in (r18 / "records").rglob("*.md")}
+        rc, pl = js18(["restate", gi, "--body", old18])
+        expect("planted: a closed record is not restated, its statement being its history", rc == 1 and msg18(pl) == f"{gi} is removed: a closed record's statement is its history"
+               and was == {x: x.read_text(encoding="utf-8") for x in (r18 / "records").rglob("*.md")})
+        rc, pl = js18(["restate", "idea-0099", "--body", old18])
+        expect("planted: restate of a record that does not exist is refused", rc == 1 and "does not exist" in msg18(pl))
+        expect("the check is clean after the restates", js18(["check"], day="2026-10-10")[1]["problems"] == [])
+        # a dated note is told by the day, a dash and a space: a line that opens with a day and words is the statement's own, here and in every reader of the notes
+        qd18 = mk18(["question", "A question whose statement opens a line with a day", "--body", put18("dline.md", "The deadline is set.\n2026-03-02 is the deadline for it.\n")])
+        rc, pl = js18(["restate", qd18, "--body", put18("dline2.md", "Moved.\n2026-04-01 is the new deadline.\n")], day="2026-10-11")
+        body18 = ld18()[qd18].body
+        expect("a line that opens with a day and no dash is part of a statement: restate takes it, the note holds the old statement whole, and no reader tells a note there",
+               rc == 0 and statement_of(body18)[0] == "Moved.\n2026-04-01 is the new deadline." and len(dated_notes(body18)) == 1
+               and "\n2026-03-02 is the deadline for it." in dated_notes(body18)[0] and "2026-04-01 is the new deadline." in text_of(c18, ["show", qd18], day=d18))
+        # a card that exists with no body at all is no failure of the check, no thing for the doctor, and takes a restate
+        bare18 = mk18(["idea", "An idea written before the body was required", "--body", stmt18])
+        r18b = ld18()[bare18]
+        r18b.path.write_text(render(r18b.fm, ""), encoding="utf-8")
+        rc, pl = js18(["check"], day="2026-10-12")
+        rc2, pl2 = js18(["doctor"], day="2026-10-12")
+        expect("a card with no body is not failed by the check, and the doctor names nothing of it", rc == 0 and pl["problems"] == [] and not any(bare18 in json.dumps(x) for x in (pl2.get("mechanical"), pl2.get("problems"))))
+        rc, pl = js18(["restate", bare18, "--body", new18], day="2026-10-12")
+        expect("a card with no body is restated, the note saying it had no statement", rc == 0 and ld18()[bare18].body == "The restated statement.\nIt holds two sentences.\n\n2026-10-12 — restated; it had no statement\n")
+
+        # flow show within the budget: the statement, the history as far as it fits, the links whole
+        days18 = [f"2026-06-{n:02d}" for n in range(1, 31)]
+        body30 = "What counts as an answer.\nThe second line.\n\n" + "\n\n".join(
+            f"{d} — note:\n\nNote #{n:02d} " + "word " * 40 for n, d in enumerate(days18, 1))
+        q30 = mk18(["question", "A question that gathered notes", "--body", put18("q30.md", body30 + "\n"), "--ref", qa])
+        js18(["note", q30, "--body", put18("last.md", "Note #31 the newest.\n")], day="2026-07-01")
+        days18.append("2026-07-01")
+        whole18 = text_of(c18, ["show", q30, "--all"], day=d18)
+        cut18 = text_of(c18, ["show", q30], day=d18)
+        shown18 = re.findall(r"^\d{4}-\d{2}-\d{2} — note:", cut18, re.M)
+        gone = re.search(r"^\[(\d+) earlier note\(s\), (\d{4}-\d{2}-\d{2}) to (\d{4}-\d{2}-\d{2}), not shown: flow show " + q30 + r" --all\]$", cut18, re.M)
+        expect("flow show of a card whose notes pass the budget prints the statement, one line for the earlier notes with their count and days, the newest notes and the links",
+               len(whole18) > 2000 and len(cut18) <= 2000 and gone is not None and int(gone.group(1)) + len(shown18) == 31 and 0 < len(shown18) < 31
+               and gone.group(2) == "2026-06-01" and gone.group(3) == days18[int(gone.group(1)) - 1] and "Note #31 the newest." in cut18 and "#01 " not in cut18
+               and "\nWhat counts as an answer.\nThe second line.\n" in cut18 and cut18.startswith(f"records/questions/{q30}-") and "standing: ready (in the common deck)" in cut18
+               and f"  references: {qa} — A question to restate" in cut18 and cut18.index("What counts") < cut18.index(gone.group(0)) < cut18.index("Note #31") < cut18.index("links:"))
+        expect("flow show --all prints the whole file, every note and no bracketed line, and --budget takes another bound",
+               all(f"Note #{n:02d} " in whole18 for n in range(1, 31)) and "earlier note(s)" not in whole18 and whole18.index("Note #01") < whole18.index("Note #31")
+               and len(text_of(c18, ["show", q30, "--budget", "6000"], day=d18)) > len(cut18) and text_of(c18, ["show", q30, "--budget", "100000"], day=d18) == whole18)
+        tiny18 = text_of(c18, ["show", q30, "--budget", "50"], day=d18)
+        expect("under a budget nothing fits the newest note is still printed, and the statement and the links stay",
+               "Note #31 the newest." in tiny18 and "30 earlier note(s), 2026-06-01 to 2026-06-30" in tiny18 and "links:" in tiny18 and "The second line." in tiny18)
+        rc, pl = js18(["show", q30])
+        expect("flow show --json is whole whatever the budget: the body with every note", rc == 0 and pl["body"] == ld18()[q30].body and pl["body"].count(" — note:") == 31
+               and pl["links"]["references"][0]["id"] == qa)
+        for argv, why in ((["show", q30, "--all", "--budget", "500"], "--all prints the whole file: it takes no --budget"), (["show", q30, "--budget", "0"], "--budget 0: the characters printed, 1 or more")):
+            rc, pl = js18(argv)
+            expect(f"planted: flow {' '.join(argv[2:])} is refused", rc == 1 and why in msg18(pl))
+        small18 = text_of(c18, ["show", qn], day=d18)
+        expect("a card whose whole print fits the budget is printed as it is, with no bracketed line", "[" not in small18.split("---\n", 2)[2] and small18 == text_of(c18, ["show", qn, "--all"], day=d18))
+        # a statement over the budget is cut at a line's end
+        long18 = "".join(f"Line {n:02d} of a statement that is set out at some length.\n" for n in range(1, 61))
+        qs = mk18(["question", "A question with a long statement", "--body", put18("long.md", long18 + "".join(f"\n2026-06-0{n} — note:\n\n{w} note, " + "set out at some length, " * 8 + "to take room.\n" for n, w in ((1, "First"), (2, "Second"), (3, "Third"))))])
+        cut = text_of(c18, ["show", qs], day=d18)
+        more = re.search(r"^\[the statement goes on, (\d+) more character\(s\): flow show " + qs + r" --all\]$", cut, re.M)
+        lines18 = long18.rstrip("\n").split("\n")
+        k = sum(1 for l in cut.split("\n") if l.startswith("Line ") and " of a statement" in l)
+        expect("a statement that alone is over the budget is cut at a line's end, the characters left counted, and the newest note is printed after it",
+               more is not None and 0 < k < 60 and int(more.group(1)) == len(long18.rstrip("\n")) - len("\n".join(lines18[:k]))
+               and f"Line {k:02d} of" in cut and f"Line {k + 1:02d} of" not in cut and "Third note," in cut and "First note," not in cut and "2 earlier note(s), 2026-06-01 to 2026-06-02" in cut and len(cut) <= 2000
+               and cut.index(more.group(0)) < cut.index("Third note,") and "Line 60 of" in text_of(c18, ["show", qs, "--all"], day=d18))
+        # back-references: whole where twenty or fewer, one line a field beyond
+        for count, name in ((20, "twenty"), (21, "twenty-one")):
+            hub = mk18(["question", f"A question named by {name}", "--body", stmt18])
+            for n in range(count):
+                mk18(["idea", f"Referrer {n:02d} of the card, whose title runs on to fill the line at some length", "--ref", hub])
+            cut = text_of(c18, ["show", hub, "--budget", "2000"], day=d18)
+            whole = text_of(c18, ["show", hub, "--all"], day=d18)
+            if count == 20:
+                expect("a card with twenty referrers over the budget lists them all, one a line",
+                       len(whole) > 2000 and cut.count("\n  references ← ") == 20 and "record(s): flow find --refers" not in cut)
+            else:
+                expect("a card with twenty-one referrers over the budget has one line a field in place of the list, `flow find --refers` named; --all lists them",
+                       len(whole) > 2000 and f"\n  references ← 21 record(s): flow find --refers {hub}\n" in cut + "\n" and "Referrer 00" not in cut
+                       and whole.count("Referrer ") == 21 and "record(s): flow find --refers" not in whole)
     staged_selftest(expect)
     _MDLINT_STANDIN[0] = False
     print(f"flow selftest: markdownlint started {_MDLINT_STATS[0]} time(s), {_MDLINT_STATS[1]:.1f} s spent in it")
@@ -14014,7 +14353,7 @@ def build_parser():
         p.add_argument("--ref", action="append", metavar="ID", help="a record it references, in any state; repeatable")
         p.add_argument("--tag", action="append", help="repeatable")
         p.add_argument("--source", help="where it came from, in words, a URL or a repository path of the tree")
-        p.add_argument("--body", metavar="FILE", help=BODY_HELP)
+        p.add_argument("--body", metavar="FILE", help=BODY_HELP + (", required: the body is written first, and the title and the summary are derived from it" if kind in CARDS else ""))
         return p
     for_help = "the owner whose deck it lands in, `common` or none for the common deck"
     value_help = "how much the card is worth, one of `[card] values` in flow.toml (low, medium, high where unset); never required, judged later by `flow set ID value V`"
@@ -14110,6 +14449,10 @@ def build_parser():
     p.add_argument("changes", nargs=argparse.REMAINDER, metavar="+T|-T", help="each +T adds a tag and -T removes one, the others kept")
     p = sp.add_parser("note", help="a file's text appended to a record's body under today's date"); p.add_argument("id")
     p.add_argument("--body", required=True, metavar="FILE", help="a file, or `-` for the standard input, whose text is appended, set apart under the date")
+    p = sp.add_parser("restate", help="a live record's statement, the body before its first dated note, replaced by a file's text, what it read kept in a dated note")
+    p.add_argument("id")
+    p.add_argument("--body", required=True, metavar="FILE", help="a file, or `-` for the standard input, whose text is the new statement: it holds no line that opens as a dated note")
+    p.add_argument("--note", metavar="WHY", help="why it is restated, one line, in the dated note after `restated;`")
     p = sp.add_parser("crosscheck", help="who read a standing finding beyond the session that minted it, and the day, with a dated note of what was opened")
     p.add_argument("finding", nargs="?")
     p.add_argument("--by", metavar="WHO", help="who read it: the reader, in words on one line; required with FINDING")
@@ -14148,12 +14491,14 @@ def build_parser():
     p = sp.add_parser("table", help="the table as it lies: each owner's hand and deck, the common deck, the two piles")
     p.add_argument("--top", type=int, default=5, help="the cards a deck shows, from its top (five where not given)")
     p = sp.add_parser("show"); p.add_argument("id")
+    p.add_argument("--all", action="store_true", help="the whole file, every dated note, whatever the budget")
+    p.add_argument("--budget", type=int, metavar="N", help="the characters printed before the older notes are cut (`[read] budget` where not given, 14000 where that is unset); under --json the record is always whole")
     p = sp.add_parser("graph"); p.add_argument("--from", dest="frm", metavar="ID"); p.add_argument("--dot", action="store_true")
     p.add_argument("--depth", type=int, metavar="N", help="with --from: the records within N links of ID, either direction (2 where not given); 0 the whole connected part")
     p = sp.add_parser("index"); p.add_argument("--check", action="store_true"); p.add_argument("--print", action="store_true", dest="print_")
     p = sp.add_parser("check")
     p.add_argument("--staged", action="store_true", help="check what a commit will hold, the git index, not the working tree (the commit hook's entry)")
-    p = sp.add_parser("state"); p.add_argument("--from", dest="frm", type=int, default=0); p.add_argument("--budget", type=int, default=14000)
+    p = sp.add_parser("state"); p.add_argument("--from", dest="frm", type=int, default=0); p.add_argument("--budget", type=int, help="the characters printed (`[read] budget` where not given, 14000 where that is unset)")
     p.add_argument("--check", action="store_true", help="what a machine can see of a freeze; exit 1 on a failure, "
                                                          "2 where a part could not be decided")
     p = sp.add_parser("log"); lp = p.add_subparsers(dest="log_cmd", required=True, metavar="{add,archive}")
@@ -14186,7 +14531,7 @@ def build_parser():
     p = sp.add_parser("about", help="what the records hold on a subject: the given records and those within --depth links, in sections")
     p.add_argument("ids", nargs="+", metavar="ID", help="a record of any kind")
     p.add_argument("--depth", type=int, default=ABOUT_DEPTH, metavar="N", help=f"the links followed from the given records, either direction ({ABOUT_DEPTH} where not given)")
-    p.add_argument("--budget", type=int, default=14000, metavar="N", help="the characters printed (14000 where not given); the records cut are counted in the closing line")
+    p.add_argument("--budget", type=int, metavar="N", help="the characters printed (`[read] budget` where not given, 14000 where that is unset); the records cut are counted in the closing line")
     p = sp.add_parser("parts", help="the parts of the documents compiled from the records, by the labels naming their records, and those that must carry one and do not")
     p.add_argument("paths", nargs="*", metavar="PATH", help="the documents to read, each one of [documents] globs' files; all of them where none is given")
     p.add_argument("--missing", action="store_true", help="only the parts that must name a finding and carry no label")
@@ -14212,7 +14557,7 @@ TRANSITIONS = {"idea": cmd_idea, "question": cmd_question, "task": cmd_task, "fi
                "consume": cmd_consume, "remove": cmd_remove, "reach": cmd_reach, "giveup": cmd_giveup, "drop": cmd_drop,
                "park": cmd_park, "unpark": cmd_unpark, "block": cmd_block, "unblock": cmd_unblock,
                "rank": cmd_rank, "checked": cmd_checked, "set": cmd_set, "ref": cmd_ref, "serves": cmd_serves,
-               "tag": cmd_tag, "note": cmd_note, "evidence": cmd_evidence, "crosscheck": cmd_crosscheck, "split": cmd_split}
+               "tag": cmd_tag, "note": cmd_note, "restate": cmd_restate, "evidence": cmd_evidence, "crosscheck": cmd_crosscheck, "split": cmd_split}
 # What a transition's notice reads of a record: a change of any of it is a change the records referring to it may follow.
 NOTICED = ("state", "parked", "blocked_by")
 
@@ -14565,7 +14910,9 @@ def staged_selftest(expect):
         scratch.mkdir()
         gitc = ["git", "-c", "user.name=flow", "-c", "user.email=flow@selftest", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"]
         g = lambda *argv: subprocess.run(gitc + list(argv), cwd=repo, capture_output=True, text=True)
-        f = lambda *argv: subprocess.run([sys.executable, __file__, *argv], cwd=repo, capture_output=True, text=True, env=dict(os.environ, TMPDIR=str(scratch)))
+        body = Path(tmp).resolve() / "mint-body.md"  # a mint of a card is refused without one, and it is no file of the repository
+        body.write_text("A body, written first.\n", encoding="utf-8")
+        f = lambda *argv: subprocess.run([sys.executable, __file__, *argv, *(["--body", str(body)] if argv[0] in CARDS else [])], cwd=repo, capture_output=True, text=True, env=dict(os.environ, TMPDIR=str(scratch)))
         g("init", "-q")
         f("init")
         for title in ("first", "second"):
@@ -14950,7 +15297,11 @@ def _dispatch(cfg, a, today, as_json, quiet):
             out["links"] = {f: refs(recs, ids) for f, ids in links(r, recs).items()}
             out["backlinks"] = {f: refs(recs, ids) for f, ids in backlinks(recs, r.id).items()}
             out["stated_in"] = [{k: p[k] for k in ("path", "line", "text")} for p in stated_in(cfg, r)]
-            emit(show_text(cfg, recs, r, today))
+            if a.all and a.budget is not None:
+                raise Refused("--all prints the whole file: it takes no --budget")
+            if a.budget is not None and a.budget < 1:
+                raise Refused(f"--budget {a.budget}: the characters printed, 1 or more")
+            emit(show_text(cfg, recs, r, today, None if a.all else cfg.read_budget if a.budget is None else a.budget))
         elif a.cmd == "state" and a.check:
             problems, checked, undecided = close_check(cfg, recs, today)
             out["problems"], out["checked"], out["undecided"] = problems, checked, undecided
@@ -15042,7 +15393,7 @@ def _dispatch(cfg, a, today, as_json, quiet):
             if hand or (mech and not a.fix):
                 out["ok"] = False
         elif a.cmd == "state":
-            lines, more = state_lines(cfg, a.frm, a.budget, recs, today)
+            lines, more = state_lines(cfg, a.frm, cfg.read_budget if a.budget is None else a.budget, recs, today)
             behind = kit_behind(cfg) if not a.frm else None
             out["kit_behind"] = behind
             out["parameters"] = parameters(cfg) if not a.frm else None
@@ -15114,6 +15465,8 @@ def _dispatch(cfg, a, today, as_json, quiet):
                 if moved:
                     emit(f"re-ranked only: {', '.join(moved)}")
         elif a.cmd == "about":
+            if a.budget is None:
+                a.budget = cfg.read_budget
             lines, keys = cmd_about(cfg, recs, a, today)
             out.update(keys)
             if not quiet and not as_json:
@@ -15234,9 +15587,9 @@ def _dispatch(cfg, a, today, as_json, quiet):
 USUAL_WORDS = {
     **dict.fromkeys(("done", "close", "finish", "complete"), "a task closes with `make T --resolution FILE` (or `abort T --reason R`), "
                     "a question with the finding that settles it, `answer Q --by F` or `finding TITLE --summary S --evidence FORM:TARGET… --answers Q`"),
-    "capture": "an idea is minted by `idea TITLE --summary S`",
-    "frame": "a question is minted by `question TITLE --summary S`, `--ref ID` for an idea, a finding or a question it comes from; `consume IDEA` closes an idea once it is fully processed",
-    "refine": "a question's tasks are minted by `task TITLE --summary S --ref Q`, a sub-question by `question TITLE --summary S --ref Q`",
+    "capture": "an idea is minted by `idea TITLE --summary S --body FILE`",
+    "frame": "a question is minted by `question TITLE --summary S --body FILE`, `--ref ID` for an idea, a finding or a question it comes from; `consume IDEA` closes an idea once it is fully processed",
+    "refine": "a question's tasks are minted by `task TITLE --summary S --body FILE --ref Q`, a sub-question by `question TITLE --summary S --body FILE --ref Q`",
     "kill": "`remove ID --reason R` for an idea, an open question or a task never started; `abort T --reason R` for a started task",
     **dict.fromkeys(("out", "release", "putback"), "`return ID --note N` puts a held card back into its deck, `pass ID --to O --note N` moves a card to another deck"),
     **dict.fromkeys(("start", "take", "claim"), "`draw ID --owner O`"),

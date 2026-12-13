@@ -4,13 +4,13 @@ This file holds the mints, how a title and a summary are written, and how a valu
 
 ## The mints
 
-Only the mints mint, one per kind, each the kind's name; every one takes the title as its one positional, `--summary "…"` (an idea, a question, a task and a finding are refused without one, a goal and a direction may have none), `--ref ID` (repeatable), `--tag T` (repeatable), `--source S` and `--body FILE`, and a mint of a card (an idea, a question, a task) `--value V` and `--for OWNER`, which puts the new card in that owner's deck and the common deck without it.
+Only the mints mint, one per kind, each the kind's name; every one takes the title as its one positional, `--summary "…"` (an idea, a question, a task and a finding are refused without one, a goal and a direction may have none), `--ref ID` (repeatable), `--tag T` (repeatable), `--source S` and `--body FILE` (required for an idea, a question and a task, `-` reading it from the standard input), and a mint of a card (an idea, a question, a task) `--value V` and `--for OWNER`, which puts the new card in that owner's deck and the common deck without it.
 
 | Mint | The kind's own flags |
 | --- | --- |
-| `flow idea "…" --summary "…"` | `--value`; `--for OWNER` |
-| `flow question "…" --summary "…"` | `--serves ID` (repeatable): an open goal or direction; `--size`; `--value`; `--for OWNER` |
-| `flow task "…" --summary "…"` | `--size`, `--value`, `--due YYYY-MM-DD`, `--after "…"`, `--for OWNER` |
+| `flow idea "…" --summary "…" --body FILE` | `--value`; `--for OWNER` |
+| `flow question "…" --summary "…" --body FILE` | `--serves ID` (repeatable): an open goal or direction; `--size`; `--value`; `--for OWNER` |
+| `flow task "…" --summary "…" --body FILE` | `--size`, `--value`, `--due YYYY-MM-DD`, `--after "…"`, `--for OWNER` |
 | `flow finding "…" --summary "…"` | `--evidence FORM:TARGET…` (one or more, repeatable, required unless `--compose` is given); `--compose ID ID…`, a composite of two standing findings or more (below, "A composite finding" (`evidence.md`)); `--answers Q`, the open question it settles, which closes answered; `--exception NOTE`, a person's direction, below in "Evidence and trust" (`evidence.md`); `--value` |
 | `flow goal "…"` | none |
 | `flow direction "…"` | none |
@@ -19,7 +19,7 @@ A title over `[card] title_max` characters (100 where unset) and a summary over 
 `--value` is one of `[card] values`, `low`, `medium` and `high` in rising order where `flow.toml` binds none, and never required: a card minted without it is not judged and carries `value: null`; a word outside the list is refused, the refusal naming the list; a finding takes it as a card does, and one minted without it has no `value` key and reads as not judged.
 A question is minted with its `checked` date at today; a finding it comes from, or a wrong question it re-states, is a `--ref`, and a document it is framed from, an ADR or a report, is its `--source PATH`.
 A source with a path's shape (no space, a `/` or an extension) is held to the tree; one in words takes a space.
-The words that went before this model are answered with the new way: `capture` is `flow idea`, `frame` is `flow question "…" --summary "…" --ref IDEA` and `flow consume IDEA` once the idea is fully processed, and refining a question, the act of minting its first tasks, is `flow task "…" --summary "…" --ref Q` for each, `flow question "…" --summary "…" --ref Q` for a sub-question.
+The words that went before this model are answered with the new way: `capture` is `flow idea`, `frame` is `flow question "…" --summary "…" --body FILE --ref IDEA` and `flow consume IDEA` once the idea is fully processed, and refining a question, the act of minting its first tasks, is `flow task "…" --summary "…" --body FILE --ref Q` for each, `flow question "…" --summary "…" --body FILE --ref Q` for a sub-question.
 
 A minted task gets no rank by itself, whatever it references: ranks are written only by `flow rank`.
 A task minted for work now is drawn with `flow draw ID` and ranked at the next ranking, the refill never drawing an unranked card; `flow ref T +Q` after the mint ranks nothing either.
@@ -38,7 +38,7 @@ An idea's size is its independence, not its length: two thoughts that can be fra
 
 A task is work that is big, or that must outlive the turn: a later session or the other hand needs to know it is underway or done, or its result has to be linked; either test is enough, applied with judgment rather than a limit.
 Work that passes neither is done in the turn and named in the log entry, and an operation on a card is never a task.
-An operation that finds a big piece of work recommends a task and does not do it: `flow task "…" --summary "…" --ref ID` mints it, its body saying what was being attempted and what done means.
+An operation that finds a big piece of work recommends a task and does not do it: `flow task "…" --summary "…" --body FILE --ref ID` mints it, its body saying what was being attempted and what done means.
 Independent pieces of work are not bundled into one task, and a task whose done cannot be stated at once is split; `size` is an estimate for ordering.
 A task may carry a due date (`--due YYYY-MM-DD`, `flow set T due DATE|none`), which never moves a rank: the index lists the open tasks that have one under `Due`, soonest first, `flow state` prints that list first, within `[index] due_within` days where `flow.toml` binds it (the index keeps the whole list, since it never reads the day), and names a date that has passed, and `flow check` warns on one, never fails; a not-before date is a block on the date written alone (`flow block T --on 2026-12-01 --reason "…"`), which holds until that day.
 A due date is a day of the calendar: `--due 2026-13-01` is refused.
@@ -51,6 +51,7 @@ The park owns the tag: `flow unpark` removes it and says so in one line of its o
 ## Writing a title and a summary
 
 A record has two fields for what it is, each written for a reader who has no other record open, the person looking at a card on a list and the agent reading one before it opens the file: the title says what the card is, and the summary explains it.
+Both are derived from the body, which is written first: an idea's body holds the thought, in the person's words where it came from them, a question's what counts as an answer, a task's what done means.
 The agent writes both at the mint and changes either with `flow set` when the person says so or the work shows the card was misread.
 
 The limits are the project's, and `flow state` prints them in its first line: a session reads them there before its first mint, and a refusal for length is for a session that did not.

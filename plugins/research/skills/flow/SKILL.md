@@ -94,12 +94,13 @@ Every card minted on the way goes to a deck and not to the hand, a task a questi
 A question may be answered with no task at all.
 A task it spawns may be a side story, off the list (`flow rank T --clear`); it blocks the question (`flow block Q --on T`) only where the question cannot move without it.
 A design round on a question is the held question itself: its record is a dated note on the question (`flow note Q --body FILE`), its discarded options one line each inside it, and no design task is minted for the round; the round mints tasks where a piece of the work is too big.
+Where a round changes what a card asks or where it stands, the session restates it in the same turn (`flow restate`), so the next reader meets the present state before the history.
 A round on no question, on tooling or a process, is a task tagged `design`, its record the resolution.
 A decision of the person's with many tasks behind it is its design task and the tasks that reference it, the decision written where the project keeps its rules and in the log, and a goal only where the person commits to the outcome as one; no question is minted to group them.
 Where the agent needs the person's answer it asks, with its question tool where it has one, in the turn it meets the decision.
 Before it asks, or puts a decision to the person's deck, it applies the `method` skill's test under "Working with the owner": a choice a test settles is the agent's, run, decided and recorded, and what is correct is never put to the person as a choice.
 If the person answers, the work goes on, the answer written into the card's body (`flow note`) and the log entry.
-A decision still open at the turn's end, the person having postponed it or the turn having ended first, becomes a task in the person's deck whose title names the decision, `flow task "…" --summary "…" --for OWNER`, and the card that waits is blocked on it, `flow block ID --on TASK --reason "…"`, which returns it to its deck if it was held.
+A decision still open at the turn's end, the person having postponed it or the turn having ended first, becomes a task in the person's deck whose title names the decision, `flow task "…" --summary "…" --body FILE --for OWNER`, and the card that waits is blocked on it, `flow block ID --on TASK --reason "…"`, which returns it to its deck if it was held.
 The log's State paragraph names that task and never carries the decision as prose alone; the task is drawn into the person's hand at their word, and made with the answer as its resolution.
 The answer is sorted by what it is, in the same turn.
 A standing rule of the project goes into the project's instructions file, where its rules live.
@@ -125,7 +126,7 @@ A thought not yet formed is an idea, the early stage of anything: it may become 
 An idea is held to no one thing; a card is better small, so an idea that holds several things is split where that makes sense.
 A fresh project starts from the idea of the project, which, as it is worked, may grow into a goal, a direction and other cards, as "The mints" (`references/mints.md`) says: where the person names no other kind, the agent starts from an idea, and the next `whatsnext` ranks and draws it and the session works it from the hand.
 Elsewhere, where they name no kind and the agent is not sure, it proposes the kind in one question and mints on the answer.
-The agent writes the body from the dialog, keeping the person's words and adding context where it is needed, and the title and the summary as "Writing a title and a summary" (`references/mints.md`) says; the source says the record came from the person, and the day, `--source "the person, 2026-03-02"`.
+The agent writes the body first, from the dialog, keeping the person's words and adding context where it is needed, then derives the title and the summary from it as "Writing a title and a summary" (`references/mints.md`) says, and mints with `--body`, which a mint of an idea, a question or a task is refused without; the source says the record came from the person, and the day, `--source "the person, 2026-03-02"`.
 The card is minted into a deck, and is drawn, `flow draw ID --owner agent`, only where the person's message asks for work on it now, as any card is.
 An idea is then worked as "The mints" (`references/mints.md`) says: what it produces names it with `--ref`, and `flow consume IDEA` closes it once it is folded.
 An idea that became a decision of the project's and produced no card is removed, `flow remove IDEA --reason R`, with that as its reason, the decision written where the project keeps its rules and in the log.
@@ -148,6 +149,7 @@ The `whatsnext` skill reviews the agent's hand, reads the inbox, proposes what t
 
 Transitions go through `flow`.
 A body is edited freely, by hand or with `flow note ID --body FILE`, which appends the file's text under today's date and needs no file name.
+A body is a statement and a history: the statement, the text before the first dated note, says what the card is, what counts as its answer or as done, and where it stands now, and it is kept current with `flow restate ID --body FILE` (`--note "why"` adds the reason), which files what it read as a dated note; the dated notes are the history, which `flow show` prints as far as the project's budget, `[read] budget`, allows (`flow show ID --budget N` takes another bound) and `flow show ID --all` prints whole.
 Every field of the front matter is written by its command — `flow set`, `flow tag`, `flow ref`, `flow serves` and the transitions — and `tags` alone also by hand.
 The one record written by hand is one imported from before the flow: its whole file, with `origin: legacy`, which lets an answered question name no finding; no transition writes that value.
 A body is one sentence per line, and a write that adds a markdownlint violation is reverted where markdownlint is on PATH (with the project's configuration where `flow.toml` binds one or the root keeps one, else a built-in one under which a record's `title:` is the document's title).
@@ -196,7 +198,7 @@ Each is read with the agent's file tool at this skill's own path (`${CLAUDE_PLUG
 | The work | The commands | Read first |
 | --- | --- | --- |
 | reading | `flow state`, `flow find`, `flow show`, `flow about`, `flow table`, `flow graph`, `flow tags`, `flow directions`, `flow artifacts`, `flow parts`, `flow forms` (its `--offered` writes `[evidence] offered`, `references/fields.md`), and `flow pages`, which the dashboard asks and a session does not run | nothing; `references/fields.md` for a view's options |
-| a note, the log, the checks | `flow note`, `flow log add`, `flow touched`, `flow state --check`, `flow check`, `flow index` | nothing; "The log entry" above |
+| a note, the log, the checks | `flow note`, `flow restate`, `flow log add`, `flow touched`, `flow state --check`, `flow check`, `flow index` | nothing; "The log entry" above |
 | minting a card or a finding | `flow idea`, `flow question`, `flow task`, `flow finding`, `flow goal`, `flow direction` | `references/mints.md`, since a title, a summary and a value are judged by its rules and a refused mint costs a round; `references/evidence.md` before a finding |
 | the hand and the list | `flow draw`, `flow return`, `flow pass`, `flow rank`, `flow park`, `flow unpark`, `flow block`, `flow unblock`, `flow checked` | nothing; `references/fields.md` for what a block's item may be |
 | closing | `flow make`, `flow abort`, `flow remove`, `flow consume`, `flow answer`, `flow wrong`, `flow impossible`, `flow reopen`, `flow reach`, `flow giveup`, `flow drop` | `references/closings.md`, since each closing has its own conditions and the wrong one is refused |

@@ -75,10 +75,10 @@ A plugin installed before Claude Code starts needs none, as above, and between `
 ```sh
 flow init --log WORKLOG.md     # flow.toml, records/{ideas,tasks,questions,findings,goals,directions,archive} with records/INDEX.md, INBOX.md, a first log entry
 library init --kept --scan records --scan WORKLOG.md --documents "papers/*.md"
-flow idea "A might imply B" --source "a talk" --summary "A hunch from a talk that every A has the property B, which nobody has tried on a small case."
+printf 'A hunch from a talk: every A has the property B.\nNobody has tried it on a small case.\n' | flow idea "A might imply B" --source "a talk" --body - --summary "A hunch from a talk that every A has the property B, which nobody has tried on a small case."
 printf 'A finite counterexample answers it, or a proof.\n' | flow question "Does A imply B?" --ref idea-0001 --body - --summary "Whether every A has the property B, asked to decide if the hunch from the talk is worth a proof."
-flow task "prove the lemma" --ref question-0001 --tag research --summary "Prove the lemma that carries the step from A to B, so that the question can be answered by a proof."
-flow task "design the route" --ref question-0001 --tag research --summary "Choose between a direct proof of the lemma and a search for a counterexample, before either is started."
+printf 'The lemma is proved in full, and the proof is read through once.\n' | flow task "prove the lemma" --ref question-0001 --tag research --body - --summary "Prove the lemma that carries the step from A to B, so that the question can be answered by a proof."
+printf 'A route is chosen, with the reason for it written down.\n' | flow task "design the route" --ref question-0001 --tag research --body - --summary "Choose between a direct proof of the lemma and a search for a counterexample, before either is started."
 flow check
 flow state
 ```
@@ -129,10 +129,13 @@ created: '2026-10-23'
 tags:
 - research
 ---
+
+The lemma is proved in full, and the proof is read through once.
 ```
 
 The front matter is what the tool owns: `state`, `owner`, `drawn`, `started`, `parked`, `blocked_by`, `closed` and the rest move only through a transition (`flow draw task-0001 --owner agent`, `flow make task-0001 --resolution notes.md`), `references` through `--ref` at the mint and `flow ref` after it, `value`, how much the task is worth, at the mint or with `flow set`, and `due` and `after`, a due date and what follows the task's completion, are set at the mint or with `flow set`.
 The body below it is yours, one sentence per line.
+A mint of an idea, a question or a task is refused without one, `--body FILE` or `--body -` with the text piped in, as the block above does: the body is written first, and the title and the summary are derived from it.
 
 ### What a failed check looks like
 
