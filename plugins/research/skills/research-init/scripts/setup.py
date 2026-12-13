@@ -129,19 +129,57 @@ def md_files(root):
                 yield Path(dirpath) / f
 
 
+MAKE_ASSIGN = re.compile(r"(?:(?:export|override)[ \t]+)*([A-Za-z_][A-Za-z0-9_.-]*)[ \t]*(::?|\?|\+)?=[ \t]*(.*)$")
+MAKE_REF = re.compile(r"\$\$|\$[@<^*?]|\$\(([A-Za-z_][A-Za-z0-9_.-]*)\)|\$\{([A-Za-z_][A-Za-z0-9_.-]*)\}")
+
+
+def make_variables(make):
+    """A Makefile's simple variables, name -> value: an assignment at the margin, `=`, `:=`, `::=`, `?=` (the first one read
+    wins) and `+=` (appended after a space), after `export` or `override` where they stand; a line continued by a backslash is joined
+    and a comment after the value is dropped."""
+    out = {}
+    for line in re.sub(r"[ \t]*\\\n[ \t]*", " ", make).split("\n"):
+        m = None if line.startswith("\t") else MAKE_ASSIGN.match(line)
+        if not m:
+            continue
+        name, op, value = m.group(1), m.group(2), re.split(r"(?<!\\)#", m.group(3))[0].strip()
+        if op == "?":
+            out.setdefault(name, value)
+        elif op == "+":
+            out[name] = f"{out[name]} {value}".strip() if name in out else value
+        else:
+            out[name] = value
+    return out
+
+
+def expand_make(line, variables):
+    """`line` with each reference `$(NAME)` or `${NAME}` to a variable the Makefile assigns replaced by its value, the values
+    expanded in turn up to five levels; `$$` and an automatic variable (`$@`, `$<`, `$^`, `$*`, `$?`) are no reference, and a
+    name the file does not assign is left as written."""
+    for _ in range(5):
+        new = MAKE_REF.sub(lambda m: variables.get(m.group(1) or m.group(2), m.group(0)) if m.group(1) or m.group(2) else m.group(0), line)
+        if new == line:
+            break
+        line = new
+    return line
+
+
 def rules(make):
     """A Makefile's rules, target -> (prerequisites, recipe lines): a rule may name several targets and carry
     an inline recipe after `;`; a recipe line is tab-indented, a commented one is dropped, and a conditional
-    at the margin does not end the recipe."""
+    at the margin does not end the recipe; an assignment is no rule, and the simple variables are expanded in the rest."""
     out, cur = {}, []
-    for line in make.split("\n"):
+    variables = make_variables(make)
+    for line in re.sub(r"[ \t]*\\\n[ \t]*", " ", make).split("\n"):
         if line.startswith("\t"):
             if not line.strip().startswith("#"):
-                cur.append(line.strip())
+                cur.append(expand_make(line.strip(), variables))
         elif re.match(r"(?:ifn?eq|ifn?def|else|endif)\b", line):
             continue
+        elif MAKE_ASSIGN.match(line):
+            cur = []
         elif line.strip() and not line.startswith("#"):
-            m = re.match(r"([^:=#\t][^:=#]*?)\s*::?(?!=)\s*([^;#]*)(?:;(.*))?$", line)
+            m = re.match(r"([^:=#\t][^:=#]*?)\s*::?(?!=)\s*([^;#]*)(?:;(.*))?$", expand_make(line, variables))
             cur = []
             if m:
                 cur = [m.group(3).strip()] if m.group(3) and m.group(3).strip() else []
@@ -155,6 +193,18 @@ def runs_hooks(make, target="check"):
     rs = rules(make)
     hooks = lambda t: any(re.search(r"\b(?:prek|pre-commit) run\b", l) for l in rs.get(t, ([], []))[1])
     return target in rs and (hooks(target) or any(hooks(t) for t in rs[target][0]))
+
+
+def unexpanded_reference(make, target="check"):
+    """The first reference, as written, that a recipe line of the target or of a prerequisite still holds after the variables are
+    expanded (`$(NAME)` of a name the file does not assign), or None."""
+    rs = rules(make)
+    for t in [target, *rs.get(target, ([], []))[0]]:
+        for line in rs.get(t, ([], []))[1]:
+            for m in MAKE_REF.finditer(line):
+                if m.group(1) or m.group(2):
+                    return m.group(0)
+    return None
 
 
 HEADING = re.compile(r"^ {0,3}(#{1,6})[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$")
@@ -503,8 +553,11 @@ def project(root):
         make = None
     runs = make is not None and runs_hooks(make)
     could = "a `check` target can run the checks through the hooks (`prek run --all-files` or `pre-commit run --all-files`)"
+    unseen = make is not None and not runs and unexpanded_reference(make)
     items.append({"item": "Makefile", "need": "present" if make is not None else "absent", "ok": True,
-                  "detail": "its `check` target runs the hooks" if runs else f"found no `check` target running the hooks; {could}" if make is not None else f"none; {could}"})
+                  "detail": "its `check` target runs the hooks" if runs else
+                  f"its `check` target holds a variable the probe does not expand (`{unseen}`), so it could not tell whether the target runs the hooks; {could}" if unseen else
+                  f"found no `check` target running the hooks; {could}" if make is not None else f"none; {could}"})
     items.append(wrappers_item(root, found))
     items.append(tracked_item(root))
     items.append(kit_pins(root, kit_version()))
@@ -1973,6 +2026,34 @@ def selftest():
         mkfile("check: lint\n\t@echo checking\n\tprek run --all-files\n")
         expect("a Makefile whose check target runs the hooks is read as one",
                next(it for it in project(bare)[0] if it["item"] == "Makefile")["detail"] == "its `check` target runs the hooks")
+        for text in ("HOOK = prek run --all-files\n\n.PHONY: check\ncheck:\n\t@$(HOOK) flow-check\n",
+                     "HOOK = prek run --all-files\ncheck:\n\t${HOOK}\n",
+                     "A := prek\nB ::= $(A) run\nHOOK = $(B) --all-files\ncheck:\n\t$(HOOK)\n",
+                     "RUN = prek\nRUN += run\nRUN += --all-files\ncheck:\n\t$(RUN)\n",
+                     "HOOK = pre-commit run --all-files\nHOOK ?= echo nothing\ncheck:\n\t$(HOOK)\n",
+                     "HOOK ?= prek run --all-files\nHOOK ?= echo nothing\ncheck: lint\nlint:\n\t$(HOOK)\n"):
+            mkfile(text)
+            expect(f"a check target running the hooks through a variable is read as running them: {text.splitlines()[0]!r}", hooked())
+        for text in ("export HOOK = prek run --all-files\ncheck:\n\t$(HOOK)\n", "override HOOK := pre-commit run --all-files\ncheck:\n\t$(HOOK)\n",
+                     "HOOK = prek \\\n  run --all-files\ncheck:\n\t$(HOOK)\n", "check:\n\tprek \\\n\trun --all-files\n"):
+            mkfile(text)
+            expect(f"an assignment after `export` or `override`, and a line continued by a backslash, are read: {text.splitlines()[0]!r}", hooked())
+        mkfile("HOOK = echo nothing\nHOOK ?= prek run --all-files\ncheck:\n\t$(HOOK)\n")
+        expect("a ?= after an assignment does not replace it", not hooked())
+        mkfile("check:\n\t$(UNKNOWN) flow-check\n")
+        d = next(it for it in project(bare)[0] if it["item"] == "Makefile")["detail"]
+        expect("a recipe holding a variable the file does not assign is read the third way, naming it",
+               d.startswith("its `check` target holds a variable the probe does not expand (`$(UNKNOWN)`), so it could not tell whether the target runs the hooks; a `check` target can run")
+               and not hooked(), d)
+        mkfile("A = $(A) x\ncheck:\n\t$(A) flow-check\n")
+        expect("a variable that refers to itself is expanded five levels and no more, and read the third way", "does not expand (`$(A)`)" in
+               next(it for it in project(bare)[0] if it["item"] == "Makefile")["detail"] and not hooked())
+        mkfile("check:\n\techo $@ $$HOME\n")
+        d = next(it for it in project(bare)[0] if it["item"] == "Makefile")["detail"]
+        expect("an automatic variable and `$$` are no reference: a recipe with them and no hooks is read as before",
+               d.startswith("found no `check` target running the hooks;"), d)
+        mkfile("HOOK = prek run --all-files\ncheck: $(STEP)\nSTEP = lint\nlint:\n\t@$(HOOK)\n")
+        expect("a prerequisite named by a variable, whose recipe runs the hooks through one, is read as running them", hooked())
         for f in (bare / "Makefile", bare / ".pre-commit-config.yaml", bare / ".claude" / "settings.json"):
             f.unlink()
         r = subprocess.run([sys.executable, __file__, "probe", "--root", str(bare), "--json"], capture_output=True, text=True)

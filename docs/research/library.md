@@ -63,6 +63,9 @@ store = "library/.store"            # IGNORED by version control: fetched copies
 kept = "library/kept"             # TRACKED: copies nothing can fetch again
 # reflow_module = "scripts/reflow.py"   # exports reflow_text(text): one sentence per line; built-in otherwise
 
+# [reflow]
+# abbreviations = ["Phys", "Rev"]   # words the built-in reflow never splits after, as spelled, without the last full stop: a journal's names, the project's own; unused where reflow_module is bound
+
 [card]
 kinds = ["article", "book", "chapter", "preprint", "thesis", "report", "document", "web", "repository", "dataset"]
 

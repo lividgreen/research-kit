@@ -327,6 +327,9 @@ log_archive = "WORKLOG-archive"   # `flow log archive` moves the old entries her
 # reflow_module = "scripts/reflow.py"   # exports reflow_text(text): one sentence per line; built-in otherwise
 # markdownlint_config = ".markdownlint.jsonc"  # a NEW violation after a write reverts it
 
+# [reflow]
+# abbreviations = ["Phys", "Rev"]   # words the built-in reflow never splits after, as spelled, without the last full stop: a journal's names, the project's own; unused where reflow_module is bound
+
 [prefixes]
 idea = "idea"
 question = "question"
@@ -540,7 +543,8 @@ Markdownlint runs after the rewrite as on any write: a file that fails is put ba
 DEST is a file or a record's id of the project: one outside the project, or in a directory that cannot be written, is refused with a message, exit 2.
 A DEST that names a minted record is linted as appended to that record, and one named for a record not minted yet as a body under its front matter; any other file that is not there stands for the draft alone, linted with MD041 off, since a record's `title:` front matter, which serves as its heading, is not in the draft.
 Under `--json` they are problems of code `REFLOW` and `MARKDOWNLINT`; the last line says which reflow ran and whether markdownlint did.
-The built-in reflow leaves a sentence unsplit after the common scholarly abbreviations (`cf.`, `e.g.`, `i.e.`, `et al.`, `Prop.`, `Thm.`, `Fig.` and their like) but splits after a single capital, as in `Theorem A. Then it holds.`, and a project whose prose carries others, such as a journal's `Amer.` and `Math.`, binds its own reflow module, which is the escape.
+The built-in reflow leaves a sentence unsplit after the common scholarly abbreviations (`cf.`, `e.g.`, `i.e.`, `et al.`, `Prop.`, `Thm.`, `Fig.` and their like) and after a locator before a number (`p. 12`, `pp. 3–4`, `vol. 54`, `no. 7`, `eq. 3`, `ch. 2`, `sec. 4`, `fig. 1`) but splits after a single capital, as in `Theorem A. Then it holds.`, and a project that wants another splitter binds its own reflow module.
+A project lists its own abbreviations, a journal's names for one, under `[reflow] abbreviations` in `flow.toml`, each as spelled and without its last full stop, and the built-in reflow never splits after one; the library reads the same key of `library.toml`.
 A bound module keeps a short bold label that opens a paragraph with the sentence after it, as the built-in reflow does for a label of at most four words, and the Freeze paragraph is read either way: `**Freeze.** 2026-03-02.` on one line, or the label alone on its line and the day opening the next.
 
 ## The hook that asks for the skill
