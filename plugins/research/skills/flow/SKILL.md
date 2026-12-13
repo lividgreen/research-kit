@@ -195,7 +195,7 @@ Each is read with the agent's file tool at this skill's own path (`${CLAUDE_PLUG
 
 | The work | The commands | Read first |
 | --- | --- | --- |
-| reading | `flow state`, `flow find`, `flow show`, `flow about`, `flow table`, `flow graph`, `flow tags`, `flow directions`, `flow artifacts`, `flow parts`, `flow forms`, and `flow pages`, which the dashboard asks and a session does not run | nothing; `references/fields.md` for a view's options |
+| reading | `flow state`, `flow find`, `flow show`, `flow about`, `flow table`, `flow graph`, `flow tags`, `flow directions`, `flow artifacts`, `flow parts`, `flow forms` (its `--offered` writes `[evidence] offered`, `references/fields.md`), and `flow pages`, which the dashboard asks and a session does not run | nothing; `references/fields.md` for a view's options |
 | a note, the log, the checks | `flow note`, `flow log add`, `flow touched`, `flow state --check`, `flow check`, `flow index` | nothing; "The log entry" above |
 | minting a card or a finding | `flow idea`, `flow question`, `flow task`, `flow finding`, `flow goal`, `flow direction` | `references/mints.md`, since a title, a summary and a value are judged by its rules and a refused mint costs a round; `references/evidence.md` before a finding |
 | the hand and the list | `flow draw`, `flow return`, `flow pass`, `flow rank`, `flow park`, `flow unpark`, `flow block`, `flow unblock`, `flow checked` | nothing; `references/fields.md` for what a block's item may be |

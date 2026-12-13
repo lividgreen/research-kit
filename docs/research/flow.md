@@ -82,7 +82,7 @@ A reference says nothing of order: cards may be minted ahead, and where they hav
 | evidence added to many findings in one run, from rows of JSON Lines | `flow evidence --from rows.jsonl`, `flow evidence --from -` |
 | evidence items swapped in many findings in one run, from rows of JSON Lines | `flow evidence --replace-from rows.jsonl`, `flow evidence --replace-from -` |
 | evidence items retired from many findings in one run, from rows of JSON Lines | `flow evidence --retire-from rows.jsonl`, `flow evidence --retire-from -` |
-| the evidence forms with the findings carrying each, and the plan of a form dropped, a read | `flow forms`, `flow forms --drop stated`, `flow forms --drop stated --plan plan.jsonl` |
+| the evidence forms with the findings carrying each, and the plan of a form dropped, a read; a form recorded as offered, a write of `flow.toml` | `flow forms`, `flow forms --drop stated`, `flow forms --drop stated --plan plan.jsonl`, `flow forms --offered stated` |
 | a path moved in every standing finding's evidence, in one run | `flow evidence --move formal:Old formal:New --move formal:Old.lean formal:New.lean`, `flow evidence --move-from rows.jsonl` |
 | a second reader's check of a finding, kept on it | `flow crosscheck finding-0001 --by "a fresh reader" --body read.md`, `flow crosscheck --from rows.jsonl`, `flow find --crosscheck none`, `flow find --crosscheck owed` |
 | a goal reached or given up, a direction dropped, on the owner's word | `flow reach goal-0001 --reason "…"`, `flow giveup goal-0001 --reason "…"`, `flow drop direction-0001 --reason "…"` |
@@ -102,7 +102,7 @@ A title is at most `[card] title_max` characters (100 where unset) and never emp
 `flow state` prints the project's limits in its first line, with the values, the evidence forms and each hand's limit, so a session reads them before its first mint, and ends that line with the flow script's version (`; flow script vX.Y.Z`), so the session has it at hand for its log entry.
 A mint of an idea, a question, a task or a finding with no `--summary` is refused, a goal and a direction may have none.
 An idea, a question and a task carry a third field, `value`: how much the card is worth to the project, one of `[card] values` (`low`, `medium` and `high` in rising order where unset) or `null` while nobody has judged it; a finding carries one too, optional (one minted without it, or written before the field, has no key and reads as not judged, and nothing rewrites it), and a goal and a direction carry none.
-`--value V` at a mint is never required, `flow set ID value V` changes it and `none` clears it, `--note "why"` appended to the body under the date as `value set: why`, and a question's `checked` stays as it was, as it does after `flow set ID size`; a word outside the list is refused at a mint and at `set`, the refusal naming the list, and `flow check` fails one in a record (V3).
+`--value V` at a mint is never required, `flow set ID value V` changes it and `none` clears it (on an idea, a question or a task the field is then `null`, and on a finding the key is removed, as `none` removes an exception, a row of `flow set --from` the same), `--note "why"` appended to the body under the date as `value set: why`, and a question's `checked` stays as it was, as it does after `flow set ID size`; a word outside the list is refused at a mint and at `set`, the refusal naming the list, and `flow check` fails one in a record (V3).
 `flow find --value V` lists the ideas, questions, tasks and findings of that value, and `flow find --value none` every one not judged, the closed among them, `--state open` with it giving the live cards, which are the cards to judge and list no finding, a finding being `standing`; `--type finding` narrows either to the findings; nothing warns on a record not judged, and the index shows a card no value and a finding's beside its forms.
 
 A finding's value is judged by the agent at its mint, from what the finding gives toward the open goals and the directions after them: high where it settles or narrows a part of a goal (the answer to a question that serves one, a headline result of a document, or what much of the later work rests on), medium for a step, the answer to a question serving a direction alone, a numbered statement of a document or a result several records rest on, low for support, a row, a helper, a measurement or a working value.
@@ -216,7 +216,7 @@ The [skill](../../plugins/research/skills/flow/SKILL.md) names every flag, and t
 
 ### `flow forms`
 
-`flow forms` is a read that writes no record.
+`flow forms` is a read that writes no record, and `--offered` below is its one write, of a line of `flow.toml`.
 Without a flag it prints one line a form: the forms the flow knows first, then any other form an item of a standing finding carries.
 A line says whether the form is in `[evidence] forms`, whether it is in `[evidence] offered`, how many standing findings carry an item of it, how many of those would keep an item of another accepted form were its items gone, and how many would be left with none.
 For a form outside `forms` the counts are of the findings that carry it under an exception.
@@ -232,6 +232,12 @@ Under `--json` the keys `drop`, `kept` and `left` carry the ids and the items, `
 The flow applies no rule across the project in one command: the plan is a file the agent reads and edits, the person sees the second group where the change is theirs to rule, and `flow evidence --retire-from FILE` applies the rows all or none, each checked as the single `--retire` checks it, with a dated note and the undo.
 The `flow` skill's part on a project-level operation (`references/project.md`) gives the order.
 No command retires a form in one step.
+
+`--offered FORM`, repeatable and run alone (with `--drop` or `--plan` it is refused), adds each FORM to `[evidence] offered` in `flow.toml`, in place, by the writer `flow doctor --fix` uses: the one-line list extended, the file's other bytes, its comment after the list and its line ends kept.
+The setup runs it for a form that is in neither `forms` nor `offered`, once the person has been asked about it, whatever the answer.
+It prints one line, `flow.toml: [evidence] offered now holds FORM, FORM`, then the forms' rows as `flow forms` does; a FORM that is there already is named in that line, and a run where every FORM is there already is refused.
+It is refused, exit 2 and nothing written, for a FORM that is no form the flow knows (the five it ships, those bound under `[evidence.resolvers]`, those of `forms`, named in the refusal), where `offered` is absent (`flow doctor --fix` writes it), where it is commented out (a decline: nothing is recorded), and where the doctor cannot write it, the key over several lines or no list, no `forms` line to write it after, or line ends mixed, each said, with what to add by hand.
+It writes no log entry, as `flow doctor --fix` writes none for `offered`; under `--json` the rows stand as before and `offered_added` lists the forms written.
 
 ## The notice
 

@@ -4,11 +4,22 @@ Each release is a tag; the version is read from the tag and the version fields `
 
 ## Unreleased
 
+**Upgrading**: a release that migrates no record.
+Move the plugins and the hooks' `rev` as [Install](docs/install.md#following-the-releases) says, `research` and, where the `formal` plugin is set up, `formal` to the same release, and restart.
+`/research:research-init` now writes its own entry in the log before its commit, so `flow state --check` asks for that entry's Freeze paragraph until the next freeze.
+A script of the project's that reads a finding's `value` reads a cleared one as an absent key, no longer as `null`.
+
 The `research` plugin:
 
 - Opening `/components` asks again each component that did not answer its manifest, and mounts one that now answers, its workspace in the header and its mount served; one that still fails shows its latest reason, and no other request asks again.
 - The hook lets `flow check`, `flow doctor` without `--fix` and `flow init --print-instructions` pass with no marker and no refusal spent, told by the subcommand; every other flow command is refused once as before.
 - The `research-init` skill writes the setup's own entry in the log where one is bound, `flow state --check` then naming the Freeze paragraph until the next freeze, and loads the `flow` skill before its first flow command the hook does not let pass.
+- `flow report` writes a title's backslashes right before a pipe doubled, so a title that holds `\|` stays one cell of a table and reads back as the title.
+- `flow report freeze` takes the base from the right entry where two entries of one day share a heading and each holds a Freeze paragraph: an entry is told by its heading and its place among the entries of that heading counted from the bottom, and the base is the commit in which that entry first held the paragraph, no longer the first freeze's.
+- `flow forms --offered FORM` (repeatable) adds each FORM to `[evidence] offered` in place, as `flow doctor --fix` writes it, and prints the forms; it is refused, exit 2 and nothing written, for a form the flow does not know, one already there, an `offered` that is absent, commented out or one the doctor cannot write, and with `--drop` or `--plan`; under `--json` the key `offered_added` lists the forms written.
+- `flow doctor --fix` and `flow forms --offered` extend an `offered` list that ends in a comma without doubling it, which left a `flow.toml` that did not parse.
+- The setup's probe reads, for a form in neither `forms` nor `offered`, "put FORM alone to the person, in one question, then run `flow forms --offered FORM` whatever the answer", where the doctor can write the key; the `research-init` skill and its page say the same.
+- `flow set F value none` on a finding removes the `value` key, as `exception none` does, in `flow set --from` too; on an idea, a question or a task `value: null` stays.
 
 The `formal` plugin:
 
