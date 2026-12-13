@@ -85,6 +85,7 @@ A question whose parts each carry weight alone is split: at its mint, into one q
 That split is for a question that bundled separate questions, each answerable alone.
 A question whose cases together are its answer, every case of a census, every member of a finite list, is neither split nor closed on the cases decided: it stays open, a question is minted for each case still undecided, and the first is blocked on them (`flow block Q --on Q2 --reason "…"`), the findings on the decided cases referenced from it (`flow ref Q +F`) and answering nothing until the last case is in.
 Its body is never narrowed to the decided cases so that a finding can answer it, as the `method` skill's "Changing the target honestly" has it.
+Both are one command where the parts are written at once: `flow split Q --plan FILE` and `flow split Q --from FILE`, by "Balance: splitting a card" (`balance.md`).
 A wrong or impossible question is listed by the index under "Settled, do not re-open" with its word; so is any question but a removed one tagged `do-not-reopen` (`--tag` at its mint, or `flow tag`), the person's mark for a matter that must not be asked again; a removed record is in none of the index's lists and none of its counts, listed only by `flow find --state removed` or `--id`.
 Minting a question's first tasks is the commitment point: anything ready may be drawn without further approval, so mint them with that weight.
 The last cheap "no" is there; most ideas should be removed, and a removal keeps its reason.

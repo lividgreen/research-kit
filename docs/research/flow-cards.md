@@ -247,6 +247,7 @@ Drawn, an idea is worked: what it produces — ideas, questions, tasks, findings
 No mint closes an idea, and a removed idea stays final: it is restored from git where it was removed by mistake.
 A drawn idea counts toward its owner's hand limit as any held card does.
 A consumed idea is in the discard pile, a removed one in the graveyard.
+A split idea stays open, its parts naming it in `references`, so its `consumed_by` lists them; a card that named it names the part its plan row gives it, and the idea is consumed by its own act once nothing of it is left outside its parts ([Splitting a card](flow.md#splitting-a-card)).
 
 ### A question's
 
@@ -273,6 +274,8 @@ An open question that tasks reference, all of them closed, is listed as needing 
 A question that is not open refuses `--answers`, `answer` and `impossible`: it is reopened first.
 An answered or impossible question is in the discard pile, a wrong or removed one in the graveyard.
 `rank`, `checked`, `flow serves` and `flow set` act on an open question without changing its state; reaching or giving up a goal and dropping a direction leave every question's `serves` as it is.
+A split question stays open and is blocked on its parts, `blocked_by` holding the items of an earlier block that no plan row moved, then the parts, under the reason `split into its parts`; it leaves the hand, its `checked` is today, and the parts name it in `references` and serve what the plan gave them ([Splitting a card](flow.md#splitting-a-card)).
+Where the parts are closed it is closed by its own act, answered by a finding that composes their answers (`flow finding … --compose … --answers Q`).
 
 ### A task's
 
@@ -295,6 +298,7 @@ A done task is in the discard pile, an aborted or removed one in the graveyard.
 A held task that must wait is returned to its owner's deck by the `park` or the `block` itself, and a task is aborted, never removed, once its work has begun.
 A task handed to a prover's session stays held in the agent's hand and counts toward its limit; the handoff's log entry says it is with the prover.
 A follow-up is minted after the make, `flow task "…" --summary "…" --ref T`; `rank`, `flow ref` and `flow set` act on an open task without changing its state.
+A split task stays open and is blocked on its parts as a split question is, the date or the words it waited on kept where no plan row moved them; it leaves the hand, the parts name it in `references`, and it is made with a resolution that names what the parts did ([Splitting a card](flow.md#splitting-a-card)).
 
 ### A finding's
 
@@ -307,6 +311,7 @@ A task's finding is minted after the task is made or aborted, referencing it, as
 A finding carries an optional `exception` where a person directed its evidence outside `[evidence] forms`: the exception is minted or set with the finding and removed, with a dated note, by the `evidence` command that leaves the finding with items of accepted forms alone.
 A finding carries an optional `crosscheck` where a second reader has checked its claim against its evidence: `flow crosscheck` writes it and a change of the title, the summary or the evidence clears it, leaving a dated line in the body, so a record that carries one was read as it now stands.
 A finding found false is removed and never reopened: what rested on it is reviewed by hand, a question it answered reopened, re-answered or left, and the finding that replaces it references it; a finding removed by mistake is restored from git.
+A split finding stands as the composite of its parts: it gains them in `references` and keeps its evidence as it was, each part holds the items the plan gave it and no reference to the finding, and a question it answered is answered by the part its plan row names ([Splitting a card](flow.md#splitting-a-card)).
 
 ### A goal's
 
@@ -316,6 +321,8 @@ A finding found false is removed and never reopened: what rested on it is review
 | `open` | `reached` | `reach --reason`, what shows it | `closed` with its date and reason |
 | `open` | `given_up` | `giveup --reason` | `closed` with its date and reason |
 
+A goal is split on the person's word alone, as it is minted: it stays open and is written by its dated note alone, the parts name it in `references`, and a question that served it serves the part its plan row names ([Splitting a card](flow.md#splitting-a-card)).
+
 ### A direction's
 
 | From | To | Transition | What else it writes |
@@ -324,6 +331,7 @@ A finding found false is removed and never reopened: what rested on it is review
 | `open` | `closed` | `drop --reason` | `closed` with its date and reason |
 
 A goal produced along a direction (`goal --ref D`) leaves the direction open; nothing dissolves one into the other, since a goal is its own direction.
+A direction is split on the person's word alone and is left as a goal is, its parts naming it and a question that served it serving the part its plan row names ([Splitting a card](flow.md#splitting-a-card)).
 
 ### Ranking
 
