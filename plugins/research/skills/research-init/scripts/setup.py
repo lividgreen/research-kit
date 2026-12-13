@@ -22,7 +22,6 @@ import shutil
 import sqlite3
 import subprocess
 import sys
-import sysconfig
 import tempfile
 import tomllib
 import urllib.error
@@ -95,7 +94,7 @@ def python_version_line():
 
 
 def environment():
-    """The machine: the interpreter, the tools on PATH, the installers at hand."""
+    """The machine: the interpreter and the tools on PATH, and the hook runner found."""
     items = []
     v = sys.version_info
     items.append({"item": "python", "need": REQUIRED, "ok": v >= (3, 11),
@@ -111,9 +110,7 @@ def environment():
     items.append({"item": "pdftotext", "need": OPTIONAL, "ok": shutil.which("pdftotext") is not None,
                   "detail": shutil.which("pdftotext") or "not on PATH; needed only for the text of a kept PDF"})
     items.append({"item": "sqlite fts5", "need": OPTIONAL, "ok": fts5(), "detail": "stemmed search" if fts5() else "whole-word search only; this is the interpreter's SQLite build, not installable apart"})
-    installers = [t for t in ("uv", "pipx", "npm", "brew", "apt-get") if shutil.which(t)]
-    items.append({"item": "installers", "need": OPTIONAL, "ok": True, "detail": ", ".join(installers) or "none of uv, pipx, npm, brew, apt-get"})
-    return items, hook_runner, installers
+    return items, hook_runner
 
 
 def walk(root):
@@ -541,56 +538,28 @@ def text_command_proposal(root):
                           "and re-quote an extract that anchored only in the layout rendering"]}]
 
 
-def externally_managed():
-    """Whether this interpreter refuses `pip install --user` (PEP 668): a system's Python its packages manage."""
-    return sys.prefix == sys.base_prefix and Path(sysconfig.get_path("stdlib"), "EXTERNALLY-MANAGED").is_file()
+LINES = {
+    "pre-commit runner": "prek (https://prek.j178.dev/) or pre-commit (https://pre-commit.com/), either one, installed as its page says for this system",
+    "markdownlint": "markdownlint-cli (https://github.com/igorshubovych/markdownlint-cli), which needs Node, installed as its page says",
+    "pdftotext": "pdftotext, a part of Poppler (https://poppler.freedesktop.org/), from this system's packages",
+    "python": "Python 3.11 or later (https://www.python.org/downloads/)",
+    "git": "git (https://git-scm.com/downloads)",
+}
 
 
-def proposals(env, hook_runner, installers, managed=None):
-    """What to install for each missing item, one command per installer at hand; the person picks."""
-    managed = externally_managed() if managed is None else managed
+def proposals(env, hook_runner):
+    """What to install for each missing item: one line naming the tool by its own page, under `commands`; the person picks the way."""
     out = []
     for it in env:
         if it["ok"]:
             continue
-        cmds = []
-        if it["item"] == "pre-commit runner":
-            if "uv" in installers:
-                cmds.append("uv tool install prek")
-            if "pipx" in installers:
-                cmds.append("pipx install pre-commit")
-            if not managed:
-                cmds.append(f"{sys.executable} -m pip install --user pre-commit")
-            elif not cmds:
-                cmds.append("pipx from the system's packages, then `pipx install pre-commit` (this Python's packages are the system's: pip refuses)")
-        elif it["item"] == "markdownlint":
-            if "npm" in installers:
-                cmds.append("npm install -g markdownlint-cli")
-            if "brew" in installers:
-                cmds.append("brew install markdownlint-cli")
-            if not cmds:
-                cmds.append("npm install -g markdownlint-cli   # needs Node")
-        elif it["item"] == "markdown package":
-            if not managed:
-                cmds.append(f"{sys.executable} -m pip install --user markdown   # or the distribution's python3-markdown")
-            elif "apt-get" in installers:
-                cmds.append("sudo apt-get install python3-markdown")
-            else:
-                cmds.append("the system's python3-markdown package (this Python's packages are the system's: pip refuses)")
-        elif it["item"] == "pdftotext":
-            if "apt-get" in installers:
-                cmds.append("sudo apt-get install poppler-utils")
-            if "brew" in installers:
-                cmds.append("brew install poppler")
-            if not cmds:
-                cmds.append("poppler (poppler-utils) from the system's packages")
-        elif it["item"] == "python":
-            cmds.append("Python 3.11 or later from python.org or the system's packages; `uv python install 3.12` where uv is present")
-        elif it["item"] == "git":
-            cmds.append("git from the system's packages")
+        if it["item"] == "markdown package":
+            line = f"the Python package `markdown` (https://pypi.org/project/Markdown/), for the interpreter the kit runs under, {sys.executable}"
+        elif it["item"] in LINES:
+            line = LINES[it["item"]]
         else:
             continue
-        out.append({"item": it["item"], "need": it["need"], "commands": cmds})
+        out.append({"item": it["item"], "need": it["need"], "commands": [line]})
     return out
 
 
@@ -1160,14 +1129,14 @@ def formal_pointer(root):
 
 
 def probe(root, flow=FLOW):
-    env, hook_runner, installers = environment()
+    env, hook_runner = environment()
     proj, facts = project(root)
     version = kit_version()
     kind, where = layout()
     pins = next(it for it in proj if it["item"] == "pins at one tag")
     return {"root": str(root), "environment": env, "project": proj, "facts": facts,
             "kit": {"version": version, "tag": f"v{version}" if version else None, "layout": kind, "path": where},
-            "proposals": proposals(env, hook_runner, installers) + file_proposals(proj) + text_command_proposal(root),
+            "proposals": proposals(env, hook_runner) + file_proposals(proj) + text_command_proposal(root),
             "upgrade": {"flow": str(flow), "steps": upgrade(root, pins, flow, facts), "formal": formal_pointer(root)}}
 
 
@@ -1903,14 +1872,16 @@ def selftest():
         expect("the environment names the required items", {it["item"] for it in rep3["environment"] if it["need"] == REQUIRED} == {"python", "git", "pre-commit runner"})
         expect("this skill's version is read and the tag derived", rep3["kit"]["version"] is not None and rep3["kit"]["tag"] == "v" + rep3["kit"]["version"])
         fake_env = [{"item": "pre-commit runner", "need": REQUIRED, "ok": False, "detail": ""}, {"item": "markdownlint", "need": RECOMMENDED, "ok": False, "detail": ""}]
-        props = proposals(fake_env, None, ["uv", "npm"])
-        expect("a proposal per missing item, one command per installer at hand",
-               [p["item"] for p in props] == ["pre-commit runner", "markdownlint"] and props[0]["commands"][0] == "uv tool install prek" and props[1]["commands"] == ["npm install -g markdownlint-cli"])
         md = [{"item": "markdown package", "need": OPTIONAL, "ok": False, "detail": ""}]
-        expect("a Python the system's packages manage is offered no `pip install --user` (PEP 668)",
-               proposals(fake_env + md, None, ["apt-get"], managed=True)[0]["commands"][0].startswith("pipx from")
-               and proposals(md, None, ["apt-get"], managed=True)[0]["commands"] == ["sudo apt-get install python3-markdown"]
-               and "pip install --user markdown" in proposals(md, None, [], managed=False)[0]["commands"][0])
+        rest = [{"item": i, "need": RECOMMENDED, "ok": False, "detail": ""} for i in ("pdftotext", "python", "git")]
+        props = proposals(fake_env + md + rest + [{"item": "sqlite fts5", "need": OPTIONAL, "ok": False, "detail": ""}, {"item": "git", "need": REQUIRED, "ok": True, "detail": ""}], None)
+        lines = [p["commands"] for p in props]
+        expect("a proposal per missing item, one line each naming the tool's own page, and no installer's command",
+               [p["item"] for p in props] == ["pre-commit runner", "markdownlint", "markdown package", "pdftotext", "python", "git"] and all(len(c) == 1 for c in lines)
+               and all("https://" in c[0] for c in lines) and f"the interpreter the kit runs under, {sys.executable}" in lines[2][0]
+               and lines[0][0].startswith("prek (https://prek.j178.dev/) or pre-commit (https://pre-commit.com/)") and lines[5][0] == "git (https://git-scm.com/downloads)"
+               and not any(re.search(r"\b(uv|pipx|npm|brew|apt-get)\b|pip install", c[0].replace(sys.executable, "")) for c in lines))
+        expect("the environment holds no item `installers`", "installers" not in {it["item"] for it in rep3["environment"]} and len(environment()) == 2)
         kit = Path(tmp) / "kit"
         here = kit / "plugins" / "research" / "skills" / "research-init" / "scripts"
         here.mkdir(parents=True)

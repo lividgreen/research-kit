@@ -4,6 +4,12 @@ Each release is a tag; the version is read from the tag and the version fields `
 
 ## Unreleased
 
+The `research` plugin:
+
+- `/components` names a component whose command fails by its exit code: `COMMAND pages: exited 3: it broke` with the last line of its standard error, `COMMAND pages: exited 3` where that is empty, and `COMMAND pages: printed no JSON object` where it exits 0; a command that prints a JSON object and exits non-zero is taken as its answer, as `flow check` does.
+- The dashboard's header marks the page alone in bold: the current workspace shows in the text colour and the other workspaces muted, and a card's id carries itself as its `title`, so a long `formal:PATH#NAME` id shows whole on hover.
+- The setup's probe names a missing tool with its own page and no installer's command, the environment no longer holds the item `installers`, and the `research-init` skill says the way to install is this machine's, picked with the person; the Install page names `prek` and `pre-commit` by their pages.
+
 ## v0.16.0 — 2026-12-12
 
 **Upgrading**: a release that migrates no record.
