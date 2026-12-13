@@ -63,7 +63,7 @@ Where `formal.toml` stands at the project root, the section ends with one more l
 
 ## The procedure
 
-The session loads the `flow` skill before step 1, because the skill's hook refuses a flow command run before it, step 5's `flow init --print-instructions` included.
+The session loads the `flow` skill before the setup's first flow command other than `flow check`, `flow doctor` without `--fix` and `flow init --print-instructions`, which the skill's hook lets run before it: `flow doctor --fix`, step 7's `flow state` or step 9's log entry, whichever comes first.
 
 1. Probe.
    Run the probe with the project root as the working directory: `python3 ${CLAUDE_PLUGIN_ROOT}/skills/research-init/scripts/setup.py probe` under Claude Code, this skill's own `scripts/setup.py` by its full path under any other agent (`--root DIR` for another project; `--json` for the same as data) and read the whole report: the environment, the project with its pins, the kit's version and layout, the proposals, the upgrade steps, the coverage line.
@@ -117,10 +117,11 @@ The session loads the `flow` skill before step 1, because the skill's hook refus
 8. Report.
    What was written, file by file; what was installed; what was declined, with the command to do it later; the upgrade steps left pending, with their commands; the release `[kit] release` now names; the first move — `/research:whatsnext` on the project's first idea where one was minted, else capture an idea, mint a task, rank — and, where the probe found a Lean workspace, `/formal:formal-init` as the next step; where `formal` was taken and `formal.toml` is absent, the task minted for the formal plugin, named with its title among the first moves; where `formal` was not taken and no Lean workspace is found, nothing of the plugin.
 9. Propose one commit.
+   Where a log is bound, write the setup's entry first: one entry of today in a scratch file, added with `flow log add FILE`, headed `## TODAY — research-kit vA to vB`, or `## TODAY — research-kit set up`, the commit's message below; it opens with the previous entry's State paragraph carried forward unchanged and the sentence "The State paragraph above is the previous entry's, carried forward unchanged.", or, where the log holds none, a State paragraph saying that the project was set up and which cards are held; then a paragraph `**Setup.**` naming each step the setup applied by the probe's item, and what the checks of step 7 changed, each record by its id, the ids in ranges where they run.
+   The log is among the files named for the commit.
+   `flow state --check` then fails on that entry, of today and holding no Freeze paragraph, until the next freeze adds one; the setup is no freeze and adds none.
    Name the files the setup wrote or changed, by path, and ask the person once, through the agent's question tool where it has one, whether to commit them, with the message `research-kit vA to vB` where the setup moved `[kit] release`, A the marker it stood at and B the release it was moved to, the two tags as the probe printed them, and `research-kit set up` otherwise, a first setup included; on a yes, stage those files alone and commit.
    Files the person had changed before the setup, or the setup left alone, are never staged.
-   The setup writes no log entry.
-   `flow state --check` after its commit fails where the log's newest entry is of an earlier day, a file having changed since that entry's commit, and the next freeze's entry then says what the setup moved; it passes where that entry is of today and holds its Freeze paragraph, every record changed since being named, and the session then leaves the log as it is.
    Where records the setup did not write sit uncommitted, the index committed with the setup is the one rendered from the committed records, by the detached-worktree recipe of the `freeze` skill's step 6.
    The setup initialises no repository unasked: where the folder is none, say so in the report and leave the commit.
    Where the commit is declined, or the hooks fail it, the files stay written and the report names them.

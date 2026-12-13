@@ -4073,6 +4073,30 @@ def selftest_cases():
                by["formal.toml"]["need"] == "absent" and "flow.toml [evidence]" not in by and not by["prover language server (.mcp.json)"]["ok"] and not by["formal-check hook"]["ok"])
         gen = [p for p in rep["proposals"] if p["item"] == "manifest of ws"]
         expect("probe proposes the generate command with the roots found", gen and "--roots ALT,Guards --out ../scripts/decls.txt" in gen[0]["commands"][1])
+        def lsp_commands(path):
+            was = os.environ.get("PATH")
+            os.environ["PATH"] = path
+            try:
+                return [p for p in probe(root)["proposals"] if p["item"] == "prover language server"][0]["commands"]
+            finally:
+                if was is None:
+                    del os.environ["PATH"]
+                else:
+                    os.environ["PATH"] = was
+        with_uv, without_uv = root / "bin-uv", root / "bin-none"
+        with_uv.mkdir()
+        without_uv.mkdir()
+        (with_uv / "uv").write_text("#!/bin/sh\n")
+        (with_uv / "uv").chmod(0o755)
+        ws0 = rep["workspaces"][0]["dir"]
+        c_uv, c_pip = lsp_commands(str(with_uv)), lsp_commands(str(without_uv))
+        expect("the language server's proposal is the `.mcp.json` line with `uvx` where `uv` is on PATH, and names no other tool",
+               len(c_uv) == 1 and c_uv[0].startswith(".mcp.json at the project root: ") and '"command": "uvx", "args": ["lean-lsp-mcp", "--lean-project-path", "' + ws0 + '"]' in c_uv[0]
+               and "pip" not in c_uv[0] and c_uv[0].endswith("(an absolute path where the agent runs from elsewhere)"))
+        expect("where `uv` is not on PATH the proposal is two commands, `pip install lean-lsp-mcp` and the `.mcp.json` line running `lean-lsp-mcp`, and names no `uv` or `uvx`",
+               len(c_pip) == 2 and c_pip[0] == "pip install lean-lsp-mcp" and c_pip[1].startswith(".mcp.json at the project root: ")
+               and '"command": "lean-lsp-mcp", "args": ["--lean-project-path", "' + ws0 + '"]' in c_pip[1] and not re.search(r"\buvx?\b", " ".join(c_pip))
+               and c_pip[1].endswith("(an absolute path where the agent runs from elsewhere)"))
         text = render_probe(rep)
         expect("the probe's report ends with its coverage line", text.splitlines()[-1].startswith("formal probe: 2 workspace(s)") and "wrote nothing" in text)
         (root / ".mcp.json").write_text('{"mcpServers": {"lean-lsp": {"command": "uvx", "args": ["lean-lsp-mcp"]}}}', encoding="utf-8")
@@ -4738,8 +4762,13 @@ def probe(root):
         proposals.append({"item": "lean and lake", "need": "required", "commands": ["elan, from https://github.com/leanprover/elan, then `elan toolchain install $(cat lean-toolchain)` in the workspace"]})
     if not lsp:
         ws0 = workspaces[0]["dir"] if workspaces else "<workspace>"
-        proposals.append({"item": "prover language server", "need": "recommended",
-                          "commands": ['.mcp.json at the project root: {"mcpServers": {"lean-lsp": {"type": "stdio", "command": "uvx", "args": ["lean-lsp-mcp", "--lean-project-path", "' + ws0 + '"]}}}  (an absolute path where the agent runs from elsewhere)']})
+        where = "  (an absolute path where the agent runs from elsewhere)"
+        if shutil.which("uv"):  # uvx comes with uv
+            cmds = ['.mcp.json at the project root: {"mcpServers": {"lean-lsp": {"type": "stdio", "command": "uvx", "args": ["lean-lsp-mcp", "--lean-project-path", "' + ws0 + '"]}}}' + where]
+        else:  # no tool the machine lacks is named
+            cmds = ["pip install lean-lsp-mcp",
+                    '.mcp.json at the project root: {"mcpServers": {"lean-lsp": {"type": "stdio", "command": "lean-lsp-mcp", "args": ["--lean-project-path", "' + ws0 + '"]}}}' + where]
+        proposals.append({"item": "prover language server", "need": "recommended", "commands": cmds})
     for w in workspaces:
         if not w["generator"]:
             cmds = bound_generate(root) or manifest_commands(root, root / w["dir"], w["packages"])[1]

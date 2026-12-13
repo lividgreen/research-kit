@@ -12,7 +12,9 @@
       with the marker, nothing; with no marker and no earlier refusal, the call is denied once with the way out and the
       refusal is recorded; after that, nothing.  So one refusal per session at most, and a command taken for a flow
       command by mistake locks nobody out.  A command that only asks for help (`-h` or `--help` among its arguments) is no
-      flow command here: it passes with no marker and spends no refusal.
+      flow command here: it passes with no marker and spends no refusal, and nor are three reads an upgrade runs, `flow check`,
+      `flow doctor` without `--fix` and `flow init --print-instructions`, told by the subcommand (the first argument that is
+      no option and no value of `--root` or `--today`); every other command, the other reads included, is refused as before.
 
 Anything unexpected (no data directory, input that is no JSON, an error) passes silently with exit 0, and a pass prints
 nothing.  Claude Code only: the other agents run no hook of this plugin.  Standard library only, one file.
@@ -53,6 +55,21 @@ def asks_help(args):
     return any(a in ("-h", "--help") for a in args)
 
 
+def passes_unloaded(args):
+    """Whether the arguments of a flow command are a help request or one of three reads an upgrade runs, which write nothing:
+    `check`, `doctor` without `--fix` (nor any abbreviation of it) and `init --print-instructions`; the subcommand is the first
+    argument that is no option and no value of `--root` or `--today` (`--root=X` is one word)."""
+    if asks_help(args):
+        return True
+    i = 0
+    while i < len(args) and args[i].startswith("-"):
+        i += 2 if args[i] in ("--root", "--today") else 1
+    if i >= len(args):
+        return False
+    sub, rest = args[i], args[i + 1:]
+    return sub == "check" or (sub == "doctor" and not any(a.startswith("--f") for a in rest)) or (sub == "init" and "--print-instructions" in rest)
+
+
 def runs_flow(segment):
     """Whether one simple command of a shell line runs the flow script: `python3 PATH/flow.py …` (an env assignment, `uv run`,
     `timeout N` or an option before the interpreter allowed), the script run by its own name, `bash -c 'LINE'` over such a
@@ -76,8 +93,8 @@ def runs_flow(segment):
         rest = words[1:]
         while rest and rest[0].startswith("-"):
             rest.pop(0)
-        return bool(rest) and rest[0].rsplit("/", 1)[-1] == "flow.py" and not asks_help(rest[1:])
-    return (first == "flow.py" or (first == "flow" and len(words) > 1)) and not asks_help(words[1:])
+        return bool(rest) and rest[0].rsplit("/", 1)[-1] == "flow.py" and not passes_unloaded(rest[1:])
+    return (first == "flow.py" or (first == "flow" and len(words) > 1)) and not passes_unloaded(words[1:])
 
 
 def logical_line(text):

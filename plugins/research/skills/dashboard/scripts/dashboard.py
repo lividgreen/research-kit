@@ -32,7 +32,8 @@ Components are mounted in this order, the first of a name and then the first of 
 
 So `/` opens the kit's workspace, `Research`, wherever the flow or the library is mounted.  The components' page is at
 `/components`, a path no component's mount may take, and the header links to it only while a component reports a
-problem: a manifest's `problems`, a manifest of a newer protocol, or a component that did not answer its manifest.
+problem: a manifest's `problems`, a manifest of a newer protocol, or a component that did not answer its manifest;
+opening the components' page asks again each component that did not answer, and mounts one that now answers.
 
 Views: `markdown` (a field rendered as Markdown), `lines` (a list of lines), `list` (the records of an
 answer, laid as cards where the manifest has `card` and as a table of rows where it has none; the query
@@ -99,6 +100,7 @@ class Component:
     def __init__(self, name, command, root):
         self.name, self.command, self.root = name, list(command), root
         self.manifest = None
+        self.why = None  # why the last `load` refused, None while the component is mounted or not yet asked
         self.protocol, self.space, self.faces = PROTOCOL, name, {}
 
     def ask(self, *args):
@@ -123,6 +125,16 @@ class Component:
         return {"ok": False, "problems": [{"msg": f"{what}: {why}"}]}
 
     def load(self):
+        """Ask for the manifest and read it; a refusal is kept in `why` and raised."""
+        try:
+            self._load()
+        except Refused as e:
+            self.why = str(e)
+            raise
+        self.why = None
+        return self
+
+    def _load(self):
         ans = self.ask("pages")
         m = ans.get("pages")
         if not isinstance(m, dict) or not m.get("mount") or not isinstance(m.get("routes"), list):
@@ -141,7 +153,6 @@ class Component:
             self.routes.append((re.compile(rx), rt))
         self.routes.sort(key=lambda x: "{" in x[1]["path"])  # fixed paths before templated ones
         self.links = [(re.compile(l["pattern"]), l["path"]) for l in m.get("links") or []]
-        return self
 
     def route(self, path):
         for rx, rt in self.routes:
@@ -427,6 +438,40 @@ def first_per_mount(comps):
     name may answer the mount of a component found after it, and two never share one."""
     seen = set()
     return [c for c in comps if not (c.mount in seen or seen.add(c.mount))]
+
+
+class Live:
+    """The site the server answers with.  Each component is kept, in its start-up order; opening the components' page asks
+    again each one that did not answer, and the site is then rebuilt under a lock: a request takes the site once, so the
+    server's threads see one site, never a half-built one."""
+
+    def __init__(self, comps):
+        self.order = list(comps)
+        self.lock = threading.Lock()
+        self.site = self.built()
+
+    def built(self):
+        """The site of the components that answer, the first of each mount kept, and the reasons of the rest."""
+        return Site(first_per_mount([c for c in self.order if c.manifest and c.why is None]), [c.why for c in self.order if c.why])
+
+    def ask_again(self):
+        with self.lock:
+            pending = [c for c in self.order if c.why]
+            for c in pending:
+                try:
+                    c.load()
+                except Refused:
+                    pass  # `why` holds the new reason
+            if pending:
+                self.site = self.built()
+
+    def respond(self, path):
+        if urlparse(path).path.rstrip("/") == COMPONENTS:  # no other request asks a component again
+            self.ask_again()
+        return respond(self.site, path)
+
+    def error(self, title, msg, code):
+        return self.site.error(title, msg, code)
 
 
 # --- rendering -----------------------------------------------------------------
@@ -909,7 +954,7 @@ class Site:
                          f' in the workspace {esc(c.space)}</p>{newer}{bad}<ul class="recs">{items}</ul></section>')
         for why in self.unanswered:
             cards.append(f'<section class="panel"><h2>Not mounted</h2><p class="bad small">{esc(why)}</p>'
-                         f'<p class="mut small">A component is asked for its manifest once, at start-up; it is asked again when the dashboard is started again.</p></section>')
+                         f'<p class="mut small">A component that did not answer its manifest is asked again each time this page is opened.</p></section>')
         return self.page("Dashboard", f'<h1>Dashboard</h1><p class="meta">{len(self.comps)} component(s) mounted; '
                          f'every page is the component\'s own answer, through its command with <code>--json</code>.</p>'
                          f'<div class="grid">{"".join(cards)}</div>')
@@ -1224,7 +1269,7 @@ def respond(site, path):
 
 # --- server --------------------------------------------------------------------
 
-def make_handler(site, host="127.0.0.1", allow_hosts=()):
+def make_handler(live, host="127.0.0.1", allow_hosts=()):
     loopback = host in ("127.0.0.1", "localhost", "::1")
     allowed = {host.lower(), "localhost", "127.0.0.1", "[::1]", "::1"} | {h.lower() for h in allow_hosts}
     if not loopback:  # reached from another device: by this machine's names, or by any address
@@ -1248,13 +1293,13 @@ def make_handler(site, host="127.0.0.1", allow_hosts=()):
             fetch_site, mode = self.headers.get("Sec-Fetch-Site"), self.headers.get("Sec-Fetch-Mode")
             origin = self.headers.get("Origin")
             if not host_ok(name.lower()):
-                code, text = site.error("Forbidden", "the request names another host", 403)
+                code, text = live.error("Forbidden", "the request names another host", 403)
             elif (fetch_site in ("cross-site", "same-site") and mode != "navigate") or \
                     (origin and urlparse(origin).netloc.lower() != (self.headers.get("Host") or "").lower()):
                 # another site's page may link here, but never load a page of it in the background
-                code, text = site.error("Forbidden", "a page of another site asked for this one", 403)
+                code, text = live.error("Forbidden", "a page of another site asked for this one", 403)
             else:
-                code, text = respond(site, self.path)
+                code, text = live.respond(self.path)
             location = text if code == 302 else None
             data = ("" if location else text).encode("utf-8")
             self.send_response(code)
@@ -1862,6 +1907,91 @@ def selftest():
         expect("a component that does not answer is held, the others mounted, and the dashboard's page names it",
                [c.name for c in mounted] == ["fine"] and len(lost) == 1 and "`pages` did not answer a manifest" in lost[0]
                and "silent" in respond(Site(mounted, lost), "/components")[1])
+        # --- a component that did not answer is asked again when the components' page is opened
+        import urllib.request
+        late_dir = root / "late"
+        late_dir.mkdir()
+        (late_dir / "late.py").write_text(PLAIN.replace('"/plain', '"/late').replace('"mount":', '"workspace": "Late space", "mount":'))
+        (late_dir / "dup.py").write_text(PLAIN.replace('"/plain', '"/late'))
+        (late_dir / "wrap.py").write_text("import os, subprocess, sys\nhere = os.path.dirname(os.path.abspath(__file__))\n"
+                                          "if not os.path.exists(os.path.join(here, 'up')):\n    sys.stderr.write(open(os.path.join(here, 'why')).read())\n    sys.exit(3)\n"
+                                          "sys.exit(subprocess.call([sys.executable, os.path.join(here, 'late.py')] + sys.argv[1:]))\n")
+        (late_dir / "why").write_text("the first reason\n")
+        late = Component("late", [sys.executable, str(late_dir / "wrap.py")], root)
+        dup = Component("dup", [sys.executable, str(late_dir / "dup.py")], root)  # answers the mount the late one will answer, and is mounted at start-up
+        stays = Component("stays", [sys.executable, "-c", "import sys; sys.stderr.write(open(sys.argv[1]).read()); sys.exit(3)", str(late_dir / "why")], root)
+        order = [comps[0], late, dup, stays]
+        asked = []
+        def counting(c, orig):
+            def ask(*a):
+                if a[:1] == ("pages",):
+                    asked.append(c.name)
+                return orig(*a)
+            return ask
+        for c in order:
+            c.ask = counting(c, c.ask)
+        mounted0, lost0 = load_all(order)
+        asked.clear()
+        live = Live(order)
+        code, h = live.respond("/components")
+        expect("a component that did not answer at start-up is listed under Not mounted with its reason, asked again each time the page is opened, and the mounted ones are not asked",
+               [c.name for c in mounted0] == ["stub", "dup"] and len(lost0) == 2 and code == 200 and h.count("<h2>Not mounted</h2>") == 2 and "exited 3: the first reason" in h
+               and "asked again each time this page is opened" in h and asked == ["late", "stays"] and [c.name for c in live.site.comps] == ["stub", "dup"])
+        (late_dir / "why").write_text("the second reason\n")
+        code, h = live.respond("/components/")
+        expect("a component that keeps failing shows its latest reason, not the first", "exited 3: the second reason" in h and "the first reason" not in h
+               and h.count("<h2>Not mounted</h2>") == 2 and asked == ["late", "stays"] * 2)
+        (late_dir / "up").write_text("")
+        before, count = live.site, len(asked)
+        for path in ("/stub/table", "/dup", "/", "/components/x", "/nowhere"):
+            live.respond(path)
+        expect("no other request asks a component again: a component that answers now stays unmounted until the page is opened",
+               live.site is before and len(asked) == count and [c.name for c in live.site.comps] == ["stub", "dup"] and live.site.spaces == ["Research", "Stub"])
+        code, h = live.respond("/components")
+        expect("the page mounts a component that answers now, the first of a mount kept in start-up order, and one that still fails keeps its reason",
+               code == 200 and [c.name for c in live.site.comps] == ["stub", "late"] and h.count("<h2>Not mounted</h2>") == 1 and "exited 3: the second reason" in h
+               and asked[count:] == ["late", "stays"] and live.site.spaces == ["Research", "Late space"])
+        code, h = live.respond("/late/table")
+        expect("a component mounted so has its workspace in the header and its mount served, and the link to the components' page stays while another is not mounted",
+               code == 200 and 'href="/late/table"' in h and ">Late space</a>" in h and live.site.reports_problem() and COMPONENTS in h)
+        stays.command = [sys.executable, str(late_dir / "late.py")]
+        stays.name, stays.root = "stays", root
+        code, h = live.respond("/components")
+        expect("a last component that answers leaves nothing under Not mounted and the header no link to the components' page",
+               live.site.unanswered == [] and not live.site.reports_problem() and "<h2>Not mounted</h2>" not in h and COMPONENTS not in live.site.page("T", "x"))
+        # the server's threads: a real server answers the page from several threads at once, each request seeing one site
+        (late_dir / "up").unlink()
+        c2, d2 = Component("late", [sys.executable, str(late_dir / "wrap.py")], root), Component("dup", [sys.executable, str(late_dir / "dup.py")], root)
+        load_all([comps[0], c2, d2])
+        asks2 = []
+        slow_ask = c2.ask
+        def slow_pages(*a):  # slow enough that all four requests meet the one that asks, so only a lock lets it be asked once
+            if a[:1] == ("pages",):
+                asks2.append(a[:1])
+                time.sleep(0.5)
+            return slow_ask(*a)
+        c2.ask = slow_pages
+        live2 = Live([comps[0], c2, d2])
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(live2))
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            def fetch(path):
+                with urllib.request.urlopen(f"http://127.0.0.1:{srv.server_address[1]}{path}", timeout=60) as r:
+                    return r.status, r.read().decode()
+            (late_dir / "up").write_text("")
+            got = []
+            ts = [threading.Thread(target=lambda: got.append(fetch("/components")[1])) for _ in range(4)]
+            for t in ts:
+                t.start()
+            for t in ts:
+                t.join()
+            expect("over a real server, four pages opened at once each show the late component mounted and nothing under Not mounted, and its mount answers",
+                   len(got) == 4 and all('href="/late"' in h and "<h2>Not mounted</h2>" not in h for h in got) and [c.name for c in live2.site.comps] == ["stub", "late"]
+                   and fetch("/late/table")[0] == 200)
+            expect("the four pages opened at once ask the late component once, the others waiting for the lock", asks2 == [("pages",)])
+        finally:
+            srv.shutdown()
+            srv.server_close()
         def said(code):
             return Component("c", [sys.executable, "-c", code], root).ask("pages")
         broke = said("import sys; sys.stderr.write('noise\\nit broke\\n'); sys.exit(3)")["problems"][0]["msg"]
@@ -2594,7 +2724,8 @@ def _main():
         comps = discover(root, a.component or ())
         if not comps:
             raise Refused(f"nothing to mount at {root}: no dashboard.toml, no component beside this skill with its bindings file, no flow or library on PATH")
-        comps, unanswered = load_all(comps)
+        found = comps
+        comps, unanswered = load_all(found)
         if not comps:
             raise Refused("; ".join(unanswered))
     except Refused as e:
@@ -2613,14 +2744,14 @@ def _main():
             what = "run " + " ".join(p["run"]) if "run" in p else "file " + p["file"]
             print(f"dashboard: page {p['title']} at {mounts[p['workspace']]}/{p['path']}  {p['view']}  workspace {p['workspace']}  {what}")
         return 0
-    site = Site(comps, unanswered)
+    live = Live(found)
     host = a.host.strip("[]")  # `[::1]` and `::1` alike, so the loopback's Host check holds for both
     server = ThreadingHTTPServer
     if ":" in host:
         class server(ThreadingHTTPServer):
             address_family = socket.AF_INET6
     try:
-        srv = server((host, a.port), make_handler(site, host, a.allow_host))
+        srv = server((host, a.port), make_handler(live, host, a.allow_host))
     except OSError as e:  # the port taken, the address not this machine's
         print(f"dashboard: cannot serve on {a.host} port {a.port}: {e}", file=sys.stderr)
         return 2
