@@ -7,6 +7,7 @@ Each release is a tag; the version is read from the tag and the version fields `
 The `research` plugin:
 
 - The `library` skill's body is cut to what a session reads each time: "Internal documents", "Claims" and "Reference entries of the project's documents" moved, each whole and word for word, to `references/documents.md`, and "Rules the check enforces" to `references/checks.md`, a short sentence staying in each part to say when to open the file.
+- The `research-init` skill's body is cut to what a run that only moves a version reads: the probe's items and the upgrade section's steps moved, word for word, to `references/probe.md`, the bodies of steps 4, 5 and 6 to `references/first-setup.md` and the evidence forms' options to `references/forms.md`, a short sentence or a one-line step staying in each place to say when to open the file.
 
 The repository:
 
