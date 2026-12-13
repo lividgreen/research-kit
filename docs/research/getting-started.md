@@ -120,7 +120,6 @@ drawn: null
 started: null
 due: null
 after: null
-rank: null
 parked: null
 blocked_by: null
 closed: null
@@ -132,7 +131,7 @@ tags:
 ---
 ```
 
-The front matter is what the tool owns: `state`, `owner`, `drawn`, `started`, `rank`, `parked`, `blocked_by`, `closed` and the rest move only through a transition (`flow draw task-0001 --owner agent`, `flow make task-0001 --resolution notes.md`), `references` through `--ref` at the mint and `flow ref` after it, `value`, how much the task is worth, at the mint or with `flow set`, and `due` and `after`, a due date and what follows the task's completion, are set at the mint or with `flow set`.
+The front matter is what the tool owns: `state`, `owner`, `drawn`, `started`, `parked`, `blocked_by`, `closed` and the rest move only through a transition (`flow draw task-0001 --owner agent`, `flow make task-0001 --resolution notes.md`), `references` through `--ref` at the mint and `flow ref` after it, `value`, how much the task is worth, at the mint or with `flow set`, and `due` and `after`, a due date and what follows the task's completion, are set at the mint or with `flow set`.
 The body below it is yours, one sentence per line.
 
 ### What a failed check looks like
