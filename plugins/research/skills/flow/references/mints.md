@@ -16,7 +16,7 @@ A tag is a word several records share, so that `flow find --tag` lists them: bef
 | `flow goal "…"` | none |
 | `flow direction "…"` | none |
 
-A title over `[card] title_max` characters (100 where unset) and a summary over `[card] summary_max` (500) are refused, the refusal giving the length, the limit, where the rest goes (the summary for a title and the body for a summary) and, on a line of its own, the text cut at the limit (`at the limit it reads: «…»`), so the rewrite has a mark; a summary is one paragraph on one line of the file, and a newline in one is refused.
+A title and a summary are held to the project's limits, which `flow state` prints in its first line, and a summary is one paragraph on one line of the file.
 `--value` is one of `[card] values`, `low`, `medium` and `high` in rising order where `flow.toml` binds none, and never required: a card minted without it is not judged and carries `value: null`; a word outside the list is refused, the refusal naming the list; a finding takes it as a card does, and one minted without it has no `value` key and reads as not judged.
 A question is minted with its `checked` date at today; a finding it comes from, or a wrong question it re-states, is a `--ref`, and a document it is framed from, an ADR or a report, is its `--source PATH`.
 A source with a path's shape (no space, a `/` or an extension) is held to the tree; one in words takes a space.
@@ -42,7 +42,6 @@ Work that passes neither is done in the turn and named in the log entry, and an 
 An operation that finds a big piece of work recommends a task and does not do it: `flow task "…" --summary "…" --body FILE --ref ID` mints it, its body saying what was being attempted and what done means.
 Independent pieces of work are not bundled into one task, and a task whose done cannot be stated at once is split; `size` is an estimate for ordering.
 A task may carry a due date (`--due YYYY-MM-DD`, `flow set T due DATE|none`), which never moves a rank: the index lists the open tasks that have one under `Due`, soonest first, `flow state` prints that list first, within `[index] due_within` days where `flow.toml` binds it (the index keeps the whole list, since it never reads the day), and names a date that has passed, and `flow check` warns on one, never fails; a not-before date is a block on the date written alone (`flow block T --on 2026-12-01 --reason "…"`), which holds until that day.
-A due date is a day of the calendar: `--due 2026-13-01` is refused.
 A task may carry a post-done instruction (`--after "…"`, `flow set T after "…"|none`), free text written at the open and printed by `make` and `abort` at the close for the agent to follow; a repeat is the agent minting the follow-up after the make, no interval in the script.
 Tags are free words and no vocabulary is validated: `research` and `upkeep` are the usual ones, written at the mint (`--tag`) and changed after it with `flow tag ID +T -U`, a project's own words beside them; `flow tags` reports every tag in use with the records carrying it and the records carrying none, and a project's rule that rides on a tag is unchecked.
 The tag `rider` marks a task riding the next piece of work handed to another session, read by `flow find --tag rider --ready`; the tag `conjecture` marks a conjecture.
@@ -90,7 +89,7 @@ The agent judges the `value` at every mint of a card, and the `size` at a questi
 It changes either with `flow set ID value V --note "why"` or `flow set ID size S --note "why"` when the person says so or the work shows the judgment was wrong (a consequence, a discussion, a finding), the note saying what changed it; `none` clears one (a card's `value` is then `null`, a finding's key is removed), and a question's `checked` stays as it was.
 A value is a judgment, never a rank: it moves no card up the ranked list by itself, and a rank is still the agent's order, `whatsnext` reading the value and the size when it sets it.
 `flow find --value V` lists the ideas, questions, tasks and findings of that value, and `flow find --value none` every one not judged, the closed among them, `--state open` with it giving the live cards, which are the cards to judge and list no finding, a finding being `standing`; `--type finding` narrows either to the findings.
-The check fails a value outside `[card] values`, on a finding as on a card, and nothing warns on a record not judged.
+Nothing warns on a record not judged; a value the check fails (V3, outside `[card] values`) is mended with `flow set ID value V`, on a finding as on a card.
 
 ### A finding's value
 

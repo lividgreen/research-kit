@@ -50,5 +50,5 @@ The plugin has one CLI, `formal`, and its script lives in the `land` skill (`ski
 `formal init` writes `formal.toml` at the project root: the workspace and its instructions file, the manifests and how they are regenerated, the library roots with their package directories, the documents whose cited names and anchors are read, what ships and the register it never carries, the handoff's bans; [The formal setup](../../docs/formal/formal-init.md) shows the file whole.
 The prover's language server is registered by the project itself (its own `.mcp.json`), since the workspace path is the project's; the agent uses whatever prover tools are registered.
 The prover agent's copies for each client, and the model Claude Code's copy pins, are on [The handoff](../../docs/formal/handoff.md).
-Which statement is proved next, how ties are ordered and what a wall is are the `research` plugin's `method` skill, under "With a prover".
+Which statement is proved next, how ties are ordered and what a wall is are the `research` plugin's `method` skill, under "With a prover" (its `references/targets.md`).
 The rules these skills are written around come from that project, each contestable; the incidents behind them stay in its log, which is not public.

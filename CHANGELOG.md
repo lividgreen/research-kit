@@ -4,6 +4,18 @@ Each release is a tag; the version is read from the tag and the version fields `
 
 ## Unreleased
 
+**Upgrading**: this release moves each card's place on the ranked list out of the records into one file.
+Move the plugins and the hooks' `rev` as [Install](docs/install.md#following-the-releases) says, `research` and, where the `formal` plugin is set up, `formal` to the same release, and restart.
+Then run `/research:research-init`: its `records` step runs `flow doctor --fix`, which writes the ranks file, `RANKS.md` in the records directory unless `[paths] ranks` binds another, deletes the `rank` field from every card and re-renders the index; until it has run, `flow check` fails each card that holds the field.
+`flow doctor` also notes three optional keys an older `flow.toml` lacks, `[paths] ranks`, `[read] budget` and `[reflow] abbreviations`; none is needed, the default standing where it is absent.
+Stage the ranks file with the records, the index among them: the hook's check reads the staged tree, and where the ranks file is left out it fails the index as stale.
+A script of the project's that reads a card's `rank` from its file reads the ranks file instead, a card's place being its line among the items; `flow find --json` and `flow show --json` give `rank` as before.
+`flow rank ID N` prints `ranked ID (rank N) — Title` where it printed `changed ID (…) — Title`, and under `--json` its `changed` list holds only a question, whose `checked` date it writes, the cards placed and cleared being in `ranked` and `unranked`; a script of the project's that reads that line or that list reads the new ones.
+A mint of an idea, a question or a task now takes `--body`, a file or `-` for text piped in, and is refused without one or with a blank one; a script of the project's that mints a card passes it.
+`flow show ID` now prints within the read budget, 14,000 characters unless `[read] budget` in `flow.toml` sets another, and counts the dated notes it leaves out; `flow show ID --all` prints the card whole.
+A dated note is a line that opens with the day, an em dash and a space (`YYYY-MM-DD —`), which every transition writes; a line written by hand that opens with a day in another form (`2026-03-02: …`, `2026-03-02 …`) is no longer a note but text of the statement or of the note above it, so a badge's evidence written so no longer names its tag, and `flow check` warns of it.
+The built-in reflow no longer splits after a locator before a number (`p. 12`, `vol. 54`, `no. 7`) and never after a word listed under `[reflow] abbreviations` in `flow.toml` and `library.toml`; a project that bound a reflow module only for its abbreviations lists them there and unbinds the module, and a line the reflow split at such a place before stays split until it is joined by hand.
+
 The `research` plugin:
 
 - The `library` skill's body is cut to what a session reads each time: "Internal documents", "Claims" and "Reference entries of the project's documents" moved, each whole and word for word, to `references/documents.md`, and "Rules the check enforces" to `references/checks.md`, a short sentence staying in each part to say when to open the file.
@@ -35,6 +47,8 @@ The `research` plugin:
   A mint's `--tag T`, `flow tag ID +T` and a part of `flow split` that write a tag no other record holds print after their lines ``tag T is new: no other record holds it (`flow tags --counts` lists the tags in use)``, nothing refused, and under `--json` the key `new_tags`.
 - `flow balance [--top N]` reads the records and writes nothing: under headings of its own, the open cards and the standing findings whose statement is over `[read] budget`, those whose history is long, the cards returned most, the records named most, each open goal and direction with the questions that serve it and the findings within two links, three counts of loose records (ids under `--json`), the tags and the files a session reads whole; it is a list of signals and refuses nothing.
   `flow pages` gives the dashboard a page for it, `/flow/balance`; the `flow` skill's `references/balance.md` gains "The signals" and "Re-balancing a project", and `whatsnext` reads the balance with its inventory.
+- The `method` skill's body is cut to what a session reads each time: "Review", "Terminology" and "Documents" moved, each whole and word for word, to `references/documents.md`, and "Before pricing a target", "Changing the target honestly" and "With a prover" to `references/targets.md`, a table at the end of `SKILL.md`, "Where the rest is", saying which file to open for which work; the sentences of other skills that name a moved part name its file after it.
+- The `flow` skill no longer restates what the script's own message says: nine sentences are gone or shortened, on what a refused write reports (nothing written, the id not taken, the fix for MD032 and MD033), a title, a summary and a due date out of bounds, a value outside `[card] values`, a `--reason` that is the placeholder, the question `flow check` fails after its finding is removed, a block that would never hold, the refusals `flow ref` and `flow serves` share with `flow tag`, and the bullets of "Invariants the validator enforces", which are now one sentence saying that each failure carries its code, says what failed and names the command that mends it.
 
 The documentation:
 
