@@ -154,8 +154,8 @@ def main():
                          "permissionDecisionReason": "nothing of this command ran, the other commands chained with the flow command among them: load the `flow` skill (research:flow), then run it again"}
         flow_cmd = 'python3 "${CLAUDE_PLUGIN_ROOT}/skills/flow/scripts/flow.py" state'
         check("a flow command with the skill not loaded is denied, once, with the way out",
-              denied(bash("s1", flow_cmd)[1]) and bash("s1", flow_cmd) == (0, "") and bash("s1", "flow check") == (0, ""))
-        check("another session is refused once on its own", denied(bash("s2", "flow check")[1]) and bash("s2", "flow check") == (0, ""))
+              denied(bash("s1", flow_cmd)[1]) and bash("s1", flow_cmd) == (0, "") and bash("s1", "flow state") == (0, ""))
+        check("another session is refused once on its own", denied(bash("s2", "flow state")[1]) and bash("s2", "flow state") == (0, ""))
         hook("PostToolUse", session_id="s3", tool_name="Skill", tool_input={"skill": "research:flow"})
         check("the Skill call that loads `research:flow` lets the session's flow commands pass, silently", bash("s3", flow_cmd) == (0, ""))
         hook("PostToolUse", session_id="s4", tool_name="Skill", tool_input={"skill": "flow"})
@@ -164,43 +164,53 @@ def main():
         hook("PostToolUse", session_id="s5", tool_name="Read", tool_input={"skill": "research:flow"})
         check("another skill, or another tool naming it, loads nothing", denied(bash("s5", flow_cmd)[1]))
         hook("UserPromptExpansion", session_id="s6", command_name="research:flow")
-        check("a typed /research:flow loads it", bash("s6", "flow check") == (0, ""))
+        check("a typed /research:flow loads it", bash("s6", "flow state") == (0, ""))
         hook("UserPromptExpansion", session_id="s7", command_name="research:whatsnext")
-        check("a typed /research:whatsnext does not", denied(bash("s7", "flow check")[1]))
+        check("a typed /research:whatsnext does not", denied(bash("s7", "flow state")[1]))
         not_flow = ["git status", "git commit -m 'run `flow check`; python3 flow.py'", "cat plugins/research/skills/flow/scripts/flow.py", "ls flow",
                     "echo flow check", "grep -n flow flow.toml", "python3 other.py flow.py", "cat <<'EOF'\nflow check\nEOF", "",
                     'git commit -m "Fix the hook\n\nflow check\npython3 flow.py state"', "echo done # flow check", "python3 -m py_compile flow.py"]
         check("a command that is not a flow command passes, and spends no refusal",
-              all(bash("s8", c) == (0, "") for c in not_flow) and denied(bash("s8", "flow check")[1]))
-        forms = [flow_cmd, "python3 ${CLAUDE_PLUGIN_ROOT}/skills/flow/scripts/flow.py check", "python3.12 -u .agents/skills/flow/scripts/flow.py show task-0001",
-                 "cd sub && FOO=1 python3 /a/b/flow.py make task-0001 --resolution r.md", "flow check --staged", "git add -A; flow state | head",
-                 "uv run python3 plugins/research/skills/flow/scripts/flow.py check", "echo go\npython3 flow.py state",
-                 'git commit -m "two\nlines" && flow check', "bash -c 'python3 flow.py state'", "timeout 30 python3 flow.py state", "./flow.py state", "uv run flow.py state"]
+              all(bash("s8", c) == (0, "") for c in not_flow) and denied(bash("s8", "flow state")[1]))
+        forms = [flow_cmd, "python3 ${CLAUDE_PLUGIN_ROOT}/skills/flow/scripts/flow.py show task-0001", "python3.12 -u .agents/skills/flow/scripts/flow.py show task-0001",
+                 "cd sub && FOO=1 python3 /a/b/flow.py make task-0001 --resolution r.md", "flow touched --since HEAD", "git add -A; flow state | head",
+                 "uv run python3 plugins/research/skills/flow/scripts/flow.py state", "echo go\npython3 flow.py state",
+                 'git commit -m "two\nlines" && flow state', "bash -c 'python3 flow.py state'", "timeout 30 python3 flow.py state", "./flow.py state", "uv run flow.py state"]
         check("each form the skill and the package give for a flow command is one", all(denied(bash(f"form{i}", c)[1]) for i, c in enumerate(forms)))
         helps = ["python3 PATH/flow.py evidence --help", "flow -h", "python3 flow.py --help", "flow.py show -h", "bash -c 'flow check --help'"]
         check("a flow command that only asks for help passes with the skill not loaded, and spends no refusal",
-              all(bash("s8h", c) == (0, "") for c in helps) and denied(bash("s8h", "flow check")[1]))
+              all(bash("s8h", c) == (0, "") for c in helps) and denied(bash("s8h", "flow state")[1]))
+        reads = ["flow check", "python3 PATH/flow.py check --staged", "flow doctor", "flow doctor --all", "flow init --print-instructions", "flow --root X check",
+                 "python3 PATH/flow.py --json doctor", "flow --root=X doctor", "flow --today 2026-12-13 --root X check", "bash -c 'flow check'",
+                 "cd sub && flow check && flow doctor"]
+        check("flow check, flow doctor without --fix and flow init --print-instructions pass with the skill not loaded, spend no refusal and leave no marker",
+              all(bash("s8r", c) == (0, "") for c in reads) and not (data_dir / "refused--s8r").exists() and denied(bash("s8r", "flow state")[1]) and (data_dir / "refused--s8r").is_file())
+        writes = ["flow doctor --fix", "flow init", "flow state", "flow --root X doctor --fix", "python3 PATH/flow.py doctor --fix --all", "flow doctor --fi", "flow init --records r",
+                  "flow init --print", "flow --root X state", "flow --root=X init", "flow --today doctor", "flow --root", "flow check && flow doctor --fix", "flow check; flow log add e.md",
+                  "flow doctor && flow state", "bash -c 'flow doctor --fix'", "flow touched", "flow report whatsnext", "flow show task-0001", "flow --json state --check"]
+        check("every other command, the other reads included, is refused: flow doctor --fix (whatever its spelling), flow init, flow state and the rest",
+              all(denied(bash(f"w{i}", c)[1]) for i, c in enumerate(writes)))
         check("a command that is no help request is still refused", all(denied(bash(f"nh{i}", c)[1]) for i, c in enumerate(
               ["python3 PATH/flow.py evidence finding-0001 --note help", "flow --helpful", "flow check; flow state -h2",
                "flow --help && flow set task-0001 --state done", "bash -c 'flow -h; flow state'", "flow state --help-me"])))
         check("a help word that is a flag's value is the script's own help request, argparse printing help for it, so it passes",
               all(bash("s8q", c) == (0, "") for c in ['flow note task-0001 --body "-h"', 'flow evidence finding-0001 --retire a --reason "--help"']))
         check("with no flow.toml from the working directory up, a flow command passes, and spends no refusal",
-              bash("s9", "flow check", cwd=str(bare)) == (0, "") and denied(bash("s9", "flow check")[1]))
-        check("a flow.toml above the working directory counts", denied(bash("s10", "flow check", cwd=str(sub))[1]))
+              bash("s9", "flow state", cwd=str(bare)) == (0, "") and denied(bash("s9", "flow state")[1]))
+        check("a flow.toml above the working directory counts", denied(bash("s10", "flow state", cwd=str(sub))[1]))
         hook("PostToolUse", session_id="s11", tool_name="Skill", tool_input={"skill": "research:flow"})
         check("a subagent is keyed apart: the session's load does not cover it, it is refused once, and its own load covers it",
-              denied(bash("s11", "flow check", agent_id="a1")[1]) and bash("s11", "flow check", agent_id="a1") == (0, "") and bash("s11", "flow check") == (0, "")
-              and denied(bash("s11", "flow check", agent_id="a2")[1])
+              denied(bash("s11", "flow state", agent_id="a1")[1]) and bash("s11", "flow state", agent_id="a1") == (0, "") and bash("s11", "flow state") == (0, "")
+              and denied(bash("s11", "flow state", agent_id="a2")[1])
               and hook("PostToolUse", session_id="s11", agent_id="a3", tool_name="Skill", tool_input={"skill": "research:flow"}) == (0, "")
-              and bash("s11", "flow check", agent_id="a3") == (0, ""))
+              and bash("s11", "flow state", agent_id="a3") == (0, ""))
         check("malformed input, a missing data directory or session id, and other events pass with exit 0 and no output",
               all(hook("PreToolUse", raw=raw) == (0, "") for raw in ("", "not json", "[]", "null", '{"hook_event_name": "PreToolUse"}', '{"tool_input": 3}'))
-              and bash("s12", "flow check", env=False) == (0, "")
-              and hook("PreToolUse", tool_name="Bash", tool_input={"command": "flow check"}) == (0, "")
-              and hook("PreToolUse", session_id="s12", tool_name="Bash", tool_input="flow check") == (0, "")
+              and bash("s12", "flow state", env=False) == (0, "")
+              and hook("PreToolUse", tool_name="Bash", tool_input={"command": "flow state"}) == (0, "")
+              and hook("PreToolUse", session_id="s12", tool_name="Bash", tool_input="flow state") == (0, "")
               and hook("PreToolUse", session_id="s12", tool_name="Bash", tool_input={"command": ["flow", "check"]}) == (0, "")
-              and hook("PreToolUse", session_id="s12", tool_name="Read", tool_input={"command": "flow check"}) == (0, "")
+              and hook("PreToolUse", session_id="s12", tool_name="Read", tool_input={"command": "flow state"}) == (0, "")
               and hook("SessionStart", session_id="s12") == (0, ""))
         old = data_dir / "loaded--ancient"
         old.write_text("", encoding="utf-8")

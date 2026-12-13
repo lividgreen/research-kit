@@ -4,6 +4,16 @@ Each release is a tag; the version is read from the tag and the version fields `
 
 ## Unreleased
 
+The `research` plugin:
+
+- Opening `/components` asks again each component that did not answer its manifest, and mounts one that now answers, its workspace in the header and its mount served; one that still fails shows its latest reason, and no other request asks again.
+- The hook lets `flow check`, `flow doctor` without `--fix` and `flow init --print-instructions` pass with no marker and no refusal spent, told by the subcommand; every other flow command is refused once as before.
+- The `research-init` skill writes the setup's own entry in the log where one is bound, `flow state --check` then naming the Freeze paragraph until the next freeze, and loads the `flow` skill before its first flow command the hook does not let pass.
+
+The `formal` plugin:
+
+- The `formal` probe's proposal `prover language server` prints the `uvx` line only where `uv` is on PATH, else `pip install lean-lsp-mcp` and a `.mcp.json` that runs `lean-lsp-mcp`.
+
 ## v0.16.1 — 2026-12-13
 
 **Upgrading**: a release that migrates no record.

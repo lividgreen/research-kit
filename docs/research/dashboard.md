@@ -34,7 +34,7 @@ A workspace's link goes to the home page of its first component that names one, 
 `/` opens the first workspace, that of the first component mounted, which is `Research` wherever the flow or the library is mounted, a project's own component of another name standing after them; it is the page listing the components where that workspace holds several and none names a home.
 The page listing the components is also at `/components`, a path no component's mount may take, and the header links to it, after the navigation, only while a component reports a problem: a manifest's `problems`, a manifest of a newer protocol, or a component that did not answer its manifest.
 A component that did not answer, or whose mount is `/components` or lies under it, is not mounted, and the page names it with the reason.
-A component is asked for its manifest once, at start-up, so one left out is asked again only when the dashboard is started again.
+A component that did not answer is asked again each time the page is opened, and one that now answers a manifest the dashboard can mount is mounted from then on; no other request asks again.
 The flow names the table, `/flow`, and the library none.
 
 **The table** is the flow's home page, the zones of `flow table` in its order, each a heading in the serif, then a row of cards that wraps:
