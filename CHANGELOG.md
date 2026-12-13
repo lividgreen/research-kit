@@ -4,8 +4,17 @@ Each release is a tag; the version is read from the tag and the version fields `
 
 ## Unreleased
 
+**Upgrading**: a release that migrates no record.
+Move the plugins and the hooks' `rev` as [Install](docs/install.md#following-the-releases) says, and restart.
+A script of the project's that reads `flow report freeze --json` finds the kind `evidence changed` of `finding_groups` under two names, `evidence added or swapped` and `evidence retired`.
+The setup's probe names a missing tool with its own page and no installer's command, and its environment no longer holds the item `installers`.
+
 The `research` plugin:
 
+- `flow report freeze` reads a question shown impossible by a finding as ``shown impossible by `finding-0001` `` and a finding removed with a reason as the reason's first sentence, in place of a place for the agent's words; `clause: null` under `--json` no longer stands for either.
+- `flow report freeze` tells a finding's evidence added or swapped from one retired: `finding_groups` holds the kinds `evidence added or swapped` and `evidence retired` in the place of `evidence changed`, a finding under the first where it holds an item it lacked at the base, else under the second, and a list that differs in order alone under neither; the clause of a finding that holds an item it lacked and no new note names reads ``evidence `statistical:probes/e.py` added``, joined by a semicolon to what the clause already says; the `freeze` skill says that a row that reads only a retire owes no second read.
+- `flow doctor --fix` does not carry its own sentence forward: where the log held no State paragraph, the next entry it writes opens with its own line and the sentence "The log held no State paragraph to carry forward." again, and not with the first entry's paragraph and "carried forward unchanged".
+- `flow init --print-instructions` adds, where the log is bound, the sentence "What else an entry carries, a `**Decided alone.**` paragraph, a line naming the model and the plugin's version, and at a freeze the `**Freeze.**` paragraph, the `flow` and `freeze` skills say; the project's own rules for its log add to them and replace none."
 - `/components` names a component whose command fails by its exit code: `COMMAND pages: exited 3: it broke` with the last line of its standard error, `COMMAND pages: exited 3` where that is empty, and `COMMAND pages: printed no JSON object` where it exits 0; a command that prints a JSON object and exits non-zero is taken as its answer, as `flow check` does.
 - The dashboard's header marks the page alone in bold: the current workspace shows in the text colour and the other workspaces muted, and a card's id carries itself as its `title`, so a long `formal:PATH#NAME` id shows whole on hover.
 - The setup's probe names a missing tool with its own page and no installer's command, the environment no longer holds the item `installers`, and the `research-init` skill says the way to install is this machine's, picked with the person; the Install page names `prek` and `pre-commit` by their pages.

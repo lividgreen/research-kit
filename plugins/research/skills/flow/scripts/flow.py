@@ -5151,7 +5151,7 @@ def clause_of(r, was):
     old = set(dated_notes(was.body)) if was is not None else set()
     fresh = [n for n in dated_notes(r.body) if n not in old]
     said = lambda n: re.sub(r"^\d{4}-\d{2}-\d{2} — ", "", n)
-    closed_now = r.type in CARDS and r["state"] != "open"
+    closed_now = (r.type in CARDS and r["state"] != "open") or (r.type == "finding" and r["state"] == "removed")
     if closed_now:  # the closing's own note (a resolution); a reopening's, a return's or a pass's was an earlier transition's
         fresh = [n for n in fresh if said(n).startswith("resolution:")]
     elif is_held(r):  # drawn: the draw writes no note, and the notes of a reopening, a return, a pass, an unparking belong to transitions before it
@@ -5173,10 +5173,10 @@ def clause_of(r, was):
             v = r[field] if r.type in ("question", "task") else None
             if isinstance(v, dict) and v.get("reason") and v != (was[field] if was is not None else None):
                 return first_sentence(str(v["reason"])).rstrip(".") or None
-        by = r["answered_by"] if r.type == "question" and r["state"] == "answered" else None
+        by = r["answered_by"] if r.type == "question" and r["state"] in ("answered", "impossible") else None
         into = r["consumed_by"] if r.type == "idea" and r["state"] == "consumed" else None
         if by or into:
-            return f"answered by {tick(by)}" if by else f"consumed into {', '.join(tick(i) for i in into)}"
+            return (f"answered by {tick(by)}" if r["state"] == "answered" else f"shown impossible by {tick(by)}") if by else f"consumed into {', '.join(tick(i) for i in into)}"
         return "drawn into the hand" if is_held(r) and not (was is not None and is_held(was) and was["drawn"] == r["drawn"]) else None
     text = re.sub(r"^\d{4}-\d{2}-\d{2} — (?:returned: |passed from \S+ to \S+: |resolution:\s*|note:\s*)?", "", fresh[-1])
     return first_sentence(text).rstrip(".") or None
@@ -5460,7 +5460,7 @@ def report_whatsnext(cfg, recs, a, today):
 # The most findings that stood at the base and changed which the freeze's report lists a row each; more are one row a kind of change.
 FINDINGS_ROWS = 10
 # The kinds of change of a finding the freeze's report groups by, in its order.
-FINDING_CHANGES = ("evidence changed", "exception set", "exception removed", "crosscheck written", "crosscheck cleared",
+FINDING_CHANGES = ("evidence added or swapped", "evidence retired", "exception set", "exception removed", "crosscheck written", "crosscheck cleared",
                    "title or summary changed", "value changed", "removed", "other")
 
 
@@ -5470,8 +5470,11 @@ def finding_changes(was, now):
     if now is None:
         return ["removed"]
     got = []
-    if list(was["evidence"] or []) != list(now["evidence"] or []):
-        got.append("evidence changed")
+    held_was, held_now = set(was["evidence"] or []), set(now["evidence"] or [])
+    if held_now - held_was:
+        got.append("evidence added or swapped")
+    elif held_was - held_now:
+        got.append("evidence retired")
     for field, word in (("exception", "exception"), ("crosscheck", "crosscheck")):
         if was[field] is None and now[field] is not None:
             got.append(f"{word} {'set' if field == 'exception' else 'written'}")
@@ -5509,8 +5512,16 @@ def report_freeze(cfg, recs, a, today):
                                   (", rank " + str(r["rank"]) if isinstance(r["rank"], int) else ", unranked") if r.type in CARDS else "")
             else:
                 change = f"{was_w} → {now_w}"
+            clause = "minted" if new else clause_of(r, w)
+            if not new and w.type == "finding" and w["state"] == "standing":  # an addition writes no note: the report names the items no new note names
+                old_notes = set(dated_notes(w.body))
+                gained = [n for n in dated_notes(r.body) if n not in old_notes]
+                added = [x for x in dict.fromkeys(r["evidence"] or []) if x not in set(w["evidence"] or []) and not any(f"`{x}`" in n for n in gained)]
+                if added:
+                    said = "evidence " + ", ".join(tick(x) for x in added) + " added"
+                    clause = f"{clause}; {said}" if clause else said
             rows.append({"id": i, "title": r["title"], "type": r.type, "group": group, "was": was_w, "now": now_w, "change": change,
-                         "clause": "minted" if new else clause_of(r, w)})
+                         "clause": clause})
     else:
         for o in table_owners(cfg):
             for r in sorted(held_by(recs, o), key=lambda r: card_order(r, "drawn")):
@@ -5809,16 +5820,23 @@ def top_state(log):
     return para if para and STATE_LABEL.match(para[0]) else None
 
 
+# The doctor's own sentence where the log held no State paragraph; a State that ends with it is the doctor's, not carried forward.
+NO_STATE_SENTENCE = "The log held no State paragraph to carry forward."
+
+
 def doctor_entry(fixed, changed, written, today, state=None, toml=False):
     """The log entry `flow doctor --fix` adds where it wrote an edit: the previous entry's State paragraph carried forward
     unchanged (the one a cold session trusts, which a mechanical edit does not move), a line of its own saying what it fixed,
     then each class with the records it was written on, named in the form `flow state --check` and `flow touched --unnamed`
-    read, the ids in ranges where they run."""
+    read, the ids in ranges where they run.  A `state` that ends with the doctor's own sentence for a log with no State is read
+    as none, so the entry says it again and does not carry it forward."""
     edits = f"{sum(fixed.values())} mechanical edit{'' if sum(fixed.values()) == 1 else 's'} in {len(changed)} record{'' if len(changed) == 1 else 's'}"
     rows = [f"- `{cls}`, {DOCTOR_CLASSES[cls]}: {', '.join(id_runs(written[cls]))}" for cls in sorted(fixed)]
     own = f"`flow doctor --fix` wrote {edits}" + (" and `[evidence] offered` in flow.toml" if toml else "") + " and nothing else."
+    if state and " ".join(l.strip() for l in state).endswith(NO_STATE_SENTENCE):
+        state = None
     head = (state + ["", own + " The State paragraph above is the previous entry's, carried forward unchanged."] if state
-            else [f"**State.** {own} The log held no State paragraph to carry forward."])
+            else [f"**State.** {own} {NO_STATE_SENTENCE}"])
     return [f"## {today} — flow doctor --fix wrote {edits}", ""] + head + ["", "The edits by class, each with the records it was written on:", ""] + rows
 
 
@@ -6896,7 +6914,10 @@ plugin, or `npx skills add`).
 
 LOG_BOUND = """- The log is `{log}`: dated entries, newest first, each `## YYYY-MM-DD — headline` opening with a
   `**State.**` paragraph, the top one the paragraph a cold session trusts; an entry is written by
-  `flow log add FILE` in the same change as the transition it records.
+  `flow log add FILE` in the same change as the transition it records. What else an entry carries, a
+  `**Decided alone.**` paragraph, a line naming the model and the plugin's version, and at a freeze the
+  `**Freeze.**` paragraph, the `flow` and `freeze` skills say; the project's own rules for its log add to
+  them and replace none.
 """
 LOG_UNBOUND = """- The log is not bound yet: `[paths] log` in `flow.toml` names it (dated entries, newest first,
   each `## YYYY-MM-DD — headline` opening with a `**State.**` paragraph, the top one authoritative).
@@ -9647,6 +9668,12 @@ def _selftest():
                 r = subprocess.run([sys.executable, __file__, "init", "--print-instructions"], cwd=t4, capture_output=True, text=True)
                 expect("init --print-instructions with no flow.toml prints the defaults and writes nothing",
                        r.returncode == 0 and "The records are `records/`" in r.stdout and "The log is not bound yet" in r.stdout and not any(Path(t4).iterdir()))
+            owes = ("What else an entry carries, a `**Decided alone.**` paragraph, a line naming the model and the plugin's version, and at a freeze "
+                    "the `**Freeze.**` paragraph, the `flow` and `freeze` skills say; the project's own rules for its log add to them and replace none.")
+            with tempfile.TemporaryDirectory() as t5:
+                flat = lambda d: " ".join(init_instructions(Path(d)).split())
+                expect("the paragraph on a bound log names what an entry owes, by pointing at the skills, once, and an unbound log's paragraph holds no such sentence",
+                       flat(r3).count(owes) == 1 and "it records. What else an entry carries" in flat(r3) and owes not in flat(t5) and "Decided alone" not in flat(t5))
             expect("the paragraphs say the person's bare words mean the session skills, called every time, and a request ending in a freeze is two",
                    "they mean these skills" in INSTRUCTIONS and "is two requests" in INSTRUCTIONS)
             expect("the paragraphs say a session starts with flow state and then does what the person asks, recommending the next moves where that is open, and no longer start it with whatsnext",
@@ -12035,7 +12062,7 @@ def _selftest():
         else:
             (r13 / "LOG.md").write_text((r13 / "LOG.md").read_text(encoding="utf-8").replace(
                 (r13 / "LOG.md").read_text(encoding="utf-8").split("\n")[2][3:13], d_old), encoding="utf-8")
-            (r13 / "ev.md").write_text("# Ev\n\n| ID | Claim |\n|---|---|\n| EV-1 | the bound holds |\n", encoding="utf-8")
+            (r13 / "ev.md").write_text("# Ev\n\n| ID | Claim |\n|---|---|\n| EV-1 | the bound holds |\n| EV-2 | the bound is sharp |\n| EV-3 | the bound is tight |\n", encoding="utf-8")
             empty = txt13(["report", "whatsnext"], c=c13)
             expect("whatsnext's report in a project with no commit says which comparison it did not make, exits 0, and prints every section, an empty one as one short line",
                    "Not compared: git is absent, or" in empty and "- Inbox: empty" in empty and "- Due: none" in empty
@@ -12065,6 +12092,9 @@ def _selftest():
             js13(["draw", t_["hold"], "--owner", "agent"], "2026-11-28")
             js13(["draw", q1, t_["ret"], t_["pas"], "--owner", "agent"], d_old)
             stood13 = [js13(["finding", f"Stood {n}", "--evidence", "stated:ev.md#EV-1"], d_old)[1]["created"][0] for n in range(12)]
+            q4 = js13(["question", "Is the bound shown by a probe?"], d_old)[1]["created"][0]
+            xs = {k: js13(["finding", f"Held {k}", "--evidence", "stated:ev.md#EV-1"] + (["--evidence", "stated:ev.md#EV-2"] if k == "ret" else []), d_old)[1]["created"][0]
+                  for k in ("add", "ret", "note", "rm")}
             (r13 / "e1.md").write_text(f"## {d_old} — set up\n\n**State.** Set up; next is {q1}.\n\n- Named {q1}, {t_['hold']}.\n", encoding="utf-8")
             js13(["log", "add", str(r13 / "e1.md")], d_old)
             git13("add", "-A"); git13("commit", "-q", "-m", "set up")
@@ -12202,12 +12232,52 @@ def _selftest():
             base_f = Fields(evidence=["a"], exception=None, crosscheck=None, title="T", summary="S", value=None, state="standing")
             kind = lambda **kw: finding_changes(base_f, Fields({**base_f, **kw}))
             expect("each kind of change of a finding is computed from its fields at the base and now, one finding under each that applies, `other` for none named",
-                   kind(evidence=["b"]) == ["evidence changed"] and kind(exception="x") == ["exception set"]
+                   kind(evidence=["a", "b"]) == ["evidence added or swapped"] and kind(evidence=["b"]) == ["evidence added or swapped"]
+                   and kind(evidence=[]) == ["evidence retired"] and kind(exception="x") == ["exception set"]
+                   and finding_changes(Fields({**base_f, "evidence": ["a", "b"]}), Fields({**base_f, "evidence": ["a"]})) == ["evidence retired"]
+                   and finding_changes(Fields({**base_f, "evidence": ["a", "b"]}), Fields({**base_f, "evidence": ["b", "c"]})) == ["evidence added or swapped"]
+                   and finding_changes(Fields({**base_f, "evidence": ["a", "b"]}), Fields({**base_f, "evidence": ["b", "a"]})) == ["other"]
                    and finding_changes(Fields({**base_f, "exception": "x"}), base_f) == ["exception removed"] and kind(crosscheck={"by": "w"}) == ["crosscheck written"]
                    and finding_changes(Fields({**base_f, "crosscheck": {"by": "w"}}), base_f) == ["crosscheck cleared"]
                    and kind(summary="S2", value="high") == ["title or summary changed", "value changed"]
-                   and kind(evidence=["b"], crosscheck={"by": "w"}, state="removed") == ["evidence changed", "crosscheck written", "removed"]
+                   and kind(evidence=["b"], crosscheck={"by": "w"}, state="removed") == ["evidence added or swapped", "crosscheck written", "removed"]
                    and kind(tags=["x"]) == ["other"] and finding_changes(base_f, None) == ["removed"])
+
+            # an impossible question and a removed finding read their own clause; a retire and an addition are named
+            js13(["impossible", q4, "--by", fin])
+            js13(["set", xs["note"], "value", "high", "--note", "judged"])
+            js13(["remove", xs["note"], "--reason", "The probe was wrong. Second sentence."])
+            js13(["remove", xs["rm"], "--reason", "The probe was wrong. Second sentence."])
+            js13(["evidence", xs["add"], "stated:ev.md#EV-3"])
+            js13(["evidence", xs["ret"], "--retire", "stated:ev.md#EV-2", "--reason", "The probe b repeats a. It adds nothing."])
+            fz = js13(["report", "freeze"])[1]
+            byx = {x["id"]: x["clause"] for x in fz["cards"]}
+            expect("a question shown impossible by a finding reads `shown impossible by` the finding, and a removed finding the first sentence of its reason",
+                   byx[q4] == f"shown impossible by `{fin}`" and byx[xs["rm"]] == "The probe was wrong")
+            expect("planted: a finding that took a dated note and was then removed reads the reason, not the note",
+                   byx[xs["note"]] == "The probe was wrong")
+            expect("an item added to a finding that stood at the base is named in its clause, with no note written, and a retire reads its note",
+                   byx[xs["add"]] == "evidence `stated:ev.md#EV-3` added"
+                   and byx[xs["ret"]] == "evidence `stated:ev.md#EV-2` retired: The probe b repeats a")
+            expect("the groups of the two evidence kinds come in the order the kinds are listed, the addition's first, each holding its finding",
+                   [(g["kind"], g["ids"]) for g in fz["finding_groups"] if g["kind"].startswith("evidence")]
+                   == [("evidence added or swapped", [xs["add"]]), ("evidence retired", [xs["ret"]])])
+            js13(["evidence", xs["ret"], "stated:ev.md#EV-3"])
+            fz = js13(["report", "freeze"])[1]
+            byx = {x["id"]: x["clause"] for x in fz["cards"]}
+            kinds13 = {g["kind"]: g["ids"] for g in fz["finding_groups"]}
+            expect("after a retire and an addition in one session the clause holds the retire's note, then the addition, joined with `; `, and the finding is under the addition's kind alone",
+                   byx[xs["ret"]] == "evidence `stated:ev.md#EV-2` retired: The probe b repeats a; evidence `stated:ev.md#EV-3` added"
+                   and kinds13["evidence added or swapped"] == [xs["add"], xs["ret"]] and "evidence retired" not in kinds13 and "evidence changed" not in kinds13)
+            xtxt = txt13(["report", "freeze", "--all"])
+            expect("the text's row of a finding with an item added and no note reads the addition",
+                   f"| `{xs['add']}` | Held add | standing → standing | evidence `stated:ev.md#EV-3` added |" in xtxt)
+            js13(["evidence", xs["add"], "--retire", "stated:ev.md#EV-3", "--reason", "A swap undone."])
+            js13(["evidence", xs["add"], "--replace", "stated:ev.md#EV-1", "stated:ev.md#EV-2"])
+            fz = js13(["report", "freeze"])[1]
+            byx = {x["id"]: x["clause"] for x in fz["cards"]}
+            expect("an item swapped in by --replace is named by the replace's note, so the report adds no `added` clause for it",
+                   "added" not in (byx[xs["add"]] or "") and "replaced by" in (byx[xs["add"]] or ""))
 
             expect("the freeze's text says which commit it compares with, so a run after the commit is not read as a freeze with no change",
                    f"Compared with `{base13[:7]}`, the commit of the log's entry of {d_old}, no freeze being marked yet." in ftxt)
@@ -12551,6 +12621,16 @@ def _selftest():
         expect("a doctor entry written beside the `offered` write says so, and not that it wrote nothing else",
                "wrote 1 mechanical edit in 1 record and `[evidence] offered` in flow.toml and nothing else." in doctor_entry({k15: 1}, ["x"], {k15: ["x"]}, today, None, True)[2]
                and "in 1 record and nothing else." in doctor_entry({k15: 1}, ["x"], {k15: ["x"]}, today, None)[2])
+        first15 = doctor_entry({k15: 1}, ["x"], {k15: ["x"]}, today, None)
+        second15 = doctor_entry({k15: 1}, ["x"], {k15: ["x"]}, today, [first15[2]])
+        wrapped15 = doctor_entry({k15: 1}, ["x"], {k15: ["x"]}, today, [first15[2].replace(" The log held", "\nThe log held")])
+        own_state15 = ["**State.** Four ideas are minted."]
+        carried15 = doctor_entry({k15: 1}, ["x"], {k15: ["x"]}, today, own_state15)
+        expect("planted: a doctor entry over a State that is the doctor's own fallback does not carry it: the sentence is said once, no `carried forward unchanged`",
+               second15[2] == first15[2] and second15[2].count(NO_STATE_SENTENCE) == 1 and not any("carried forward unchanged" in l for l in second15)
+               and wrapped15[2] == first15[2] and not any("carried forward unchanged" in l for l in wrapped15))
+        expect("a State paragraph of the session's own is carried forward as before, under the doctor's line with the closing sentence",
+               carried15[2] == own_state15[0] and "carried forward unchanged" in carried15[4] and NO_STATE_SENTENCE not in "\n".join(carried15))
         crlf15 = own15.replace("\n", "\r\n")
         (r15 / "flow.toml").write_bytes(crlf15.encode())
         rc, dj = say15(["doctor", "--fix"], c=Config(r15))

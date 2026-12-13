@@ -38,7 +38,7 @@ Where the `flow` skill is not loaded, load it before the steps: no record is min
    A stale claim the session may not correct, in a document the project's rules let only the person change, goes to a record — an idea (`flow idea`), or a task where the fix is work (`flow task`, `--ref` the record it is about) — with the place and the proposed edit in its body, and is named in the log entry, never left in the transcript.
 4. **A second reader checks what the session minted.**
    The reader is given the findings the session minted, and the standing ones whose title or summary the session changed or whose evidence gained or swapped an item; a change that only retires an item or sets an exception owes no read.
-   The session lists them from the finding rows of `flow report freeze` (`--all` where it groups them), the new ones and those whose change reads title, summary or evidence, and from `flow find --crosscheck owed`, which says which of them lack a read.
+   The session lists them from the finding rows of `flow report freeze` (`--all` where it groups them), the new ones and those whose change reads title, summary, or evidence added or replaced, a row that reads only a retire owing none, and from `flow find --crosscheck owed`, which says which of them lack a read.
    The findings `flow find --crosscheck owed` lists from before the session are a backlog, read when the person asks and not at a freeze.
    Where there are such findings, one fresh subagent reads all of them at once, never a fork of the session.
    It is given each finding's id, title, summary and evidence items and nothing of the producer's reasoning, with these rules:
