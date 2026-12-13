@@ -1,4 +1,6 @@
-# The handoff
+# The handoff: briefing a Lean 4 proof session
+
+How research-kit sends proof work to a separate Lean 4 agent session, in a prompt that carries everything the session needs.
 
 When work goes to a prover session, the agent composes the prompt statement-first from the document's own text, with the declarations quoted, a refute-first line, the bundle's shape and the witnesses commissioned, checks it with `formal handoffcheck`, and either dispatches it to the prover agent or emits it for your own prover session.
 A prover session has none of the conversation, so everything it needs is in the prompt, and everything the prompt decides is checked before it goes anywhere; what comes back is landed by [The landing](land.md), which reads the tree and not the report.

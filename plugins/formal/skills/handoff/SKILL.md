@@ -8,7 +8,9 @@ metadata:
   requires: land
 ---
 
-# Handing work to the prover
+# Handing work to the prover: the prompt for a Lean 4 proof session
+
+This skill writes the prompt that sends a piece of Lean 4 proof work to a separate agent session.
 
 A prover session has none of this conversation, so everything it needs is in the prompt, and everything the prompt decides is checked before it goes anywhere.
 The prompt is composed to the shape below inside literal `<prompt session=…>` … `</prompt>` tags, whichever route it takes, checked with `formal handoffcheck DRAFT` — the `land` skill's script beside this one: `${CLAUDE_PLUGIN_ROOT}/skills/land/scripts/formal.py` under Claude Code, `../land/scripts/formal.py` from this skill's directory under any other agent — and then either dispatched to the `formal:prover` agent as it stands, the dispatch the turn's last tool call, or emitted for the owner's own prover session with nothing after the closing tag; the order of the turn is under Sequencing.

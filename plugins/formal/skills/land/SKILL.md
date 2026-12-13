@@ -8,7 +8,9 @@ metadata:
   script: scripts/formal.py
 ---
 
-# Landing a handback
+# Landing a handback: checking what a Lean 4 proof session reports
+
+This skill checks the work a Lean 4 proof session reports, against the repository and not the report, before any of it is committed or cited.
 
 The prover session left its work UNCOMMITTED by design and handed back a report; the report is a claim about the tree, and every step below reads the tree rather than the report.
 The tool is `scripts/formal.py` beside this file, run by its path from the project root (`python3 ${CLAUDE_PLUGIN_ROOT}/skills/land/scripts/formal.py …` under Claude Code; `formal …` below means it), reading `formal.toml` at the project root: the workspace, the prover session's instructions, the declaration manifests, the library roots with their package directories, the documents whose cited names and anchors are read, what ships and the register it never carries, the handoff's bans.

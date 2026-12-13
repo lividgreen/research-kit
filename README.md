@@ -2,8 +2,8 @@
 
 ![research-kit logo](docs/assets/logo/logo.svg)
 
-**A kit for doing research with a coding agent.**
-It keeps a project's ideas, questions, tasks, findings and cited works as checked Markdown in the repository, and ships as two plugins for coding agents.
+**A kit for doing research with a coding agent: two plugins for Claude Code and for any agent that reads Agent Skills.**
+It keeps a project's ideas, questions, tasks, findings and cited works as checked Markdown in the repository.
 
 [![tests](https://github.com/lividgreen/research-kit/actions/workflows/tests.yml/badge.svg)](https://github.com/lividgreen/research-kit/actions/workflows/tests.yml)
 [![release](https://img.shields.io/github/v/release/lividgreen/research-kit?display_name=tag)](https://github.com/lividgreen/research-kit/releases)

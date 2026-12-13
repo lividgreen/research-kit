@@ -1,4 +1,6 @@
-# The landing
+# The landing: checking a coding agent's Lean 4 proofs against the tree
+
+How research-kit checks a Lean 4 proof that a coding agent wrote: nothing is taken from the agent's report and everything from the repository.
 
 The prover session left its work uncommitted and handed back a report; the report is a claim about the tree, and the landing reads the tree: the declaration manifest's diff, a cold read-back of every landed statement, the binders and the guards.
 Then the document's rows are written from the landed proof, the summary sites swept, the records closed (where the research plugin is set up) and the commit made with named paths.

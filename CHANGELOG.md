@@ -18,6 +18,10 @@ The `research` plugin:
 - A project lists its own abbreviations under `[reflow] abbreviations` in `flow.toml` (and `library.toml` for the library's cards), each as spelled and without its last full stop (`"Phys"`, `"Rev"`, `"e.g"`), and the built-in reflow never splits after one, so a journal's abbreviated name no longer needs a bound reflow module; an entry that is not letters with a full stop only inside it, or a value that is no list, is refused when the file is read, nothing written; `flow init` and `library init` write the key commented, `flow doctor` notes it where a `flow.toml` lacks it, and a check's coverage line reads `reflow via built-in with N abbreviation(s) of the project's` where the list is used; a bound reflow module that exists still wins.
 - The setup's probe expands a Makefile's simple variables (`NAME = value`, `:=`, `::=`, `?=`, `+=`, also after `export` or `override` and over a backslash-continued line, read as `$(NAME)` or `${NAME}`) before it reads the `check` target's recipe and its prerequisites', so `HOOK = prek run --all-files` with `@$(HOOK) flow-check` reads as running the hooks; where the recipes hold none and still a variable the probe does not expand, the item says so and names it, instead of reading the target as having no such check.
 
+The documentation:
+
+- The titles of the two plugins' READMEs, of the three `formal` skills and of the three `formal` pages now say what each is in a stranger's words, and each of them but the page of `formal-init` opens with a sentence that stands alone; the bold line of `README.md` names the two plugins, and the project card's `summary` names them and what they are for.
+
 The repository:
 
 - `tests/run.py` reads each skill's `SKILL.md` and every file under its `references/` together for the subcommands and flags a skill names, and checks for every skill with a `references/` directory that each file in it is named in its `SKILL.md`, as it did for the `flow` skill alone.

@@ -8,7 +8,9 @@ metadata:
   requires: land
 ---
 
-# Setting the prover side up
+# Setting the prover side up: a Lean 4 workspace for a coding agent
+
+This skill sets a project's Lean 4 workspace up for proof sessions run by a coding agent, and checks a setup that exists.
 
 The prover side is what the `handoff` and `land` skills need: a workspace the probe can name, `formal.toml` binding it, a declaration manifest the landing reads and the flow asks about, the standing instructions the prover session reads first, and the check as a hook.
 `formal probe` (the `land` skill's `scripts/formal.py`) is the evidence; it writes nothing and installs nothing.
