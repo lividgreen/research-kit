@@ -78,7 +78,8 @@ The agent's hand is empty; the ranked list's first card is `question-0009`.
 ## The check under it
 
 `flow state --check` decides what a machine can see of a freeze and fails on three things: the log's top entry not dated today while the tree changed since the newest committed entry, the log's top entry dated today and holding no Freeze paragraph, and a record changed since then that no line the log gained since that commit names, a record the committed entry named and that changed since among them.
-A record whose only change is its rank, which one renumbering gives every record below the one inserted, is not asked to be named, and an entry may name a range of ids written `finding-0015…0035` where it would otherwise write each out.
+A ranking changes no record, the ranked list being a file of its own, so no card is asked to be named for its place on the list; against a commit made before that, a record whose only change is its rank, or the loss of that field, is not asked either.
+An entry may name a range of ids written `finding-0015…0035` where it would otherwise write each out.
 `flow touched --unnamed` lists those records before the entry is written, so it names them without the ids gathered by hand.
 It prints each held card, a task handed to a prover session among them, with its drawn date and its age in days, for the State paragraph, and fails on none, since each hand continues its own work.
 An inbox holding items is no failure: the next session reads it.

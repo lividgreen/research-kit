@@ -77,7 +77,8 @@ no --summary, a goal and a direction may have none:
   flow park ID --reason R --revival V [--tag T]  |  flow unpark ID [--note N]     an open question or an open task
   flow block ID --on X... --reason R     |  flow unblock ID [--on X] [--note N]
                                  X a task's or a question's id, a date alone (YYYY-MM-DD) or words
-  flow rank ID N [--insert]  |  rank --set ID...  |  rank ID --clear     an open idea, question or task
+  flow rank ID N [--insert]  |  rank --set ID...  |  rank ID --clear     an open idea, question or task;
+                                 the ranked list is the file `[paths] ranks` binds, which no record holds a place on
   flow checked ID...             refresh an open question's last-checked date
   flow set ID FIELD VALUE        title (every kind, the old one kept in the body, or made the summary with --to-summary),
                                  summary (every kind; none clears it), size (question, task), value (idea, question,
@@ -173,13 +174,12 @@ STATES = {
 CLOSED_TASK = ("done", "aborted", "removed")
 SETTLED = (*CLOSED_TASK, "answered", "wrong", "impossible")  # a record a block waits on no longer holds it
 SCHEMA = {
-    "idea": ("id", "type", "state", "title", "summary", "source", "references", "value", "owner", "drawn", "started", "rank",
+    "idea": ("id", "type", "state", "title", "summary", "source", "references", "value", "owner", "drawn", "started",
              "consumed_by", "closed", "origin", "created", "tags"),
     "question": ("id", "type", "state", "title", "summary", "references", "size", "value", "owner", "drawn", "started", "checked",
                  "parked",
-                 "blocked_by", "rank", "serves", "answered_by", "closed", "origin", "source", "created", "tags"),
+                 "blocked_by", "serves", "answered_by", "closed", "origin", "source", "created", "tags"),
     "task": ("id", "type", "state", "title", "summary", "references", "size", "value", "owner", "drawn", "started", "due", "after",
-             "rank",
              "parked", "blocked_by", "closed", "origin", "source", "created", "tags"),
     "finding": ("id", "type", "state", "title", "summary", "evidence", "references", "value", "exception", "crosscheck", "closed", "origin", "source", "created", "tags"),
     "goal": ("id", "type", "state", "title", "summary", "references", "closed", "origin", "source", "created", "tags"),
@@ -221,7 +221,7 @@ MOVED_FIELDS = {
     "kill": "words in the body", "criterion": "words in the body", "dod": "words in the body", "horizon": "words in the body",
     "why_now": "words in the body", "first_move": "words in the body",
     "kind": "a tag", "rider": "the tag `rider`", "status": "the forms of the evidence, and the tag `refuted`",
-    "paper": "a reference like any other",
+    "paper": "a reference like any other", "rank": "the ranks file",
 }
 DROPPED_FIELDS = {"idea": (), "question": ("parent", "kill", "criterion", "why_now", "first_move", "direction", "kind"),
                   "task": ("question", "kind", "requires", "dod", "why_now", "first_move", "rider"),
@@ -387,6 +387,8 @@ class Config:
         self.directions_file = self.root / paths.get("directions", f"{rec_dir}/directions.md")
         # what the person drops between sessions, read at the start of the next one (the `whatsnext` skill)
         self.inbox = self.root / paths.get("inbox", "INBOX.md")
+        # the ranked list, first to last, one card a line: a file of its own, no record holding its place on it
+        self.ranks = self.root / paths.get("ranks", f"{rec_dir}/RANKS.md")
         self.log = self.root / paths["log"] if paths.get("log") else None
         # where `flow log archive` moves the log's old entries, one file per month: beside the log unless bound
         self.log_archive = self.root / paths["log_archive"] if paths.get("log_archive") else \
@@ -837,10 +839,11 @@ def load_front(text, name):
 # --- records -----------------------------------------------------------------
 
 class Record:
-    __slots__ = ("path", "fm", "body")
+    __slots__ = ("path", "fm", "body", "ranks")
 
     def __init__(self, path, fm, body):
         self.path, self.fm, self.body = path, fm, body
+        self.ranks = None  # the ranked list a loaded record answers its `rank` from; none for a record read alone
 
     @property
     def id(self):
@@ -851,7 +854,104 @@ class Record:
         return self.fm.get("type")
 
     def __getitem__(self, k):
+        if k == "rank" and self.ranks is not None:  # a card's place on the ranked list, counted from 1, or None: no record holds it
+            return self.ranks.place(self.fm.get("id")) if self.fm.get("type") in CARDS else None
         return self.fm.get(k)
+
+
+class Ranks:
+    """The ranked list as the ranks file holds it: the ids first to last, and the lines of the file that are no item."""
+
+    def __init__(self, ids=(), bad=()):
+        self.ids, self.bad = list(ids), list(bad)
+
+    def place(self, id_):
+        """The place of a card among the items, counted from 1; None where it is not in the list."""
+        return self.ids.index(id_) + 1 if id_ in self.ids else None
+
+
+class Recs(dict):
+    """The records of a tree by id, with the tree's ranked list beside them."""
+    ranks = None
+
+
+RANKS_TITLE = "# Ranks"
+RANKS_INTRO = "The ranked list, first to last, one card a line, written by `flow rank` and by a card's closing."
+RANKS_ITEM = re.compile(r"^- (\S+)\s*$")
+
+
+def ranks_text(ids):
+    """The ranks file's text: the title, its paragraph, and one `- ID` a line; an empty list is the first three lines alone."""
+    return "\n".join([RANKS_TITLE, "", RANKS_INTRO] + ([""] + [f"- {i}" for i in ids] if ids else [])) + "\n"
+
+
+def parse_ranks(text):
+    """The ranked list read from the ranks file's text: the title and the one paragraph under it are passed, then each
+    line that is not blank is an item `- ID`, or is put down as a line that is no item (its number, from 1)."""
+    lines = text.removeprefix("\ufeff").split("\n")
+    ids, bad, i = [], [], 0
+    while i < len(lines) and not lines[i].strip():
+        i += 1
+    if i < len(lines) and lines[i].startswith("#"):
+        i += 1
+        while i < len(lines) and not lines[i].strip():
+            i += 1
+        while i < len(lines) and lines[i].strip() and not RANKS_ITEM.match(lines[i]):
+            i += 1
+    for n in range(i, len(lines)):
+        if not lines[n].strip():
+            continue
+        m = RANKS_ITEM.match(lines[n])
+        if m:
+            ids.append(m.group(1))
+        else:
+            bad.append((n + 1, lines[n]))
+    return Ranks(ids, bad)
+
+
+def read_ranks(cfg, text=None):
+    """The ranked list of the tree `cfg` binds: an empty one where its file is missing."""
+    if text is None:
+        if not cfg.ranks.is_file():
+            return Ranks()
+        try:
+            text = cfg.ranks.read_text(encoding="utf-8")
+        except UnicodeDecodeError as e:
+            raise Refused(f"{cfg.ranks}: not UTF-8 ({e.reason} at byte {e.start})")
+    return parse_ranks(text)
+
+
+def ranks_of(cfg, recs):
+    """The ranked list loaded with `recs`, or, for a dict that was not loaded by `load_all`, the file's."""
+    held = getattr(recs, "ranks", None)
+    return held if held is not None else read_ranks(cfg)
+
+
+def write_ranks(cfg, ranks):
+    """The ranks file written once, journaled, where its text is not what it holds: a missing file is made."""
+    text = ranks_text(ranks.ids)
+    old = cfg.ranks.read_text(encoding="utf-8") if cfg.ranks.is_file() else None
+    if old == text:
+        return
+    cfg.ranks.parent.mkdir(parents=True, exist_ok=True)
+    _JOURNAL.append(("file", cfg.ranks, old))
+    write_whole(cfg.ranks, text)
+
+
+def with_rank(r):
+    """A record's front matter as the model before this one wrote it, the `rank` of an idea, a question or a task answered from
+    the ranked list and put where it stood: what a reader sees of a card (`flow show`, `--json`)."""
+    if r.type not in CARDS:
+        return dict(r.fm)
+    nxt = {"idea": "consumed_by", "question": "serves", "task": "parked"}[r.type]
+    out = {}
+    for k, v in r.fm.items():
+        if k == nxt:
+            out["rank"] = r["rank"]
+        if k != "rank":
+            out[k] = v
+    out.setdefault("rank", r["rank"])
+    return out
 
 
 def parse(path):
@@ -885,7 +985,8 @@ def render(fm, body):
 def load_all(cfg, broken=None):
     """Every record; a file that does not read is a refusal, or, when `broken` is a list (the check's
     way), one V0 problem appended to it so that the check can diagnose the rest of the tree."""
-    recs = {}
+    recs = Recs()
+    recs.ranks = read_ranks(cfg)
     if not cfg.research.is_dir():
         return recs
     for p in sorted(cfg.research.rglob("*.md")):
@@ -900,6 +1001,7 @@ def load_all(cfg, broken=None):
                 raise
             broken.append({"code": "V0", "id": None, "path": rel(cfg, p), "msg": f"the record cannot be read: {e}"})
             continue
+        r.ranks = recs.ranks
         recs[r.id] = r
     for b in broken or []:  # a file named for a record that reads elsewhere: a stray beside it, most often a guessed name
         m = cfg.id_re.match(Path(b["path"]).name) if b["code"] == "V0" else None
@@ -1953,7 +2055,6 @@ def validate(cfg, recs, today):
     for r in recs.values():
         for x in r["references"] if isinstance(r["references"], list) else []:
             named_by[x].add(r.id)
-    ranks = defaultdict(list)
     lib = library_keys(cfg)
     cited, citers = Counter(), set()
     if lib is not None and lib.get("error"):
@@ -2147,13 +2248,6 @@ def validate(cfg, recs, today):
                 held = (lib["cards"].get(k) or {}).get("extracts")
                 if held is not None and i not in held:
                     bad("V23", r, f"cites {lib['cite_prefix']}{k}#{i}, and the library's card {k} carries no extract {i}")
-        if t in CARDS and r["rank"] is not None:
-            if not _rankable(cfg, r):
-                bad("V14", r, "rank on a closed record")
-            if isinstance(r["rank"], int) and not isinstance(r["rank"], bool):
-                ranks[r["rank"]].append(r.id)
-            else:
-                bad("V3", r, f"rank {r['rank']!r} is not a whole number")
         if cfg.reflow_source and r.body and cfg.reflow(r.body) != r.body:
             bad("V19", r, "body is not one sentence per line (reflow changes it)")
         # the artifacts a body links: a path that is gone fails a live record and is warned of on a closed one
@@ -2164,11 +2258,20 @@ def validate(cfg, recs, today):
                     bad("V24", r, f"the body links {p}, which is {where}")
                 else:
                     warnings.append(f"{r.id}: the body links {p}, which is {where}")
-    for n, ids in ranks.items():
-        if len(ids) > 1:
-            problems.append({"code": "V14", "id": None, "path": None, "msg": f"rank {n} on {', '.join(ids)}"})
-    if ranks and sorted(ranks) != list(range(1, len(ranks) + 1)):
-        problems.append({"code": "V14", "id": None, "path": None, "msg": f"ranks are not 1..n: {sorted(ranks)}"})
+    # the ranked list: each item of the ranks file an open idea, question or task, named once
+    rk, rpath, held = ranks_of(cfg, recs), rel(cfg, cfg.ranks), Counter()
+    for i in rk.ids:
+        held[i] += 1
+        x = recs.get(i)
+        why = (f"{i}, which is no record" if x is None else
+               f"{i}, {kind_word(x.type)}: only ideas, questions and tasks are ranked" if x.type not in CARDS else
+               f"{i}, which is {x['state']}: a closed card holds no rank" if not _rankable(cfg, x) else None)
+        if why and held[i] == 1:
+            problems.append({"code": "V14", "id": i if x is not None else None, "path": rpath, "msg": f"the ranks file names {why}"})
+        if held[i] == 2:
+            problems.append({"code": "V14", "id": i if x is not None else None, "path": rpath, "msg": f"the ranks file names {i} twice"})
+    for n, line in rk.bad:
+        problems.append({"code": "V14", "id": None, "path": rpath, "msg": f"{rpath}:{n} is no item of the ranked list"})
     coverage["resolvers"] = {}
     for form in (f for f in (*cfg.forms, *(f for f in cfg.resolvers if f not in cfg.forms)) if f in cfg.resolvers
                  and (f in cfg.forms or ("resolver", f) in cache)):  # each form asked of a resolver: the route that answered, or why none did
@@ -2353,19 +2456,17 @@ def rerank_lines(recs, moves):
     return [f"re-ranked {i} ({f} → {n}){dash_title(recs, i)}" for i, f, n in moves]
 
 
-def close_ranks(cfg, recs):
-    """The ranked records renumbered 1..n in their order, after a transition cleared one of them:
-    the list stays contiguous without a hand on it.  Each move is recorded in _RERANKED."""
-    ranked = sorted((r for r in recs.values() if r.type in CARDS and r["rank"] is not None),
-                    key=lambda r: (r["rank"] if isinstance(r["rank"], int) else 10**9, r.id))
-    moved = []
-    for n, r in enumerate(ranked, 1):
-        if r["rank"] != n:
-            _RERANKED.append((r.id, r["rank"], n))
-            r.fm["rank"] = n
-            moved.append(r)
-    if moved:
-        save_many(cfg, moved)
+def close_ranks(cfg, recs, r):
+    """r taken off the ranked list, the ranks file written: the cards below it each move up by one place, no record written, each
+    move recorded in _RERANKED.  A card not on the list changes nothing."""
+    ranks = ranks_of(cfg, recs)
+    if r.id not in ranks.ids:
+        return
+    here = ranks.ids.index(r.id)
+    del ranks.ids[here]
+    for n, i in enumerate(ranks.ids[here:], here + 1):
+        _RERANKED.append((i, n + 1, n))
+    write_ranks(cfg, ranks)
 
 
 def save(cfg, rec):
@@ -3133,13 +3234,11 @@ def cmd_pass(cfg, recs, a, today):
 def close_task(cfg, recs, t, state, today, reason=None):
     """A task closed, the file moved to the archive: it leaves its deck and its hand, `owner` and `drawn` cleared, and keeps
     `started`, the day its work began; `closed` holds the day, and the reason of an abort or a removal."""
-    had_rank = t["rank"] is not None
-    t.fm.update({"state": state, "owner": None, "drawn": None, "rank": None, "parked": None, "blocked_by": None,
+    t.fm.update({"state": state, "owner": None, "drawn": None, "parked": None, "blocked_by": None,
                  "closed": {"date": today, "reason": reason} if reason else {"date": today} if state == "done" else None})
     save(cfg, t)
     move_to_archive(cfg, t)
-    if had_rank:
-        close_ranks(cfg, recs)
+    close_ranks(cfg, recs, t)
 
 
 def cmd_make(cfg, recs, a, today):
@@ -3168,12 +3267,10 @@ def cmd_abort(cfg, recs, a, today):
 
 def close_question(cfg, recs, q, state, today, reason=None, by=None):
     """A question closed: no task is asked about, since a question's closing is its own act and tasks stand across it."""
-    had_rank = q["rank"] is not None
-    q.fm.update({"state": state, "answered_by": by, "owner": None, "drawn": None, "rank": None, "parked": None, "blocked_by": None,
+    q.fm.update({"state": state, "answered_by": by, "owner": None, "drawn": None, "parked": None, "blocked_by": None,
                  "closed": {"date": today, "reason": reason} if reason else None})
     save(cfg, q)
-    if had_rank:
-        close_ranks(cfg, recs)
+    close_ranks(cfg, recs, q)
 
 
 def cmd_answer(cfg, recs, a, today):
@@ -3254,11 +3351,9 @@ def cmd_consume(cfg, recs, a, today):
     if not consumed_list(i):
         raise Refused(f"{i.id} lists no card in consumed_by: an idea that produced nothing is removed with a reason "
                       f"(`flow remove {i.id} --reason R`), and one that produces something names it with `--ref {i.id}` as each card is minted")
-    had_rank = i["rank"] is not None
-    i.fm.update({"state": "consumed", "owner": None, "drawn": None, "rank": None})
+    i.fm.update({"state": "consumed", "owner": None, "drawn": None})
     save(cfg, i)
-    if had_rank:
-        close_ranks(cfg, recs)
+    close_ranks(cfg, recs, i)
     return [], [i]
 
 
@@ -3306,11 +3401,9 @@ def cmd_remove(cfg, recs, a, today):
     if r["state"] != "open":
         raise Refused(f"{r.id} is {r['state']} already")
     if r.type == "idea":
-        had_rank = r["rank"] is not None
-        r.fm.update({"state": "removed", "owner": None, "drawn": None, "rank": None, "closed": {"date": today, "reason": a.reason}})
+        r.fm.update({"state": "removed", "owner": None, "drawn": None, "closed": {"date": today, "reason": a.reason}})
         save(cfg, r)
-        if had_rank:
-            close_ranks(cfg, recs)
+        close_ranks(cfg, recs, r)
         return [], [r]
     close_question(cfg, recs, r, "removed", today, reason=a.reason)
     return [], [r]
@@ -3467,21 +3560,22 @@ def _rankable(cfg, r):
 
 
 def insert_rank(cfg, recs, r, n):
-    """r placed at rank n, the ranked cards from n down moved down by one, each move recorded as a re-rank."""
-    others = sorted((o for o in recs.values() if o is not r and o.type in CARDS and o["rank"] is not None), key=lambda o: o["rank"])
-    r.fm["rank"] = n
-    moved = [r]
+    """r placed at place n, the ranked cards from n down moved down by one, each move recorded as a re-rank; the ranks file written."""
+    ranks = ranks_of(cfg, recs)
+    others = [i for i in ranks.ids if i != r.id]
+    now = others[:n - 1] + [r.id] + others[n - 1:]
     _SET_RANKS.append(("ranked", r.id, n))
-    for i, o in enumerate(others[:n - 1] + [None] + others[n - 1:], 1):
-        if o is not None and o["rank"] != i:
-            _RERANKED.append((o.id, o["rank"], i))
-            o.fm["rank"] = i
-            moved.append(o)
-    save_many(cfg, moved)
+    for place, i in enumerate(now, 1):
+        if i != r.id and ranks.place(i) != place:
+            _RERANKED.append((i, ranks.place(i), place))
+    ranks.ids[:] = now
+    write_ranks(cfg, ranks)
 
 
 def cmd_rank(cfg, recs, a, today):
-    changed = []
+    """The ranked list changed, in the ranks file alone: no record holds a card's place.  A question given a rank by number or by
+    --insert is the one record written, its `checked` date refreshed."""
+    ranks = ranks_of(cfg, recs)
     if a.insert and (a.set or a.clear):
         raise Refused("--insert takes a rank: flow rank ID N --insert")
     if a.set:
@@ -3491,49 +3585,47 @@ def cmd_rank(cfg, recs, a, today):
         for r in rs:
             if not _rankable(cfg, r):
                 raise Refused(f"{r.id} cannot be ranked: it is {r['state'] or 'a ' + r.type}")
-        for r in sorted(recs.values(), key=lambda r: r.id):
-            if r.type in CARDS and r["rank"] is not None and r not in rs:
-                _SET_RANKS.append(("unranked", r.id, r["rank"]))
-                r.fm["rank"] = None
-                changed.append(r)
+        for i in sorted(x for x in ranks.ids if x not in a.set):
+            _SET_RANKS.append(("unranked", i, ranks.place(i)))
         for n, r in enumerate(rs, 1):  # an order only: no question's checked date moves (`flow checked` records a read)
             _SET_RANKS.append(("ranked", r.id, n))
-            r.fm["rank"] = n
-            changed.append(r)
-        save_many(cfg, changed)
-        return [], changed
+        ranks.ids[:] = [r.id for r in rs]
+        write_ranks(cfg, ranks)
+        return [], []
     r = get(recs, a.id)
     if r.type not in CARDS:
         raise Refused(f"{r.id} is {kind_word(r.type)}: only ideas, questions and tasks are ranked")
     if a.clear:
-        had_rank = r["rank"] is not None
-        r.fm["rank"] = None
-        save(cfg, r)
-        if had_rank:
-            close_ranks(cfg, recs)
-        return [], [r]
+        was = ranks.place(r.id)
+        if was is not None:
+            _SET_RANKS.append(("unranked", r.id, was))
+            close_ranks(cfg, recs, r)
+        return [], []
     if a.n is None:
         raise Refused("rank takes ID N, --set ID..., or ID --clear")
     if not _rankable(cfg, r):
         raise Refused(f"{r.id} cannot be ranked: it is {r['state']}")
     n = int(a.n)
-    others = sorted((o for o in recs.values() if o is not r and o.type in CARDS and o["rank"] is not None),
-                    key=lambda o: o["rank"])
+    others = [i for i in ranks.ids if i != r.id]
     if not 1 <= n <= len(others) + 1:
         raise Refused(f"rank {n} would leave a gap: the ranks run 1..{len(others) + 1} with {r.id} among them")
     if not a.insert:
-        for o in others:
-            if o["rank"] == n:
-                raise Refused(f"rank {n} is held by {o.id}: --insert puts {r.id} there and moves the rest down, "
-                              f"and `flow rank --set ID…` writes the whole order at once")
+        holder = ranks.ids[n - 1] if n <= len(ranks.ids) else None
+        if holder is not None and holder != r.id:
+            raise Refused(f"rank {n} is held by {holder}: --insert puts {r.id} there and moves the rest down, "
+                          f"and `flow rank --set ID…` writes the whole order at once")
+    changed = []
     if r.type == "question":
         r.fm["checked"] = today
-    if a.insert:  # the others keep their order around it, renumbered from 1
+        save(cfg, r)
+        changed = [r]
+    if a.insert:  # the others keep their order around it
         insert_rank(cfg, recs, r, n)
     else:
-        r.fm["rank"] = n
-        save(cfg, r)
-    return [], [r]
+        _SET_RANKS.append(("ranked", r.id, n))
+        ranks.ids[:] = others[:n - 1] + [r.id] + others[n - 1:]
+        write_ranks(cfg, ranks)
+    return [], changed
 
 
 def cmd_checked(cfg, recs, a, today):
@@ -4628,7 +4720,7 @@ def standing_line(cfg, recs, r, today):
 
 
 def show_text(cfg, recs, r, today):
-    lines = [f"{rel(cfg, r.path)}", render(r.fm, r.body).rstrip("\n"), ""]
+    lines = [f"{rel(cfg, r.path)}", render(with_rank(r), r.body).rstrip("\n"), ""]
     if standing_line(cfg, recs, r, today):
         lines += [standing_line(cfg, recs, r, today), ""]
     if isinstance(r["exception"], str) and r["state"] != "removed":
@@ -4937,18 +5029,24 @@ def changed_since(cfg, base):
 
 def reranked_only(cfg, base, path):
     """Whether the record at `path`, a file at the commit, differs from it in its `rank` alone: the front matter's
-    other fields and their order, and the body, are the same.  One `flow rank … --insert` renumbers every record below
-    the one inserted, and a renumbering writes the `rank` field and no other (it does not refresh `checked`, which only
-    a rank given to a record sets), so the session did not work on a record it only moved."""
+    other fields and their order, and the body, are the same.  Only a commit made before the ranked list had a file of its
+    own holds the field: a renumbering wrote the `rank` field and no other (it did not refresh `checked`, which only a rank
+    given to a record set), and the migration to the ranks file deleted it, so the session did not work on a record it only
+    moved.  Against a commit with no such field no record is only re-ranked: a ranking changes none."""
     old = git(cfg, "show", f"{base}:./{path}")
     if old is None:
         return False
     try:
-        was, now = parse_text(cfg.root / path, old.lstrip("﻿")), parse(cfg.root / path)
+        was, now = parse_text(cfg.root / path, old.lstrip("\ufeff")), parse(cfg.root / path)
     except (Refused, OSError, ValueError):
         return False
-    return was["rank"] != now["rank"] and list(was.fm) == list(now.fm) and was.body == now.body \
-        and {k: v for k, v in was.fm.items() if k != "rank"} == {k: v for k, v in now.fm.items() if k != "rank"}
+    return "rank" in was.fm and ("rank" not in now.fm or was.fm["rank"] != now.fm["rank"]) and without_rank(was.fm) == without_rank(now.fm) \
+        and list(without_rank(was.fm)) == list(without_rank(now.fm)) and was.body == now.body
+
+
+def without_rank(fm):
+    """A front matter with its `rank` left out, which an older model wrote and the ranks file holds now."""
+    return {k: v for k, v in fm.items() if k != "rank"}
 
 
 def names_id(text, id_):
@@ -5105,6 +5203,8 @@ def records_at(cfg, base):
     out = {}
     if not (exe and shas):
         return out
+    text = git(cfg, "show", f"{base}:./{rel(cfg, cfg.ranks)}")  # the base's ranked list, where that commit has the file; its records' `rank` fields where it has none
+    ranks = parse_ranks(text) if text is not None else None
     try:
         raw = subprocess.run([exe, "cat-file", "--batch"], input="".join(f"{s}\n" for s, _ in shas).encode(), capture_output=True,
                              cwd=cfg.root, timeout=120).stdout
@@ -5126,6 +5226,7 @@ def records_at(cfg, base):
         except Refused:
             continue
         if r.id:
+            r.ranks = ranks
             out[r.id] = r
     return out
 
@@ -5212,13 +5313,13 @@ def status_word(cfg, recs, r, today, was=None):
 
 
 def changed_since_base(now, was):
-    """Whether a record differs from itself at the base in anything but its rank, a renumbering's only write."""
+    """Whether a record differs from itself at the base in anything but its rank, which an older base held in the record
+    and the ranks file holds now."""
     if was is None:
         return True
     if now.body != was.body:
         return True
-    return {k: v for k, v in now.fm.items() if k != "rank"} != {k: v for k, v in was.fm.items() if k != "rank"} \
-        or list(now.fm) != list(was.fm)
+    return without_rank(now.fm) != without_rank(was.fm) or list(without_rank(now.fm)) != list(without_rank(was.fm))
 
 
 def hand_status(r, was, today, compared):
@@ -6189,6 +6290,7 @@ DOCTOR_CLASSES = {
     "archive": "a closed task moved into the archive",
     "done-day": "a done task given `closed: {date: DAY}`, the day of its first `resolution:` note",
     "inbox": "the inbox created, a `# Inbox` title and nothing else",
+    "rank-file": "a card's `rank` moved into the ranks file, in the order the ranks gave, and the field deleted",
 }
 
 
@@ -6254,6 +6356,14 @@ def doctor(cfg, today):
     recs = load_all(cfg, broken := [])
     for b in broken:
         out.append(_item(b["path"], "a record that does not read", b["msg"]))
+    # the records that hold a `rank`: the open cards among them, ordered by the number and then by id (a rank that is no whole
+    # number last), are the ranks file's items, where the file holds none; where it holds some, it wins and the fields only go
+    have_ranks = bool(recs.ranks.ids)
+    holding = [r for r in recs.values() if "rank" in r.fm and r.fm["rank"] is not None and r.type in CARDS
+               and (r.fm.get("state") == "open" or r.type == "task" and r.fm.get("state") in OLD_TASK_STATES or r.fm.get("state") == "decomposed")]
+    whole = lambda v: isinstance(v, int) and not isinstance(v, bool)
+    rank_plan = None if have_ranks else [r.id for r in sorted(holding, key=lambda r: (0, r.fm["rank"], r.id) if whole(r.fm["rank"]) else (1, 0, r.id))]
+    rank_written = []
     by_name = defaultdict(list)  # an open direction's name to its ids: one, or several where the hand must pick
     for d in recs.values():
         if d.type == "direction" and d["state"] == "open":
@@ -6556,6 +6666,21 @@ def doctor(cfg, today):
                 # written only where still absent at its turn: an earlier fix may have put the tag or the folded question there
                 add(f"no {k}", f"{k}: {'[]' if k in LIST_FIELDS else 'null'} (a field of this model)", "field",
                     lambda fm=fm, k=k: fm.setdefault(k, [] if k in LIST_FIELDS else None))
+        if "rank" in fm:  # the ranked list is a file of its own now: the field moves into it, in the order the ranks gave, and goes
+            if rank_plan and r.id in rank_plan:
+                now = f"moved into {rel(cfg, cfg.ranks)} as its item {rank_plan.index(r.id) + 1}, and the field deleted"
+            elif rank_plan is None and have_ranks:
+                now = f"the field deleted: {rel(cfg, cfg.ranks)} holds the ranked list already, and it wins"
+            else:
+                now = "the field deleted: the card holds no place on the ranked list"
+
+            def fix_rank(fm=fm):
+                if rank_plan and not rank_written:
+                    rank_written.append(True)
+                    cfg.ranks.parent.mkdir(parents=True, exist_ok=True)
+                    write_whole(cfg.ranks, ranks_text(rank_plan))
+                fm.pop("rank", None)
+            add(f"rank: {scalar(fm['rank'])}", now, "rank-file", fix_rank)
     return out
 
 
@@ -6564,6 +6689,7 @@ BINDING_READERS = {
     "paths.records": "every command: the records' directory", "paths.index": "`flow index` and `flow check`: the generated index",
     "paths.archive": "the closing transitions: where a closed task moves", "paths.inbox": "`flow state` and the `whatsnext` skill: the person's inbox",
     "paths.log": "`flow log add`, `flow state` and `flow state --check`: the dated log",
+    "paths.ranks": "every command that ranks or closes a card, `flow check` and the index: the ranked list, one card a line",
     "paths.log_archive": "`flow log archive`: where the log's old entries move, beside the log unless bound",
     "paths.reflow_module": "every write and `flow reflow`: the project's own sentence splitter",
     "paths.markdownlint_config": "every write: the markdownlint configuration a new violation is read by",
@@ -6860,6 +6986,7 @@ records = "{dir}"                 # one file per record: ideas/ tasks/ questions
 index = "{dir}/INDEX.md"          # generated by `flow index`; `flow check` fails on drift
 archive = "{dir}/archive"         # closed tasks move here at their closing transition
 inbox = "INBOX.md"                 # the person's inbox: dropped between sessions, read at the next one's start
+ranks = "{dir}/RANKS.md"          # the ranked list, first to last, one card a line; written by `flow rank` and the closings
 {log}# reflow_module = "scripts/reflow.py"   # exports reflow_text(text): one sentence per line; built-in otherwise
 # markdownlint_config = ".markdownlint.jsonc"  # a NEW violation after a write reverts it
 
@@ -7050,6 +7177,10 @@ def do_init(root, a):
         cfg.log.write_text(f"# Log\n\n## {dt.date.today().isoformat()} — the flow set up\n\n"
                            "**State.** Nothing is in flight; the records are empty.\n", encoding="utf-8")
         written.append(rel(cfg, cfg.log))
+    if not cfg.ranks.is_file():
+        cfg.ranks.parent.mkdir(parents=True, exist_ok=True)
+        cfg.ranks.write_text(ranks_text([]), encoding="utf-8")
+        written.append(rel(cfg, cfg.ranks))
     cfg.index.write_text(render_index(cfg, load_all(cfg)), encoding="utf-8")
     written.append(rel(cfg, cfg.index))
     return written
@@ -8098,7 +8229,7 @@ def _selftest():
                f"ranked {q3} (rank 1){dash_title(load_all(cfg), q3)}\n" in txt and f"ranked {q7} (rank 2){dash_title(load_all(cfg), q7)}\n" in txt
                and f"unranked {q4} (was 2){dash_title(load_all(cfg), q4)}\n" in txt and "changed" not in txt
                and p["ranked"] == [{"id": q3, "rank": 1}, {"id": q7, "rank": 2}, {"id": q4, "rank": 3}] and p["unranked"] == []
-               and set(p["changed"]) == {q3, q7, q4})
+               and p["changed"] == [] and parse_ranks(cfg.ranks.read_text(encoding="utf-8")).ids == [q3, q7, q4])
         run(["rank", q7, "--clear", "--insert"], ok=False)  # --insert takes a rank
         run(["rank", q7, "--clear"])
         run(["checked", qw], ok=False)  # a closed question: its read is history
@@ -8225,6 +8356,7 @@ def _selftest():
             recs = load_all(cfg)
             saved = {r.id: (r.path, r.path.read_text()) for r in recs.values()}
             idx = cfg.index.read_text()
+            ranked_was = cfg.ranks.read_text() if cfg.ranks.is_file() else None
             mutate(recs)
             broken = []
             problems, _, _ = validate(cfg, load_all(cfg, broken), today)
@@ -8237,6 +8369,10 @@ def _selftest():
             for path, text in saved.values():
                 path.write_text(text)
             cfg.index.write_text(idx)
+            if ranked_was is None:
+                cfg.ranks.unlink(missing_ok=True)
+            else:
+                cfg.ranks.write_text(ranked_was)
             return problems
 
         def raw_edit(recs, id_, fn):
@@ -8304,8 +8440,15 @@ def _selftest():
             raw_edit(R, f, lambda fm: fm.update(state="removed", closed={"date": today, "reason": "x"})),
             raw_edit(R, q3, lambda fm: fm.update(answered_by=f))))
         expect("V25 is for the state `answered` alone: an open question naming a removed finding is V18 and no V25", not any(p["code"] == "V25" for p in pr))
-        plant("duplicate rank", "V14", lambda R: raw_edit(R, q8, lambda fm: fm.update(rank=1)))
-        plant("rank on a closed question", "V14", lambda R: raw_edit(R, q5, lambda fm: fm.update(rank=4)))
+        rpath = rel(cfg, cfg.ranks)
+        v14 = lambda name, text: [x["msg"] for x in plant(name, "V14", lambda R: cfg.ranks.write_text(text)) if x["code"] == "V14"]
+        expect("V14 fails a ranks file that names a card twice, a closed card, a record that is none, a finding and a line that is no item, each in its words",
+               f"the ranks file names {q3} twice" in v14("the ranks file names a card twice", ranks_text([q3, q4, q3]))
+               and f"the ranks file names {q5}, which is answered: a closed card holds no rank" in v14("the ranks file names a closed question", ranks_text([q3, q5]))
+               and "the ranks file names question-9999, which is no record" in v14("the ranks file names a record that is none", ranks_text(["question-9999"]))
+               and f"the ranks file names {f}, a finding: only ideas, questions and tasks are ranked" in v14("the ranks file names a finding", ranks_text([f]))
+               and f"{rpath}:6 is no item of the ranked list" in v14("the ranks file holds a line that is no item", ranks_text([q3]) + "a stray line\n")
+               and f"{rpath}:5 is no item of the ranked list" in v14("the ranks file holds an item with a word after it", ranks_text([]) + f"\n- {q3} first\n"))
         plant("stale index", "V11", lambda R: cfg.index.write_text(cfg.index.read_text() + "x\n"))
         idx = cfg.index.read_text()
         cfg.index.write_text(idx.replace("| --- | --- | --- |", "|---|---|---|"))
@@ -8368,7 +8511,10 @@ def _selftest():
         plant("an active task, the state of the model before v0.9.0", "V3", lambda R: raw_edit(R, wt, lambda fm: fm.update(state="active")))
         plant("a started date in the future", "V20", lambda R: raw_edit(R, wt, lambda fm: fm.update(started="2999-01-01")))
         plant("a started date that is not a date", "V20", lambda R: raw_edit(R, q3, lambda fm: fm.update(started="then")))
-        plant("a rank on a consumed idea", "V14", lambda R: raw_edit(R, i2, lambda fm: fm.update(rank=4)))
+        plant("the ranks file names a consumed idea", "V14", lambda R: cfg.ranks.write_text(ranks_text([i2])))
+        expect("a record that holds a `rank` fails V3 as an unknown field of an older model, `flow doctor` named",
+               "unknown field rank, of an older model: it reads the ranks file now (`flow doctor`)"
+               in [x["msg"] for x in plant("a rank field of an older model on a record", "V3", lambda R: raw_edit(R, q3, lambda fm: fm.update(rank=1)))])
         plant("a card in a deck of an owner [hand] does not list", "V3", lambda R: raw_edit(R, q3, lambda fm: fm.update(owner="nobody")))
         plant("body not one sentence per line", "V19", lambda R: R[q].path.write_text(render(R[q].fm, "One sentence. Two sentences on a line.\n")))
         plant("a citation of a key the library does not hold", "V23",
@@ -9085,7 +9231,7 @@ def _selftest():
             fm = dict(recs[id_].fm)
             fn(fm)
             recs[id_].path.write_text(render(fm, recs[id_].body))
-        v08("idea-0001", lambda fm: (fm.pop("started"), fm.pop("rank")))
+        v08("idea-0001", lambda fm: fm.pop("started"))
         v08("question-0001", lambda fm: [fm.pop(k) for k in ("owner", "drawn", "started")])
         v08("task-0001", lambda fm: fm.update(state="ready") or fm.pop("started"))
         v08("task-0002", lambda fm: fm.update(state="active") or fm.pop("started"))
@@ -9098,7 +9244,7 @@ def _selftest():
         said8 = [x["was"] + " — " + x["now"] for x in pl["mechanical"]]
         expect("the doctor reads a task's ready and active as open, an active task's and a drawn idea's started from drawn, a closed task's drawn as started, "
                "and adds the fields the three kinds lack",
-               pl["summary"].get("task-state") == 3 and pl["summary"].get("started") == 2 and pl["summary"].get("field") == 6
+               pl["summary"].get("task-state") == 3 and pl["summary"].get("started") == 2 and pl["summary"].get("field") == 5
                and any("state: active — state: open, started: its drawn date" in x for x in said8)
                and any("drawn: 2026-11-10 on a task that is done — started: 2026-11-10 and drawn: null" in x for x in said8))
         if pl["summary"].get("task-state") != 3:
@@ -9438,7 +9584,7 @@ def _selftest():
             p = go(["state", "--check"])
             expect("the hands' active tasks and ideas are printed for the State paragraph, and fail nothing, whoever holds them",
                    not p["problems"] and any(h.startswith(f"owner: {t}") for h in p["hands"]) and any(h.startswith("agent: idea-0001") for h in p["hands"]))
-            # a renumbering moves the records below the one inserted: a record whose only change is its rank is no change the log must name
+            # a ranking changes no record: the ranked list is a file of its own, and no entry names a card for its place on it
             t1 = go(["task", "a ranked chore"])["created"][0]
             t2 = go(["task", "a second ranked chore"])["created"][0]
             go(["rank", t1, "1"])
@@ -9452,25 +9598,54 @@ def _selftest():
             entry.write_text(f"## 2026-10-27 — a chore ranked first\n\n**State.** The chore {t3} is ranked first.\n", encoding="utf-8")
             go(["log", "add", str(entry), "--freeze"])
             p = go(["state", "--check"])
-            expect("a record whose only change since the base is its rank passes the freeze with no entry naming it", not p["problems"])
+            expect("an insert at the top of the ranked list passes the freeze with no entry naming the cards below it", not p["problems"])
             p = go(["touched"])
-            expect("touched leaves the records only re-ranked out of its list and reports them apart",
-                   [x["id"] for x in p["touched"]] == [t3] and p["reranked_only"] == sorted([t1, t2]))
-            expect("touched says in its text which records were only re-ranked, and --ids lists the new task alone",
-                   f"re-ranked only: {', '.join(sorted([t1, t2]))}" in text_of(cfg, ["touched"]) and text_of(cfg, ["touched", "--ids"]).split() == [t3])
+            expect("touched lists the new task alone: no record is only re-ranked, an insert having written none",
+                   [x["id"] for x in p["touched"]] == [t3] and p["reranked_only"] == [] and "re-ranked only" not in text_of(cfg, ["touched"])
+                   and text_of(cfg, ["touched", "--ids"]).split() == [t3])
+            expect("the ranks file holds the order, and git shows the ranks file and the new card changed, no record of the cards below it",
+                   parse_ranks(cfg.ranks.read_text(encoding="utf-8")).ids == [t3, t1, t2]
+                   and sorted(l[3:] for l in (git(cfg, "status", "--porcelain") or "").splitlines() if "records/" in l and "INDEX" not in l)
+                   == sorted([rel(cfg, cfg.ranks), rel(cfg, load_all(cfg)[t3].path)]))
+            # a commit made before the ranked list had a file: its records hold `rank`, and the migration that deletes the field names no card
+            for argv in (["add", "-A"], ["commit", "-q", "--no-verify", "-m", "a chore ranked first"]):
+                subprocess.run(gitc + argv, cwd=root, capture_output=True, text=True)
+            cards = [r for r in load_all(cfg).values() if r.type in CARDS]
+            was_text = {r.id: render(with_rank(r), r.body) for r in cards}  # the cards as v0.16 wrote them: `rank` in its place
+            for r in cards:
+                r.path.write_text(was_text[r.id], encoding="utf-8")
+            cfg.ranks.unlink()
+            entry.write_text("## 2026-10-27 — the older model\n\n**State.** The ranks are fields of the records.\n", encoding="utf-8")
+            go(["log", "add", str(entry), "--freeze"])
+            for argv in (["add", "-A"], ["commit", "-q", "--no-verify", "-m", "the ranks as fields"]):
+                subprocess.run(gitc + argv, cwd=root, capture_output=True, text=True)
+            older = (git(cfg, "rev-parse", "HEAD") or "").strip()
+            cfg.ranks.write_text(ranks_text([t3, t1, t2]), encoding="utf-8")  # the migration, by hand: the ranks in the file, the field out of each card
+            for r in cards:
+                r.path.write_text(render(r.fm, r.body), encoding="utf-8")
+            go(["index"])
+            go(["check"])
+            entry.write_text("## 2026-10-27 — the ranks in a file\n\n**State.** The ranks are a file of their own.\n", encoding="utf-8")
+            go(["log", "add", str(entry), "--freeze"])
+            p = go(["state", "--check"])
+            expect("the commit after the migration names no card: every record whose only change is the loss of its `rank` passes the freeze", not p["problems"])
+            p = go(["touched", "--since", older])
+            expect("touched against such an older base reports the cards apart as re-ranked only, and lists none",
+                   p["touched"] == [] and p["reranked_only"] == sorted(r.id for r in cards)
+                   and f"re-ranked only: {', '.join(sorted(r.id for r in cards))}" in text_of(cfg, ["touched", "--since", older]))
             p2 = next(cfg.research.rglob(f"{t2}*.md"))
-            p2.write_text(p2.read_text(encoding="utf-8").replace("a second ranked chore", "a second ranked chore, reworded"), encoding="utf-8")
+            now2 = p2.read_text(encoding="utf-8")
+            p2.write_text(now2.replace("a second ranked chore", "a second ranked chore, reworded"), encoding="utf-8")
             p = go(["state", "--check"], ok=False)
-            expect("planted: a record whose summary changed with its rank is held by the freeze until an entry names it",
-                   [x["path"] for x in p["problems"]] == [rel(cfg, p2)] and go(["touched"])["reranked_only"] == [t1])
-            p2.write_text(p2.read_text(encoding="utf-8").replace(", reworded", ""), encoding="utf-8")
-            # a record re-saved with only its quoting changed has the same rank: it is no record only moved, and stays an unnamed change
-            moved2 = p2.read_text(encoding="utf-8")
-            p2.write_text(moved2.replace(f"id: {t2}", f"id: '{t2}'").replace("rank: 3", "rank: 2"), encoding="utf-8")
-            expect("planted: a record whose rank did not change is not labelled re-ranked only",
-                   go(["touched"])["reranked_only"] == [t1] and t2 in [x["id"] for x in go(["touched"])["touched"]])
-            p2.write_text(moved2, encoding="utf-8")
-            # a question `rank --set` only moved is re-ranked only: an order asserts no read, so its checked date stands
+            expect("planted: a record whose summary changed with the loss of its rank is held by the freeze until an entry names it",
+                   [x["path"] for x in p["problems"]] == [rel(cfg, p2)] and t2 not in go(["touched", "--since", older])["reranked_only"])
+            p2.write_text(was_text[t2].replace(f"id: {t2}", f"id: '{t2}'"), encoding="utf-8")
+            expect("planted: a record that kept its `rank` unchanged, only re-saved, is not labelled re-ranked only",
+                   t2 not in go(["touched", "--since", older])["reranked_only"] and t2 in [x["id"] for x in go(["touched", "--since", older])["touched"]])
+            p2.write_text(now2, encoding="utf-8")
+            for argv in (["add", "-A"], ["commit", "-q", "--no-verify", "-m", "the ranks in a file"]):
+                subprocess.run(gitc + argv, cwd=root, capture_output=True, text=True)
+            # a question given its place by `rank --set` is no record changed: its checked date stands, and the freeze and touched name nothing
             qx = go(["question", "a ranked question", "--ref", go(["idea", "an idea behind a ranked question"])["created"][0]],
                     day="2026-10-26")["created"][0]
             go(["rank", qx, "4"], day="2026-10-26")
@@ -9480,8 +9655,9 @@ def _selftest():
                 subprocess.run(gitc + argv, cwd=root, capture_output=True, text=True)
             go(["rank", "--set", qx, t3, t1, t2])
             p = go(["touched"])
-            expect("a question `rank --set` only moved keeps its checked date and reads as re-ranked only in touched",
-                   load_all(cfg)[qx]["checked"] == "2026-10-26" and qx in p["reranked_only"] and qx not in [x["id"] for x in p["touched"]])
+            expect("a question `rank --set` moved keeps its checked date, and touched lists no record: the order is a file's",
+                   load_all(cfg)[qx]["checked"] == "2026-10-26" and p["touched"] == [] and p["reranked_only"] == []
+                   and go(["state", "--check"])["problems"] == [])
             # a range in the log's entry names every id of its prefix within it
             expect("an entry's range of ids (an ellipsis, an en dash or three dots, written with no spaces) names the ids within it and not outside",
                    all(names_id(f"The findings finding-0015{sep}0035 are in.", f"finding-{n:04d}") for sep in ("…", "–", "...")
@@ -9838,7 +10014,7 @@ def _selftest():
                    rc == 1 and all(any(w in x for x in said) for w in want))
             if rc != 1 or not all(any(w in x for x in said) for w in want):
                 print("      ", "\n       ".join(said))
-            ok = (pl["summary"].get("field") == 19 and pl["summary"].get("task-state") == 1 and pl["summary"].get("started") == 2 and pl["summary"].get("evidence") == 3 and pl["summary"].get("kind") == 2 and pl["summary"].get("archive") == 1
+            ok = (pl["summary"].get("field") == 17 and pl["summary"].get("task-state") == 1 and pl["summary"].get("started") == 2 and pl["summary"].get("evidence") == 3 and pl["summary"].get("kind") == 2 and pl["summary"].get("archive") == 1
                   and pl["summary"].get("closed-owner") == 3 and pl["summary"].get("answered-by") == 2
                   and any("answered_by: finding-0002 on a question that is open" in x["msg"] for x in pl["problems"])
                   and not any("kill" in x["msg"] or "no blocked" in x["msg"] for x in pl["problems"]) and any("decision_owners" in x["msg"] for x in pl["problems"]))
@@ -9857,7 +10033,7 @@ def _selftest():
                    rc == 1 and fixed.get("body") == 1 and fixed.get("abandoned") == 3 and fixed.get("state-abandoned") == 2 and fixed.get("state-decomposed") == 1
                    and fixed.get("kind") == 2 and fixed.get("question") == 1 and fixed.get("status") == 1 and fixed.get("paper") == 1 and fixed.get("evidence") == 3
                    and fixed.get("answered-by") == 2 and fixed.get("consumed-by") == 1 and fixed.get("blocked-on") == 1 and fixed.get("blocked") == 1
-                   and fixed.get("ready-hand") == 1 and fixed.get("closed-owner") == 3 and fixed.get("archive") == 1 and fixed.get("field") == 19
+                   and fixed.get("ready-hand") == 1 and fixed.get("closed-owner") == 3 and fixed.get("archive") == 1 and fixed.get("field") == 17
                    and fixed.get("task-state") == 1 and fixed.get("started") == 2
                    and any("decision_owners" in m for m in left) and any("- **Bridge**" in m for m in left) and any("direction: Bridge" in m for m in left)
                    and not any("kill" in m or "paper:" in m or "no blocked" in m for m in left))
@@ -12094,30 +12270,189 @@ def _selftest():
             rc2, _ = dispatched(c12, ["ref", "idea-0003", "+idea-0001", "+idea-0002"], today=today, as_json=True, quiet=True)
         finally:
             globals()["mdlint"], globals()["mdlint_many"] = real_one, real_many
-        expect("rank --set over three records runs the linter once over them before and once after, never a run a file",
-               rc == 0 and set_calls == [3, 3])
+        expect("rank --set over three records writes no record, so it starts no linter: the ranked list is a file of its own",
+               rc == 0 and set_calls == [])
         expect("ref adding two ideas writes the record and both ideas in one lint before and one after", rc2 == 0 and calls12 == [3, 3])
         expect("under the stand-in no process is started and no violation is reported", _MDLINT_STATS[0] == started12)
         # a violation moved from one record of a write to another is new to the second, as when each was written alone
         (r12 / "fakelint.py").write_text(
             "import sys\n"
-            "bad = [f for f in sys.argv[1:] if '\\nrank: 1\\n' in open(f, encoding='utf-8').read()]\n"
+            "bad = [f for f in sys.argv[1:] if '\\nconsumed_by:\\n- idea-0003\\n' in open(f, encoding='utf-8').read()]\n"
             "for f in bad:\n"
             "    print(f + ':13 MD013/line-length too long')\n"
             "sys.exit(1 if bad else 0)\n", encoding="utf-8")
+        dispatched(c12, ["ref", "idea-0003", "-idea-0002"], today=today, as_json=True, quiet=True)  # the mark stands on idea-0001 alone
         real_cmd = mdlint_cmd
         globals()["mdlint_cmd"] = lambda cfg: [sys.executable, str(r12 / "fakelint.py")]
         _MDLINT_STANDIN[0] = False  # a linter of the case's own runs, not the stand-in
         try:
             tree12 = lambda: {x: x.read_text(encoding="utf-8") for x in sorted((r12 / "records").rglob("*.md"))}
-            dispatched(c12, ["rank", "--set", "idea-0001", "idea-0002", "idea-0003"], today=today, as_json=True, quiet=True)
             before12 = tree12()
-            rc3, p3 = dispatched(c12, ["rank", "--set", "idea-0002", "idea-0001", "idea-0003"], today=today, as_json=True, quiet=True)
+            rc3, p3 = dispatched(c12, ["ref", "idea-0003", "-idea-0001", "+idea-0002"], today=today, as_json=True, quiet=True)
         finally:
             globals()["mdlint_cmd"] = real_cmd
             _MDLINT_STANDIN[0] = True
-        expect("planted: a ranking that moves a violation from one record to another is refused, every record left as it was",
+        expect("planted: a write that moves a violation from one record to another is refused, every record left as it was",
                rc3 == 1 and "idea-0002-" in p3["problems"][0]["msg"] and "MD013" in p3["problems"][0]["msg"] and tree12() == before12)
+    # the ranked list is a file of its own: written by `flow rank` and the closings, read by every command, no record holding a place on it
+    with tempfile.TemporaryDirectory() as tK:
+        rK = Path(tK)
+        do_init(rK, build_parser().parse_args(["init", "--log", "LOG.md"]))
+        cK = Config(rK)
+        runK = lambda argv: dispatched(cK, argv, today=today, as_json=True, quiet=True)
+        newK = lambda argv: runK(argv)[1]["created"][0]
+        listK = lambda: parse_ranks(cK.ranks.read_text(encoding="utf-8")).ids
+        recsK = lambda: {r.id: r.path.read_text(encoding="utf-8") for r in load_all(cK).values()}
+        toml = (rK / "flow.toml").read_text(encoding="utf-8")
+        expect("flow init binds [paths] ranks with its comment and writes the file, an empty list being the first three lines alone",
+               'ranks = "records/RANKS.md"' in toml and "# the ranked list, first to last, one card a line; written by `flow rank` and the closings" in toml
+               and cK.ranks == rK / "records" / "RANKS.md"
+               and cK.ranks.read_text(encoding="utf-8") == "# Ranks\n\nThe ranked list, first to last, one card a line, written by `flow rank` and by a card's closing.\n")
+        ta, tb, tc, td = (newK(["task", t, "--summary", "s"]) for t in ("A", "B", "C", "D"))
+        qa, qb = (newK(["question", t, "--summary", "s"]) for t in ("QA", "QB"))
+        ia, ib = (newK(["idea", t, "--summary", "s"]) for t in ("IA", "IB"))
+        runK(["rank", ta, "1"])
+        runK(["rank", tb, "2"])
+        runK(["rank", qa, "3"])
+        expect("rank ID N writes the ranks file, one `- ID` a line in order, and no record: the cards hold no rank field",
+               cK.ranks.read_text(encoding="utf-8") == ranks_text([ta, tb, qa]) and f"\n- {ta}\n- {tb}\n- {qa}\n" in cK.ranks.read_text(encoding="utf-8")
+               and not any("rank" in r.fm for r in load_all(cK).values()) and [load_all(cK)[i]["rank"] for i in (ta, tb, qa, tc)] == [1, 2, 3, None])
+        before = recsK()
+        rc, p = runK(["rank", tc, "1", "--insert"])
+        after = recsK()
+        expect("rank --insert writes the ranks file once and no record: every other record's file is as it was, the cards below moved a place",
+               rc == 0 and listK() == [tc, ta, tb, qa] and {i for i in before if before[i] != after[i]} == set()
+               and p["changed"] == [] and p["ranked"] == [{"id": tc, "rank": 1}] and p["unranked"] == []
+               and [(x["id"], x["from"], x["to"]) for x in p["reranked"]] == [(ta, 1, 2), (tb, 2, 3), (qa, 3, 4)])
+        expect("the cards answer their place from the file: through show --json, find --ranked --json, the table and the index",
+               runK(["show", ta])[1]["records"][0]["rank"] == 2
+               and sorted((x["rank"], x["id"]) for x in runK(["find", "--ranked"])[1]["records"]) == [(1, tc), (2, ta), (3, tb), (4, qa)] and runK(["show", td])[1]["records"][0]["rank"] is None
+               and f"1. `{tc}`" in cK.index.read_text(encoding="utf-8") and f"4. `{qa}`" in cK.index.read_text(encoding="utf-8")
+               and "rank: 2\n" in text_of(cK, ["show", ta]) and "rank: null\n" in text_of(cK, ["show", td])
+               and [c["rank"] for z in table_zones(cK, load_all(cK), today) if z["kind"] == "deck" for c in z["cards"] if c["id"] == ta] == [2])
+        rc, p = runK(["rank", qb, "5"])
+        expect("rank ID N on a question writes its checked date and the ranks file, and says the card placed",
+               rc == 0 and p["changed"] == [qb] and p["ranked"] == [{"id": qb, "rank": 5}] and listK() == [tc, ta, tb, qa, qb]
+               and "ranked " + qb + " (rank 5)" in text_of(cK, ["rank", qb, "5"]))
+        txt = text_of(cK, ["rank", ia, "6"])
+        expect("rank ID N on an idea prints `ranked ID (rank N) — Title` and no changed line, the idea being no record written",
+               f"ranked {ia} (rank 6){dash_title(load_all(cK), ia)}\n" in txt and "changed" not in txt and listK()[-1] == ia)
+        rc, p = runK(["rank", ia, "2"])
+        expect("rank ID N refuses a place another card holds, naming --insert and --set, and a gap, as before; the file is as it was",
+               rc == 1 and "is held by" in p["problems"][0]["msg"] and "--insert" in p["problems"][0]["msg"] and listK()[-1] == ia
+               and runK(["rank", td, "9"])[0] == 1)
+        txt = text_of(cK, ["rank", ia, "--clear"])
+        rc, p = runK(["rank", ib, "--clear"])
+        expect("rank ID --clear says `unranked ID (was N) — Title`, and a card with no place changes nothing",
+               f"unranked {ia} (was 6){dash_title(load_all(cK), ia)}\n" in txt and listK() == [tc, ta, tb, qa, qb]
+               and rc == 0 and p["unranked"] == [] and p["changed"] == [] and p["reranked"] == [])
+        rc, p = runK(["rank", "--set", qb, tc, ta])
+        expect("rank --set writes the whole order and says each card it placed and each it cleared, no record written, no question's checked date moved",
+               rc == 0 and listK() == [qb, tc, ta] and p["changed"] == []
+               and p["ranked"] == [{"id": qb, "rank": 1}, {"id": tc, "rank": 2}, {"id": ta, "rank": 3}]
+               and p["unranked"] == [{"id": qa, "was": 4}, {"id": tb, "was": 3}])
+        runK(["rank", "--set", ta, tb, tc, qa, qb, ia, ib])
+        # each closing takes its card out of the file, the cards below it each moving up a place
+        (rK / "res.md").write_text("Done.\n", encoding="utf-8")
+        rc, p = runK(["make", ta, "--resolution", str(rK / "res.md")])
+        expect("a task made leaves the list, the others moving up and said as re-ranked", rc == 0 and listK() == [tb, tc, qa, qb, ia, ib]
+               and [(x["id"], x["from"], x["to"]) for x in p["reranked"]] == [(i, n + 1, n) for n, i in enumerate([tb, tc, qa, qb, ia, ib], 1)]
+               and p["changed"] == [ta])
+        runK(["draw", tb, "--owner", "agent"])
+        rc, p = runK(["abort", tb, "--reason", "no longer needed"])
+        expect("a task aborted leaves the list", rc == 0 and listK() == [tc, qa, qb, ia, ib])
+        rc, p = runK(["remove", tc, "--reason", "minted twice"])
+        expect("a task removed leaves the list", rc == 0 and listK() == [qa, qb, ia, ib])
+        rc, p = runK(["wrong", qa, "--reason", "badly put"])
+        expect("a question shown wrong leaves the list", rc == 0 and listK() == [qb, ia, ib])
+        (rK / "ev.md").write_text("# Ev\n\nA fact.\n", encoding="utf-8")
+        rc, p = runK(["finding", "A fact", "--summary", "s", "--evidence", "reference:ev.md", "--answers", qb])
+        expect("a question answered by a finding leaves the list", rc == 0 and listK() == [ia, ib])
+        runK(["task", "from IA", "--summary", "s", "--ref", ia])
+        rc, p = runK(["consume", ia])
+        expect("an idea consumed leaves the list", rc == 0 and listK() == [ib])
+        rc, p = runK(["remove", ib, "--reason", "nothing in it"])
+        expect("an idea removed leaves the list, which holds no item: the file is the title and its paragraph alone, and the check is green",
+               rc == 0 and listK() == [] and cK.ranks.read_text(encoding="utf-8") == ranks_text([]) and runK(["check"])[0] == 0)
+        cK.ranks.unlink()
+        expect("a missing ranks file reads as an empty list: nothing ranked, the check green, and the first ranking writes the file",
+               runK(["find", "--ranked"])[1]["records"] == [] and runK(["check"])[0] == 0 and runK(["rank", td, "1"])[0] == 0 and cK.ranks.is_file()
+               and listK() == [td])
+    # the doctor moves the ranks of a tree that holds them in its records into the file
+    with tempfile.TemporaryDirectory() as tD:
+        rD = Path(tD)
+        do_init(rD, build_parser().parse_args(["init"]))
+        cD = Config(rD)
+        runD = lambda argv: dispatched(cD, argv, today=today, as_json=True, quiet=True)
+        newD = lambda argv: runD(argv)[1]["created"][0]
+        d1, d2, d3, d4, d5, d6 = (newD(["task", t, "--summary", "s"]) for t in "ABCDEF")
+        e1, e2 = newD(["question", "Q", "--summary", "s"]), newD(["idea", "I", "--summary", "s"])
+        runD(["remove", d6, "--reason", "closed with a rank"])
+
+        def hold(ranks):  # the records as v0.16 wrote them: each card with its `rank`, in its place; no ranks file
+            for i, v in ranks.items():
+                r = load_all(cD)[i]
+                r.path.write_text(render({**{k: x for k, x in r.fm.items()}, "rank": v}, r.body), encoding="utf-8")
+            cD.ranks.unlink(missing_ok=True)
+        hold({d1: 4, d2: 4, d3: None, d4: 2, e1: 9, e2: "x", d6: 1, d5: None})
+        rc, pl = runD(["check"])
+        expect("a record that holds `rank` fails V3 as of an older model, naming the ranks file and `flow doctor`",
+               rc == 1 and sum("unknown field rank, of an older model: it reads the ranks file now (`flow doctor`)" == x["msg"] for x in pl["problems"]) == 8)
+        rc, pl = runD(["doctor"])
+        rank_items = [x for x in pl["mechanical"] if x["class"] == "rank-file"]
+        expect("the doctor names each record's `rank` as one item of the class rank-file, the ranks by their number and then by id, a rank that is no number last",
+               len(rank_items) == 8 and pl["summary"].get("rank-file") == 8
+               and {x["path"]: x["now"] for x in rank_items if "as its item" in x["now"]}
+               == {rel(cD, load_all(cD)[i].path): f"moved into {rel(cD, cD.ranks)} as its item {n}, and the field deleted" for n, i in enumerate((d4, d1, d2, e1, e2), 1)})
+        rc, pl = runD(["doctor", "--fix"])
+        recs_ = load_all(cD)
+        expect("doctor --fix writes the ranks file in that order, a closed card and an unranked one left out, deletes the field of all eight, and the check is clean",
+               pl["fixed"].get("rank-file") == 8 and parse_ranks(cD.ranks.read_text(encoding="utf-8")).ids == [d4, d1, d2, e1, e2]
+               and not any("rank" in r.fm for r in recs_.values()) and [recs_[i]["rank"] for i in (d4, d1, d2, e1, e2, d3, d6)] == [1, 2, 3, 4, 5, None, None]
+               and runD(["check"])[0] == 0 and runD(["doctor"])[0] == 0)
+        # a tree whose file and fields both hold ranks: the file wins and the fields only go
+        hold({d1: 1, d2: 2})
+        cD.ranks.write_text(ranks_text([d2, e1]), encoding="utf-8")
+        rc, pl = runD(["doctor", "--fix"])
+        expect("where the ranks file holds items already the file wins, and the fields are only deleted",
+               pl["fixed"].get("rank-file") == 2 and parse_ranks(cD.ranks.read_text(encoding="utf-8")).ids == [d2, e1]
+               and not any("rank" in r.fm for r in load_all(cD).values()) and runD(["check"])[0] == 0)
+    # the reports of whatsnext and freeze against a base that holds the ranks in its records, and against one that holds the file
+    if shutil.which("git"):
+        with tempfile.TemporaryDirectory() as tG:
+            rG = Path(tG)
+            do_init(rG, build_parser().parse_args(["init", "--log", "LOG.md"]))
+            cG = Config(rG)
+            gitG = ["git", "-c", "user.name=flow", "-c", "user.email=flow@selftest", "-c", "commit.gpgsign=false"]
+            git_ = lambda *argv: subprocess.run(gitG + list(argv), cwd=rG, capture_output=True, text=True).stdout.strip()
+            runG = lambda argv, day="2026-12-05": dispatched(cG, argv, today=day, as_json=True, quiet=True)
+            ga, gb, gc = (runG(["task", t, "--summary", "s"])[1]["created"][0] for t in ("A", "B", "C"))
+            runG(["rank", "--set", ga, gb, gc])
+            cards = [r for r in load_all(cG).values() if r.type in CARDS]
+            for r in cards:  # the commit of the older model: `rank` in each card, no ranks file
+                r.path.write_text(render(with_rank(r), r.body), encoding="utf-8")
+            cG.ranks.unlink()
+            git_("init", "-q")
+            git_("add", "-A")
+            git_("commit", "-q", "--no-verify", "-m", "the ranks as fields")
+            older = git_("rev-parse", "HEAD")
+            cG.ranks.write_text(ranks_text([gb, ga, gc]), encoding="utf-8")
+            for r in cards:
+                r.path.write_text(render(r.fm, r.body), encoding="utf-8")
+            runG(["index"])
+            change = lambda rep: {x["id"]: x["change"] for x in rep["next"]}
+            rc, wn = runG(["report", "whatsnext", "--since", older])
+            expect("whatsnext's Next by rank compares with a base whose records hold the ranks: up from, down from, unchanged, the migration no change",
+                   rc == 0 and change(wn) == {gb: "up from 2", ga: "down from 1", gc: "unchanged"} and [x["id"] for x in wn["next"]] == [gb, ga, gc])
+            rc, fz = runG(["report", "freeze", "--since", older])
+            expect("the freeze's table leaves out every card whose only change since such a base is the loss of its rank field",
+                   rc == 0 and fz["cards"] == [])
+            git_("add", "-A")
+            git_("commit", "-q", "--no-verify", "-m", "the ranks in a file")
+            runG(["rank", "--set", gc, gb, ga])
+            rc, wn = runG(["report", "whatsnext"])
+            expect("whatsnext's Next by rank compares with a base that holds the ranks file: the Change column reads each place at that commit",
+                   rc == 0 and change(wn) == {gc: "up from 3", gb: "down from 1", ga: "down from 2"} and [x["id"] for x in wn["next"]] == [gc, gb, ga])
     # the reports of whatsnext and freeze: the frame the script prints, a statuses computed against the base, a mark for the agent's lines
     with tempfile.TemporaryDirectory() as t13:
         r13 = Path(t13)
@@ -13273,7 +13608,7 @@ def table_text(zones):
 
 
 def summary_of(cfg, r, recs=None, today=None):
-    d = dict(r.fm)
+    d = with_rank(r)
     d["path"] = rel(cfg, r.path)
     if r.type == "finding":
         d["forms"] = stat(r)
@@ -13444,17 +13779,18 @@ def staged_selftest(expect):
         g("commit", "-q", "-m", "the records")
         ok("--staged passes a clean tree as the check does, its output the check's own and no path of the checkout in it",
                f("check", "--staged").stdout == f("check").stdout and f("check", "--staged").returncode == 0 and str(scratch) not in f("check", "--staged").stdout)
-        # (a) a card minted and ranked first: the tracked cards' ranks and the index change, unstaged, the new card untracked
+        # (a) a card minted and ranked first: the ranks file and the index change, unstaged, the new card untracked, no tracked record touched
         f("task", "third", "--summary", "the third task")
         f("rank", "task-0003", "1", "--insert")
         stat = g("status", "--short").stdout
-        ok("an untracked card ranked first moves the tracked cards' ranks and the index, unstaged",
-               "?? records/tasks/task-0003-third.md" in stat and " M records/tasks/task-0001-first.md" in stat and " M records/INDEX.md" in stat)
+        ok("an untracked card ranked first changes the ranks file and the index, unstaged, and no tracked record",
+               "?? records/tasks/task-0003-third.md" in stat and " M records/RANKS.md" in stat and " M records/INDEX.md" in stat
+               and "task-0001-first.md" not in stat and "task-0002-second.md" not in stat, stat)
         g("stash", "push", "-q")  # what the hook runner does: the unstaged changes of tracked files set aside, the untracked left
         plain, staged = f("check"), f("check", "--staged")
         g("stash", "pop", "-q")
-        ok("planted: the tree a hook runner leaves, an untracked card at rank 1 beside the old ranks, fails the plain check",
-               plain.returncode == 1 and "V14" in plain.stdout, plain.stdout)
+        ok("planted: the tree a hook runner leaves, an untracked card beside the old ranks file and index, fails the plain check",
+               plain.returncode == 1 and "V11" in plain.stdout, plain.stdout)
         ok("the index passes `check --staged` there: the untracked card is no part of the commit, 2 records",
                staged.returncode == 0 and "flow check: 2 records" in staged.stdout and "0 problem(s)" in staged.stdout, staged.stdout + staged.stderr)
         g("add", "-A")
@@ -13478,18 +13814,25 @@ def staged_selftest(expect):
         g("add", "-A")
         g("commit", "-q", "-m", "made")
         # (c) a staged record that breaks a rule fails, whatever the working tree holds
-        second = repo / "records" / "tasks" / "task-0002-second.md"
-        good = second.read_text(encoding="utf-8")
-        second.write_text(re.sub(r"(?m)^rank: .*$", "rank: 7", good), encoding="utf-8")
-        g("add", "records/tasks/task-0002-second.md")
-        second.write_text(good, encoding="utf-8")
+        ranks_file = repo / "records" / "RANKS.md"
+        good = ranks_file.read_text(encoding="utf-8")
+        ranks_file.write_text(good + "- task-0002\n", encoding="utf-8")
+        g("add", "records/RANKS.md")
+        ranks_file.write_text(good, encoding="utf-8")
         plain, staged = f("check"), f("check", "--staged")
-        ok("the working tree is sound while the staged record is not: the plain check passes, `check --staged` fails on what is staged, with the paths the project's",
-               plain.returncode == 0 and staged.returncode == 1 and "V14" in staged.stdout and "ranks are not 1..n" in staged.stdout
+        ok("the working tree is sound while the staged ranks file is not: the plain check passes, `check --staged` fails on what is staged, with the paths the project's",
+               plain.returncode == 0 and staged.returncode == 1 and "V14" in staged.stdout and "the ranks file names task-0002 twice" in staged.stdout
                and str(scratch) not in staged.stdout, plain.stdout + staged.stdout)
         ok("a failure says to reproduce it with `flow check --staged`, the plain check reading another tree",
                "to reproduce: `flow check --staged` at the project root" in staged.stdout, staged.stdout)
         g("reset", "-q")
+        # (c2) an unstaged change of the ranks file: the working tree names a card that is no record, the index holds the sound list
+        ranks_file.write_text(good + "- task-9999\n", encoding="utf-8")
+        plain, staged = f("check"), f("check", "--staged")
+        ok("an unstaged change of the ranks file fails the plain check and not `check --staged`, which reads the ranks file from the index",
+               plain.returncode == 1 and "the ranks file names task-9999, which is no record" in plain.stdout
+               and staged.returncode == 0 and "0 problem(s)" in staged.stdout, plain.stdout + staged.stdout)
+        ranks_file.write_text(good, encoding="utf-8")
         # (d) a path git ignores is read from the working tree, a tracked path from the index only, an untracked one not at all
         (repo / "build").mkdir()
         (repo / "build" / "out.csv").write_text("a,b\n", encoding="utf-8")
@@ -13686,6 +14029,9 @@ def _dispatch(cfg, a, today, as_json, quiet):
             out["notices"] = notices(recs, before, created, changed, stated)
             said = {n["id"]: n for n in out["notices"]}
             recs = load_all(cfg)  # the records as the transition wrote them, so a record it minted has its title for the lines below
+            if a.cmd == "rank":  # a ranking writes no record, and the cards it placed or cleared are what the command answers
+                out["records"] += [summary_of(cfg, recs[i], recs, today) for i in dict.fromkeys(i for _, i, _ in _SET_RANKS)
+                                   if i in recs and i not in out["changed"]]
             cfg.index.parent.mkdir(parents=True, exist_ok=True)
             write_whole(cfg.index, render_index(cfg, recs))  # before the first line is printed: an output closed early leaves no stale index
             for r in created:
@@ -13723,10 +14069,11 @@ def _dispatch(cfg, a, today, as_json, quiet):
                             emit(f"    {x['id']} ({x['state']}){dash_title(recs, x['id'])}")
                         for x in said[r.id].get("parts", []):  # the parts of the documents naming it
                             emit(f"    {x['path']}:{x['line']} (a document's part)")
-            if a.cmd == "rank" and a.insert:  # the record placed, said as `--set` says one, after the changed line the insert has always printed
-                out["ranked"] = [{"id": i, "rank": n} for w, i, n in _SET_RANKS]
+            if a.cmd == "rank" and not a.set:  # the card placed or cleared, said as `--set` says one, after the changed line of a question's `checked`
+                out["ranked"] = [{"id": i, "rank": n} for w, i, n in _SET_RANKS if w == "ranked"]
+                out["unranked"] = [{"id": i, "was": n} for w, i, n in _SET_RANKS if w == "unranked"]
                 for w, i, n in _SET_RANKS:
-                    emit(f"ranked {i} (rank {n}){dash_title(recs, i)}")
+                    emit(f"ranked {i} (rank {n}){dash_title(recs, i)}" if w == "ranked" else f"unranked {i} (was {n}){dash_title(recs, i)}")
             out["returned"] = [{"id": i, "owner": o} for i, o in _RETURNED]
             for i, o in _RETURNED:  # a held card made to wait goes back to its owner's deck in the same command
                 emit(f"returned {i} (left {o}'s hand for {o}'s deck; a {_RETURNED_BY[i]} card is not held){dash_title(recs, i)}")
