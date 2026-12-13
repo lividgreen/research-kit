@@ -1421,7 +1421,8 @@ def upgrade_scenarios(tmp, v, expect):
         return
     flow = lambda *a: subprocess.run([sys.executable, str(FLOW), *a], capture_output=True, text=True, cwd=u)
     flow("init", "--log", "WORKLOG.md")
-    flow("task", "a chore", "--summary", "A chore of the project's own.", "--tag", "upkeep")
+    (tmp / "chore.md").write_text("Do the chore, and say it is done.\n", encoding="utf-8")  # a task is minted with its body; the file is outside the tree it mints into
+    flow("task", "a chore", "--summary", "A chore of the project's own.", "--body", str(tmp / "chore.md"), "--tag", "upkeep")
     s = steps()
     expect("a tree the flow wrote has no upgrade step pending", s["records"]["state"] == "ok" and s["index"]["state"] == "ok", str(s))
     task = next((u / "records").rglob("task-0001-*.md"))

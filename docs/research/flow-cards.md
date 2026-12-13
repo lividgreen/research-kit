@@ -24,6 +24,7 @@ A field of an older model, such as `derived_from`, `criterion`, `blocked`, `aban
 The body is prose, one sentence per line, which `flow check` enforces because diffs and the index depend on it; where `markdownlint` is on PATH, a write that adds a violation is reverted.
 The refusal says that nothing was written and, on a mint, that the id it names is not taken; it adds one line with the fix where the rule that failed is MD032 (a blank line before a list and after it) or MD033 (angle brackets in prose are put in backticks).
 Where the root holds a `.markdownlint-cli2.*` file and none of the plain `.markdownlint.*` ones, and `[paths] markdownlint_config` binds none, the lint runs through `markdownlint-cli2`, which reads that file, where it is on PATH; otherwise `markdownlint` runs with the flow's built-in rules, and one line on the standard error says that the file is not read by `markdownlint` and that the built-in rules were used.
+A body is a statement and a history: the statement is the text before the first dated note, which an idea, a question and a task are minted with (`--body FILE`, or `-` for the standard input; a mint with none is refused) and which `flow restate` keeps current, and the history is the dated notes; `flow show` prints the history as far as the budget `[read] budget` allows ([A card's body](flow.md#a-cards-body)).
 A body points at where its subject is STATED — a document's section, a module, a round — and never restates it, because the statement moves and a copy does not.
 A question's body says what counts as an answer, or points at where that is stated; a goal's body what reached means and how far out it lies; a task's body what done means; the check reads none of these, and they are the convention a session keeps.
 A body points at a repository path by a Markdown link whose target is the path from the project root, `[the theorem](<papers/alpha.md#Theorem 2.1>)`, the angle brackets where the target holds a space; `flow artifacts` lists every such path with the records naming it, and the check holds the path before any anchor to existence and to the tree, an absolute path or one climbing above the root by `..` being outside it (V24 on a live record, a warning on a closed or removed one), while a URL, a bare `#anchor` and a path in backticks are prose.
@@ -234,7 +235,7 @@ A transition that changes a record's state, or parks, unparks, blocks or unblock
 
 | From | To | Transition | What else it writes |
 | --- | --- | --- | --- |
-| — | `open` | `idea` | `title`, `summary`, `source`, `references`, `tags`, `value` where `--value` gives one, `owner` where `--for` names one, a body where `--body` gives one |
+| — | `open` | `idea` | `title`, `summary`, `source`, `references`, `tags`, `value` where `--value` gives one, `owner` where `--for` names one, the body `--body` gives, which the mint is refused without |
 | `open` | `open`, in a hand | `draw --owner`, refused when the owner's hand is full, the idea is in a hand already or in another owner's deck | `owner`, `drawn` and, the first time, `started` |
 | `open`, in a hand | `open`, in its owner's deck | `return --note`, the note required | `drawn` cleared, `owner` kept; a `returned:` note, which lists the cards the idea produced so far |
 | `open` | `open`, in another deck | `pass --to --note`, the note required; refused where the idea is in that deck already, and where it is in that owner's hand, which is a return | `owner` the deck's, `drawn` cleared, a `passed from A to B:` note |
@@ -253,7 +254,7 @@ A split idea stays open, its parts naming it in `references`, so its `consumed_b
 
 | From | To | Transition | What else it writes |
 | --- | --- | --- | --- |
-| — | `open` | `question`, standing alone, `--ref` for an idea, a finding or a question it comes from, `--source PATH` for a document | `title`, `summary`, `references`, `serves`, `size`, `value`, `checked` set to today, `owner` where `--for` names one |
+| — | `open` | `question`, standing alone, `--ref` for an idea, a finding or a question it comes from, `--source PATH` for a document | `title`, `summary`, `references`, `serves`, `size`, `value`, `checked` set to today, `owner` where `--for` names one, the body `--body` gives, which the mint is refused without |
 | `open` | `open`, in a hand | `draw --owner`, as an idea's | `owner`, `drawn` and, the first time, `started` |
 | `open`, in a hand | `open`, in its owner's deck | `return --note` | `drawn` cleared, `owner` kept, a `returned:` note |
 | `open` | `open`, in another deck | `pass --to --note`, as an idea's | `owner` the deck's, `drawn` cleared, a `passed from A to B:` note |
@@ -281,7 +282,7 @@ Where the parts are closed it is closed by its own act, answered by a finding th
 
 | From | To | Transition | What else it writes |
 | --- | --- | --- | --- |
-| — | `open` | `task`, `--ref` for what it came from, a question, an idea, a task, or none; `--for` for the owner's deck | `title`, `summary`, `references`, `size`, `value`, `due`, `after`, `tags`, `owner`; no place on the ranked list |
+| — | `open` | `task`, `--ref` for what it came from, a question, an idea, a task, or none; `--for` for the owner's deck | `title`, `summary`, `references`, `size`, `value`, `due`, `after`, `tags`, `owner`, the body `--body` gives, which the mint is refused without; no place on the ranked list |
 | `open` | `open`, parked | `park --reason R --revival V`, refused without a revival or with an empty one; `--tag T`, repeatable | `parked` with its date, reason and revival, the tags added; its place on the ranked list stays; a held task is returned to its owner's deck |
 | `open`, parked | `open`, parked | `park`, restated | `parked`'s reason and revival replaced, its date kept, a `park restated; the reason read: OLD; the revival read: OLD` note (with the tags it added or dropped), the tag `revival-owner` dropped unless `--tag revival-owner` is given again; refused where reason, revival and tags are all as they were |
 | `open`, parked | `open` | `unpark` | `parked` cleared, the tag `revival-owner` removed where the card carries it, an `unparked:` note |
@@ -297,7 +298,7 @@ Where the parts are closed it is closed by its own act, answered by a finding th
 A done task is in the discard pile, an aborted or removed one in the graveyard.
 A held task that must wait is returned to its owner's deck by the `park` or the `block` itself, and a task is aborted, never removed, once its work has begun.
 A task handed to a prover's session stays held in the agent's hand and counts toward its limit; the handoff's log entry says it is with the prover.
-A follow-up is minted after the make, `flow task "…" --summary "…" --ref T`; `rank`, `flow ref` and `flow set` act on an open task without changing its state.
+A follow-up is minted after the make, `flow task "…" --summary "…" --body FILE --ref T`; `rank`, `flow ref` and `flow set` act on an open task without changing its state.
 A split task stays open and is blocked on its parts as a split question is, the date or the words it waited on kept where no plan row moved them; it leaves the hand, the parts name it in `references`, and it is made with a resolution that names what the parts did ([Splitting a card](flow.md#splitting-a-card)).
 
 ### A finding's

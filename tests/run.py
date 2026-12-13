@@ -464,12 +464,14 @@ def main():
                 check(f"{page} shows {name} as init writes it", len(shown) == len(names) and shown[i] == written)
         lite = Path(tmp) / "lite"
         lite.mkdir()
+        TASK_BODY = "The lemma is proved in full, and the proof is read through once.\n"
         TASK_SUMMARY = "Prove the lemma that carries the step from A to B, so that the question can be answered by a proof."
-        for argv in (["init", "--log", "WORKLOG.md"], ["idea", "A might imply B", "--source", "a talk", "--summary", "s"],
-                     ["question", "Does A imply B?", "--ref", "idea-0001", "--summary", "s"],
-                     ["task", "prove the lemma", "--ref", "question-0001", "--tag", "research", "--summary", TASK_SUMMARY],
-                     ["task", "design the route", "--ref", "question-0001", "--tag", "research", "--summary", "s"]):
-            subprocess.run([sys.executable, str(SCRIPTS["flow"]), *argv], capture_output=True, text=True, cwd=lite, check=True)
+        # an idea, a question and a task are minted with their body; the first task's is the text the page's block pipes in
+        for argv, body in ((["init", "--log", "WORKLOG.md"], None), (["idea", "A might imply B", "--source", "a talk", "--summary", "s"], "A hunch.\n"),
+                           (["question", "Does A imply B?", "--ref", "idea-0001", "--summary", "s"], "A finite counterexample answers it, or a proof.\n"),
+                           (["task", "prove the lemma", "--ref", "question-0001", "--tag", "research", "--summary", TASK_SUMMARY], TASK_BODY),
+                           (["task", "design the route", "--ref", "question-0001", "--tag", "research", "--summary", "s"], "A route is chosen.\n")):
+            subprocess.run([sys.executable, str(SCRIPTS["flow"]), *argv, *(["--body", "-"] if body else [])], capture_output=True, text=True, cwd=lite, check=True, input=body)
         started = (ROOT / "docs/research/getting-started.md").read_text(encoding="utf-8")
         record = re.findall(r"```markdown\n(.*?)```", started, re.S)[0]
         task = next((lite / "records/tasks").glob("task-0001-*.md"))

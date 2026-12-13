@@ -29,7 +29,7 @@ A decision of the person's with many tasks behind it is its design task and the 
 Where the agent needs the person's answer it asks, with its question tool where it has one, in the turn it meets the decision.
 Before it asks, or puts a decision to the person's deck, it applies the `method` skill's test, whether a test settles the choice: one that does is the agent's to run, decide and record, and what is correct is never put to the person as a choice.
 If the person answers, the work goes on, the answer written into the card's body (`flow note`) and the log entry.
-A decision still open at the turn's end becomes a task in the person's deck whose title names the decision, `flow task "…" --summary "…" --for OWNER`, and the card that waits is blocked on it (`flow block ID --on TASK --reason "…"`); the log's State paragraph names that task and never carries the decision as prose alone, and the task is drawn into the person's hand at their word, and made with the answer as its resolution.
+A decision still open at the turn's end becomes a task in the person's deck whose title names the decision, `flow task "…" --summary "…" --body FILE --for OWNER`, and the card that waits is blocked on it (`flow block ID --on TASK --reason "…"`); the log's State paragraph names that task and never carries the decision as prose alone, and the task is drawn into the person's hand at their word, and made with the answer as its resolution.
 The answer is sorted by what it is, in the same turn: a standing rule of the project goes into the project's instructions file, where its rules live; a change of aim is written on the goal or the direction it changes (`flow set`, `flow note`), or a new one is minted on the person's word; something that was found out is a finding; a choice that holds for this one case stays in the task's resolution, where `flow about` finds it.
 The word "ruling" is not used for a record.
 A card whose remaining steps are the person's own work is passed to their deck (`flow pass ID --to owner --note "…"`) and leaves the agent's hand at that moment.
@@ -74,7 +74,7 @@ A reference says nothing of order: cards may be minted ahead, and where they hav
 
 | Transitions | Command |
 | --- | --- |
-| an idea, a question, a task, a finding, a goal or a direction minted, the title its positional, each with `--summary S`, `--ref ID`, `--tag T`, `--source S` and `--body FILE`, and a card (an idea, a question, a task) with `--value V` and `--for OWNER` into that owner's deck, a finding with `--value V` too and, on a person's direction, `--exception NOTE` | `flow idea "…" --summary "…" --value high --for agent`; `flow question "…" --summary "…" --ref idea-0001 --serves goal-0001 --size medium --value medium`; `flow task "…" --summary "…" --ref question-0001 --tag research --value low --due YYYY-MM-DD --after "…"`; `flow finding "…" --summary "…" --evidence formal:Lib/Foo.lean#decl --ref task-0001 --answers question-0001`; `flow finding "…" --summary "…" --compose finding-0001 finding-0002`; `flow finding "…" --summary "…" --evidence stated:papers/alpha.md#FV-1 --exception "…"`; `flow goal "…"`; `flow direction "Name" --body FILE` |
+| an idea, a question, a task, a finding, a goal or a direction minted, the title its positional, each with `--summary S`, `--ref ID`, `--tag T`, `--source S` and `--body FILE` (required for an idea, a question and a task), and a card (an idea, a question, a task) with `--value V` and `--for OWNER` into that owner's deck, a finding with `--value V` too and, on a person's direction, `--exception NOTE` | `flow idea "…" --summary "…" --body FILE --value high --for agent`; `flow question "…" --summary "…" --body FILE --ref idea-0001 --serves goal-0001 --size medium --value medium`; `flow task "…" --summary "…" --body FILE --ref question-0001 --tag research --value low --due YYYY-MM-DD --after "…"`; `flow finding "…" --summary "…" --evidence formal:Lib/Foo.lean#decl --ref task-0001 --answers question-0001`; `flow finding "…" --summary "…" --compose finding-0001 finding-0002`; `flow finding "…" --summary "…" --evidence stated:papers/alpha.md#FV-1 --exception "…"`; `flow goal "…"`; `flow direction "Name" --body FILE` |
 | a card into a hand, a hand filled by rank, a card back out into its deck, or into another deck | `flow draw task-0001 --owner agent`, `flow draw task-0001 task-0002 --owner agent`, `flow draw --refill --owner agent`, `flow return task-0001 --note "…"`, `flow pass question-0004 --to owner --note "…"`, `--to common` |
 | close a task with its resolution | `flow make task-0001 --resolution FILE`, `flow abort task-0001 --reason "…"` |
 | close a question, or open it again | `flow answer question-0001 --by finding-0002`, `flow impossible question-0001 --by finding-0002`, `flow wrong question-0001 --reason "…"`, `flow reopen question-0001 --reason "…"` |
@@ -97,11 +97,12 @@ A reference says nothing of order: cards may be minted ahead, and where they hav
 | the links changed after the mint | `flow ref task-0001 +question-0002 -idea-0004`, `flow serves question-0001 +goal-0001 -direction-0002` |
 | a record's tags after its mint | `flow tag task-0001 +upkeep -research` |
 | a body appended to, under the date, with no file name guessed | `flow note task-0001 --body FILE` |
+| a card's statement replaced, what it read kept in a dated note | `flow restate task-0001 --body FILE`, `flow restate task-0001 --body FILE --note "why"` |
 
 A record has two fields for what it is: `title`, a line that says what the card is, and `summary`, a paragraph that explains it, or `null`.
 A title is at most `[card] title_max` characters (100 where unset) and never empty, a summary at most `[card] summary_max` (500), one line of the file with no newline in it, both counted in characters; a mint or a set over a limit is refused, the refusal giving the length, the limit, where the rest goes, the summary for a title and the body for a summary, and, on a line of its own, the text cut at the limit (`at the limit it reads: «…»`).
 `flow state` prints the project's limits in its first line, with the values, the evidence forms and each hand's limit, so a session reads them before its first mint, and ends that line with the flow script's version (`; flow script vX.Y.Z`), so the session has it at hand for its log entry.
-A mint of an idea, a question, a task or a finding with no `--summary` is refused, a goal and a direction may have none.
+A mint of an idea, a question, a task or a finding with no `--summary` is refused, a goal and a direction may have none; a mint of an idea, a question or a task with no `--body` is refused too, as "A card's body" (below) says.
 An idea, a question and a task carry a third field, `value`: how much the card is worth to the project, one of `[card] values` (`low`, `medium` and `high` in rising order where unset) or `null` while nobody has judged it; a finding carries one too, optional (one minted without it, or written before the field, has no key and reads as not judged, and nothing rewrites it), and a goal and a direction carry none.
 `--value V` at a mint is never required, `flow set ID value V` changes it and `none` clears it (on an idea, a question or a task the field is then `null`, and on a finding the key is removed, as `none` removes an exception, a row of `flow set --from` the same), `--note "why"` appended to the body under the date as `value set: why`, and a question's `checked` stays as it was, as it does after `flow set ID size`; a word outside the list is refused at a mint and at `set`, the refusal naming the list, and `flow check` fails one in a record (V3).
 `flow find --value V` lists the ideas, questions, tasks and findings of that value, and `flow find --value none` every one not judged, the closed among them, `--state open` with it giving the live cards, which are the cards to judge and list no finding, a finding being `standing`; `--type finding` narrows either to the findings; nothing warns on a record not judged, and the index shows a card no value and a finding's beside its forms.
@@ -168,7 +169,7 @@ A command that changes a finding's title, its summary or its evidence (`flow set
 A path's move (`flow evidence --move`, `--move-from`) keeps it, the items being the same ones elsewhere; a value, a tag and a note leave it as they are.
 `flow find --crosscheck none` lists the standing findings with no record, and `--crosscheck owed` those of them that carry no item of a machine-checked form, which is `formal` where its resolver is bound or found and not switched off (in a project with `formal = []` a finding resting on `formal` is owed) or a form bound under `[evidence.resolvers]`; `flow show` prints the record on a line of its own.
 No command refuses at an answer for want of one and no check fails a finding for lacking one: the second reader's check is the `freeze` skill's step, and the record is what it leaves.
-Only the mints mint: `flow make` and `flow abort` close a task and mint nothing, a follow-up being `flow task "…" --summary "…" --ref T` after it, and a task's finding is minted after it with `flow finding … --ref task-0001`, `--answers Q` where it settles a question; both print the task's `after`, the post-done instruction, for the agent to follow.
+Only the mints mint: `flow make` and `flow abort` close a task and mint nothing, a follow-up being `flow task "…" --summary "…" --body FILE --ref T` after it, and a task's finding is minted after it with `flow finding … --ref task-0001`, `--answers Q` where it settles a question; both print the task's `after`, the post-done instruction, for the agent to follow.
 `flow make` closes any open task, held or not, and requires its resolution and refuses an empty one: a done task says what was done, and carries the day it closed in `closed: {date: DAY}`, the day of the command, with no reason.
 A minted task gets no rank by itself, whatever it references: ranks are written only by `flow rank`, and a task minted for work now is drawn with `flow draw ID` and ranked at the next ranking, the refill never drawing an unranked card.
 A card is in a deck and in at most one hand: `owner` is its deck, a name of `[hand]` or `null` for the common one, `drawn` its hand; `draw` takes any ready card from the common deck or the owner's own, `return` puts a held card back into its owner's deck, `pass` moves a card between decks with a note and out of the hand where it was held, and `park` and `block` on a held card return it in the same command and say so.
@@ -179,7 +180,7 @@ A question's closing is its own act, refused for no task that references it; `an
 An idea's closing is its own act too, never a mint's: a card minted from an idea names it with `--ref IDEA`, which lists the card in the idea's `consumed_by` at once, and `flow consume IDEA` closes the idea once it is fully processed, refused where `consumed_by` is empty, since an idea that produced nothing is removed with a reason.
 Views: `flow state` (the cold-start bundle, opening with the project's parameters, with the open goals and directions), `flow table` (the hands, the goals and the directions, the decks and the two piles as they lie, below), `flow find` (`--type`, `--state`, `--value` (a card's value, `none` the cards not judged), `--form` (repeatable: a finding carrying every form given; `--only`: those carrying no other), `--tag`, `--owner`, `--deck` (an owner's cards in no hand, `--deck common` the common deck's), `--pile` (`discard` or `graveyard`), `--refers`, `--deep`, `--depth`, `--ready` (the cards a refill may draw now), `--parked`, `--blocked`, `--held` (each reading the three kinds of card), `--ranked`, `--id`, `--grep`, `--signals` and `--by-value` (with `--type finding`, below); `--refers ID|PATH` lists the records naming a record or a repository path by any link, an evidence item, a `source` that is a path of the tree or a body link, `--deep` the records naming those and so on with no bound, `--depth N` those within N steps (1 is plain `--refers`), `--blocked` the records whose block holds today, and a removed record is left out unless `--state removed`, `--pile graveyard` or `--id` asks for it; `--state ready` and `--state active` are refused, a task's state being `open`, and each row prints a card's standing or a closed card's pile), `flow show ID` (a card's standing and place or a closed card's pile, its links and back-references by field), `flow about ID…` (what the records hold on a subject, below), `flow graph --from ID` (the neighbourhood of ID: the records within `--depth N` links of it, either direction, 2 where not given, and the edges among them, `--depth 0` the whole connected part, the last line saying how many records the bound left out; each link an edge labelled by its field), `flow directions` (the open directions as the owner's list), `flow tags` (every tag with its records, then the untagged; `--type`), `flow artifacts` (every repository path the records refer to, with the records naming each and whether it is in the tree), `flow forms` (the evidence forms with the findings carrying each, below), `flow parts` (the parts of the documents that name a record by a label, below), `flow index`, `flow check`, and `flow doctor`, which names every record and binding written in an older model's words.
 `flow about ID…` is the view a session reads before it analyses, reviews or plans on a subject: what the records already hold on it, from the records alone, written to nothing.
-Its arguments are one record id or more, of any kind, `--depth N` (2 where not given), `--budget N` (14000 characters where not given, as `flow state`) and `--json`.
+Its arguments are one record id or more, of any kind, `--depth N` (2 where not given), `--budget N` (`[read] budget` where not given, 14000 characters where that is unset, as `flow state`) and `--json`.
 The subject is the given records and every record within N links of one of them, either direction, over `references`, `answered_by`, `serves` and the record ids among `blocked_by`'s items, `consumed_by` left out as the mirror of a reference; a goal or a direction that is reached is listed and not walked through, since everything serves one, and a removed record is left out.
 The text opens `# About ID (title)` and holds these sections, each left out where empty, a record one entry, nearer the given records first and then by id:
 
@@ -240,6 +241,33 @@ It prints one line, `flow.toml: [evidence] offered now holds FORM, FORM`, then t
 It is refused, exit 2 and nothing written, for a FORM that is no form the flow knows (the five it ships, those bound under `[evidence.resolvers]`, those of `forms`, named in the refusal), where `offered` is absent (`flow doctor --fix` writes it), where it is commented out (a decline: nothing is recorded), and where the doctor cannot write it, the key over several lines or no list, no `forms` line to write it after, or line ends mixed, each said, with what to add by hand.
 It writes no log entry, as `flow doctor --fix` writes none for `offered`; under `--json` the rows stand as before and `offered_added` lists the forms written.
 
+## A card's body
+
+A body is a statement and a history.
+The statement is the text before the first dated note, and it says what the card is, what counts as its answer or as done, and where it stands now.
+The history is the dated notes, each a line that opens with a day and a dash, `YYYY-MM-DD —`, with the lines after it, which the transitions append and `flow note ID --body FILE` adds to.
+An idea, a question and a task are minted with their body, written first and given as `--body FILE` or `--body -` with the text piped in, and the title and the summary are derived from it: a mint of one of them with no body, or a blank one, is refused, ``an idea is minted with its body, --body FILE or --body - with the text piped in: the body is written first, and the title and the summary are derived from it``, and a part of those kinds in the plan of `flow split` is held to the same.
+A finding, a goal and a direction mint as before, and no check reads a card that exists for its body.
+
+`flow restate ID --body FILE` keeps the statement current.
+It replaces the statement with FILE's text, reflowed and linted as a write of a body is, and appends one dated note that holds what the statement read, ``DAY — restated; it read:`` with the old text after a blank line, or ``DAY — restated; it had no statement`` where there was none.
+`--note "why"` puts its words after the semicolon, ``DAY — restated; why; it read:``, on one line.
+It takes an open card, a standing finding, an open goal or an open direction.
+On a question it sets `checked` to today, a restate being a judgment about that record, and a finding's `crosscheck` stays, the claim being its title, its summary and its evidence.
+It refuses, writing nothing:
+
+- a closed record, ``ID is STATE: a closed record's statement is its history``;
+- an empty FILE, ``FILE is empty: a statement needs words``;
+- a text one of whose lines opens as a dated note, ``line N opens as a dated note: a statement holds none``;
+- a text equal to the statement it would replace, ``nothing to change: the statement reads so already``;
+- a `--note` that is blank or runs over two lines.
+
+`flow show ID` keeps to the project's budget, `[read] budget`, the characters a read prints before it cuts (14000 where unset), which `flow state` and `flow about` keep to as well.
+Where the whole print fits, it is the whole.
+Where it does not, it keeps the file's order: the path, the front matter, the statement, one line in place of the notes left out, ``[N earlier note(s), DAY to DAY, not shown: flow show ID --all]``, the newest notes that fit what is left of the budget, the newest one always, then the standing and the lines after it as before, `links:` whole and `back-references:` whole where they are twenty or fewer, else one line a field, ``references ← N record(s): flow find --refers ID``, indented as the lines above it.
+A statement that alone is over the budget is cut at a line's end, with ``[the statement goes on, N more character(s): flow show ID --all]``.
+`--all` prints the whole file as before, `--budget N` takes another bound (the two together are refused), and `--json` is whole whatever the bound, the dashboard reading it.
+
 ## Splitting a card
 
 `flow split ID` splits one card into parts, and it has two forms, as every project-level operation has: a read that writes a plan, and the command that applies the plan or refuses it whole.
@@ -267,6 +295,7 @@ The plan is checked against the tree as it stands, every row, before the first w
 - ``the plan is for OTHER, not ID`` for a header that names another record, and ``a split makes two parts or more``;
 - ``part LABEL is named twice`` and ``LABEL is no part of the plan`` for a `to` that names none;
 - a part's title or summary missing or over the project's limit, in the words the mint refuses with;
+- a part of an idea, a question or a task with no body or a blank one, in the words a mint refuses with, after its line and its part (``line 3: part B: a question is minted with its body, …``);
 - ``the plan is stale: ROW names a link the card no longer has`` and ``the plan is stale: the card has a link the plan does not hold (FIELD of X): run --plan again``, the same for an evidence item;
 - ``N link(s) to ID are undecided (lines L, L, …): each names the parts it moves to, or "whole" to keep it on ID``;
 - on a finding, ``ITEM goes to no part: a composite's evidence is its parts' evidence`` and ``part LABEL takes no evidence item: a finding rests on evidence``;
@@ -363,7 +392,7 @@ Where a record is stated is read back from the labels: `flow show ID` prints a b
 
 ## `flow.toml`
 
-`flow init --log WORKLOG.md` writes the bindings file at the project root, with the bindings filled in and the optional ones commented; `[card]` holds the two limits of a card's title and summary, in characters, and the levels of a card's value, in rising order; it is the schema, with every binding explained where it stands, and the kit's tests hold this page to what `init` writes.
+`flow init --log WORKLOG.md` writes the bindings file at the project root, with the bindings filled in and the optional ones commented; `[card]` holds the two limits of a card's title and summary, in characters, and the levels of a card's value, in rising order, and `[read]` the budget, in characters, that `flow state`, `flow show` and `flow about` print before they cut (14000 where unset, 2000 the least); it is the schema, with every binding explained where it stands, and the kit's tests hold this page to what `init` writes.
 It writes two hands: `agent`, the agent's across its sessions, with a limit of four, and `owner`, the person's, with none (0 is unlimited); `--owner` names others.
 It writes the five evidence forms the kit ships in `[evidence] forms`; the project keeps the ones it accepts and adds its own words, and an item of a form not listed is refused.
 It writes the same five in `[evidence] offered`, the forms the setup puts to the person: it records what was put and accepts nothing, `forms` alone deciding what a finding may rest on; `flow check` fails an entry that is no form the flow knows, and nothing else reads the list but `flow forms`.
@@ -409,6 +438,9 @@ owner = 0
 title_max = 100     # the longest a card's title may be, in characters: it says what the card is; a mint or a set over it is refused
 summary_max = 500   # the longest a card's summary may be: one paragraph that explains it; a mint or a set over it is refused
 values = ["low", "medium", "high"]   # the levels of an idea's, a question's and a task's value, in rising order; a word outside is refused
+
+[read]
+budget = 14000      # the characters a read prints before it cuts: `flow state`, `flow show`, `flow about`; `flow balance` lists a card whose statement is over it
 
 [question]
 sizes = ["small", "medium", "large"]
