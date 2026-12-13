@@ -190,7 +190,7 @@ What it cannot see stays the session's, and it prints those steps as a checklist
 
 ## The commands and where the rest is
 
-The rest of this skill is in six files under `references/` beside this one, each opened when the work reaches it; a session that only reads the state, writes a note and a log entry and runs the checks needs none of them.
+The rest of this skill is in seven files under `references/` beside this one, each opened when the work reaches it; a session that only reads the state, writes a note and a log entry and runs the checks needs none of them.
 Each is read with the agent's file tool at this skill's own path (`${CLAUDE_PLUGIN_ROOT}/skills/flow/references/…` under Claude Code).
 
 | The work | The commands | Read first |
@@ -200,6 +200,7 @@ Each is read with the agent's file tool at this skill's own path (`${CLAUDE_PLUG
 | minting a card or a finding | `flow idea`, `flow question`, `flow task`, `flow finding`, `flow goal`, `flow direction` | `references/mints.md`, since a title, a summary and a value are judged by its rules and a refused mint costs a round; `references/evidence.md` before a finding |
 | the hand and the list | `flow draw`, `flow return`, `flow pass`, `flow rank`, `flow park`, `flow unpark`, `flow block`, `flow unblock`, `flow checked` | nothing; `references/fields.md` for what a block's item may be |
 | closing | `flow make`, `flow abort`, `flow remove`, `flow consume`, `flow answer`, `flow wrong`, `flow impossible`, `flow reopen`, `flow reach`, `flow giveup`, `flow drop` | `references/closings.md`, since each closing has its own conditions and the wrong one is refused |
+| splitting a card | `flow split` | `references/balance.md`, since a split is judged by its criterion and its plan decides every link |
 | a record's fields | `flow set`, `flow ref`, `flow serves`, `flow tag` | `references/fields.md` |
 | evidence | `flow evidence`, `flow crosscheck` | `references/evidence.md` |
 | the reports, the log's archive, other prose | `flow report`, `flow log archive`, `flow reflow` | `references/log.md` |

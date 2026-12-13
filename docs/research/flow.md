@@ -78,6 +78,7 @@ A reference says nothing of order: cards may be minted ahead, and where they hav
 | a card into a hand, a hand filled by rank, a card back out into its deck, or into another deck | `flow draw task-0001 --owner agent`, `flow draw task-0001 task-0002 --owner agent`, `flow draw --refill --owner agent`, `flow return task-0001 --note "…"`, `flow pass question-0004 --to owner --note "…"`, `--to common` |
 | close a task with its resolution | `flow make task-0001 --resolution FILE`, `flow abort task-0001 --reason "…"` |
 | close a question, or open it again | `flow answer question-0001 --by finding-0002`, `flow impossible question-0001 --by finding-0002`, `flow wrong question-0001 --reason "…"`, `flow reopen question-0001 --reason "…"` |
+| a card split into parts, every link that names it decided | `flow split question-0001 --plan plan.jsonl`, `flow split question-0001 --from plan.jsonl` |
 | add evidence to a finding, or swap or retire an item | `flow evidence finding-0001 stated:papers/alpha.md#FV-1`, `flow evidence finding-0001 --replace OLD NEW`, `flow evidence finding-0001 --retire OLD --reason "…"` |
 | evidence added to many findings in one run, from rows of JSON Lines | `flow evidence --from rows.jsonl`, `flow evidence --from -` |
 | evidence items swapped in many findings in one run, from rows of JSON Lines | `flow evidence --replace-from rows.jsonl`, `flow evidence --replace-from -` |
@@ -238,6 +239,65 @@ The setup runs it for a form that is in neither `forms` nor `offered`, once the 
 It prints one line, `flow.toml: [evidence] offered now holds FORM, FORM`, then the forms' rows as `flow forms` does; a FORM that is there already is named in that line, and a run where every FORM is there already is refused.
 It is refused, exit 2 and nothing written, for a FORM that is no form the flow knows (the five it ships, those bound under `[evidence.resolvers]`, those of `forms`, named in the refusal), where `offered` is absent (`flow doctor --fix` writes it), where it is commented out (a decline: nothing is recorded), and where the doctor cannot write it, the key over several lines or no list, no `forms` line to write it after, or line ends mixed, each said, with what to add by hand.
 It writes no log entry, as `flow doctor --fix` writes none for `offered`; under `--json` the rows stand as before and `offered_added` lists the forms written.
+
+## Splitting a card
+
+`flow split ID` splits one card into parts, and it has two forms, as every project-level operation has: a read that writes a plan, and the command that applies the plan or refuses it whole.
+The card is an open idea, question, task, goal or direction, or a standing finding; a closed or removed record is refused, ``ID is STATE: a closed card is not split, and what is left of it is a new card that references it``.
+The `flow` skill's `references/balance.md` holds the criterion for a split and the order the session follows.
+
+`flow split ID --plan FILE` reads the tree and writes nothing but FILE, which is `-` for the standard output, where the rows stand alone.
+FILE holds one JSON object a line, every `to` empty:
+
+- the header, `{"split": "ID", "kind": "question", "title": "…"}`;
+- two part rows to fill, `{"part": "A", "title": "", "summary": "", "body": "", "tags": […], "value": …}`, the second labelled `B`, the tags and the value the card's, a `"size"` on a question and a task and no `"value"` on a goal or a direction;
+- on a finding, a row for each evidence item, `{"evidence": "form:target", "to": []}`;
+- a row for each link the card holds, `{"out": "references", "id": "task-0007", "title": "…", "to": []}`, the same for `serves`, and `{"out": "blocked_by", "item": "task-0100", "to": []}` for each item of a block that holds;
+- a row for each link that names the card, `{"in": "references", "id": "finding-0100", "title": "…", "state": "standing", "to": []}`, the field being `references`, `answered_by`, `serves` or `blocked_by`, every record listed in every state, the removed ones too.
+
+`consumed_by` has no row, being the mirror of a reference.
+The agent fills the plan: a part's title and summary, as a mint takes them, and its body.
+A part row may name a card that exists in place of a new one, `{"part": "C", "id": "question-0218"}`, an open card of the same kind (a standing finding for a finding), which is taken as a part and not minted.
+Every `to` is a list of part labels.
+In an `in` row the word `"whole"` may stand in it, alone or beside labels, and keeps the link on the split card; every link that names the card is decided, so a row left empty refuses the plan.
+
+`flow split ID --from FILE` applies the plan or refuses it whole, nothing written.
+The plan is checked against the tree as it stands, every row, before the first write, and each refusal names its row by its line:
+
+- ``the plan is for OTHER, not ID`` for a header that names another record, and ``a split makes two parts or more``;
+- ``part LABEL is named twice`` and ``LABEL is no part of the plan`` for a `to` that names none;
+- a part's title or summary missing or over the project's limit, in the words the mint refuses with;
+- ``the plan is stale: ROW names a link the card no longer has`` and ``the plan is stale: the card has a link the plan does not hold (FIELD of X): run --plan again``, the same for an evidence item;
+- ``N link(s) to ID are undecided (lines L, L, …): each names the parts it moves to, or "whole" to keep it on ID``;
+- on a finding, ``ITEM goes to no part: a composite's evidence is its parts' evidence`` and ``part LABEL takes no evidence item: a finding rests on evidence``;
+- ``QUESTION is answered by one finding: its row names one part, or "whole"`` for an `answered_by` row that names two, a part and `"whole"` too;
+- ``part LABEL names X, which is STATE and KIND: a part that exists is an open card of the split card's kind``, and for an X that does not exist, ``part LABEL names X, which does not exist``;
+- a part that names the split card (``a part is another card``), a card another part names (``part B names X, which part A names too``), or a card that exists with a title, summary, body, tags, value or size of its own in its row, which stays as it is;
+- a part row with a key it has no (``part LABEL has no key "KEY"; its keys are …``), a label that is no word or is `whole`, and a `to` that is no list of labels, and `"whole"` in an `out` row or an evidence row, where it is no part;
+- a row that repeats another (``the row repeats line N``), a second header (``a plan has one header, ID's, and line N is it``), a header of another kind, a plan with no header row, and a line that is no JSON object or holds none or more than one of `split`, `part`, `evidence`, `out` and `in`;
+- a part that would wait on itself or name itself (``part C is X, which it would wait on: a card does not wait on itself``), and a part that exists and names the split card in `references`, as every part does, whose `in` row does not name `"whole"`;
+- a plan file that is not there, a plan that cannot be written, and neither or both of `--plan` and `--from`, a usage error of exit 2;
+- a write that adds a markdownlint violation, as a mint's does.
+
+A refusal prints every line of the plan that fails, sorted by line, the tree as it was; the checks that need the plan whole (the two parts, what the plan lacks) wait until every line reads.
+A labelled part of a compiled document that names the card is no row of the plan: the card stays, and the label keeps naming it.
+
+What it writes, in this order, the index refreshed once at the end:
+
+- each new part, minted as the card's kind in the order of the rows, with its title, summary, body, tags, value and size, `source: split from ID`, the card's deck, in no hand and not ranked;
+- a part of any kind but a finding names the card in `references`, a part that exists gaining the reference where it lacks it; every part takes the `out` links assigned to it, `references` and `serves` added, a block's item making the part blocked on it under the block's reason and today's date;
+- a part of a finding holds the evidence items assigned to it, in the card's order, and no reference to the card, and where one of its items is of a form outside `[evidence] forms` it takes the card's `exception` word for word;
+- the card itself, by its kind: a finding gains the parts in `references` and keeps its evidence, so it stands as their composite; a question and a task are blocked on the parts, `blocked_by` holding today's date, the items of an earlier block that no row moved to a part followed by the parts, and the reason ``split into its parts``, an earlier reason kept before it and a semicolon, and a held one returns to its deck as `flow block` returns it, a question's `checked` set to today; an idea, a goal and a direction are written only by the parts' references, the idea's `consumed_by` gaining them;
+- each `in` row: the link leaves the card for the parts its `to` names, staying on the card too where `"whole"` is among them; `references` and `serves` lose the card and gain the parts, a block's `on` likewise, and `answered_by` becomes the one part named;
+- a dated note on the card, ``DAY — split: into ID (Title) and ID (Title).``, then one sentence a part that took links, ``To ID: the references of X, Y; the serves of Z.``, and one for those kept, ``Kept on ID: the references of X.``
+
+It prints `created ID — Title  (path)` for each new part, `changed ID (…) — Title` for the card, then one line, ``split ID into N part(s): M link(s) moved, K kept on it, R record(s) changed``, then the index line; no notice of referrers follows, every referrer being a row of the plan.
+Under `--json` the keys `split`, `parts`, `moved`, `kept` and `changed` carry the card, its parts, the two counts and the records written.
+A write that adds a markdownlint violation reverts the whole split, as it reverts a mint; there is no undo command, a split being applied before the freeze's commit, and git holds the tree before it.
+A referrer's `crosscheck` stays, a reference being no part of a claim.
+
+The command closes nothing.
+The card stays open under its parts; when they are closed its block no longer holds, and it is closed by its own act: a question answered by a finding that composes the parts' answers where they are several (`flow finding … --compose … --answers Q`), a task made with a resolution, an idea consumed.
 
 ## The notice
 

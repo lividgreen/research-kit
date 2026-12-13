@@ -4027,6 +4027,419 @@ def cmd_crosscheck(cfg, recs, a, today):
     return [], [f]
 
 
+# --- splitting a card: the plan is a read, the apply is all or none ------------------------
+
+SPLIT_IN = ("references", "answered_by", "serves", "blocked_by")  # how a record names the card: each such link is a row of the plan
+SPLIT_OUT = ("references", "serves", "blocked_by")  # what the card holds that a part may take
+WHOLE = "whole"  # in an `in` row's `to`: the link is about the whole and stays on the split card
+SPLIT_REASON = "split into its parts"
+SPLIT_PART_KEYS = ("part", "id", "title", "summary", "body", "tags", "value", "size")
+# What the apply says of its run, for the line it prints and the keys of `--json`: the card, its parts, the links moved and kept.
+_SPLIT = {}
+
+
+def split_target(recs, ident):
+    """The card a split takes: an open card, goal or direction, or a standing finding; a closed or removed record is refused."""
+    x = get(recs, ident)
+    if x["state"] != ("standing" if x.type == "finding" else "open"):
+        raise Refused(f"{x.id} is {x['state']}: a closed card is not split, and what is left of it is a new card that references it")
+    return x
+
+
+def split_out_links(cfg, recs, x, today):
+    """What the card holds that a plan decides, [(field, key)]: each id of its references, each goal or direction a question
+    serves, each item of a block that holds today.  `consumed_by` is the mirror of a reference and has no row."""
+    out = [("references", str(i)) for i in dict.fromkeys(x["references"] or [])]
+    if x.type == "question":
+        out += [("serves", str(i)) for i in dict.fromkeys(x["serves"] or [])]
+    if x.type in ("question", "task"):
+        out += [("blocked_by", o) for o in dict.fromkeys(blocked_now(cfg, recs, x, today))]
+    return out
+
+
+def split_in_links(recs, x):
+    """The links that name the card, [(field, id of the record holding it)]: records in every state, a removed one too, each
+    field a record names it by once; `consumed_by` is the mirror of a reference and has no row."""
+    out = []
+    for r in sorted(recs.values(), key=lambda r: r.id):
+        if r.id != x.id:
+            fields = {f for f, v in link_ids(r) if v == x.id}
+            out += [(f, r.id) for f in SPLIT_IN if f in fields]
+    return out
+
+
+def split_plan(cfg, recs, ident, today):
+    """The plan's rows for a card, one JSON object each: the header, two part rows to fill, a row for each evidence item, for
+    each link the card holds and for each link that names it, every `to` empty.  Reads the tree and writes nothing."""
+    x = split_target(recs, ident)
+    rows = [{"split": x.id, "kind": x.type, "title": x["title"]}]
+    for label in ("A", "B"):
+        row = {"part": label, "title": "", "summary": "", "body": "", "tags": list(x["tags"] or [])}
+        if x.type not in ("goal", "direction"):
+            row["value"] = x["value"]
+        if x.type in ("question", "task"):
+            row["size"] = x["size"]
+        rows.append(row)
+    rows += [{"evidence": str(e), "to": []} for e in dict.fromkeys(x["evidence"] or [])] if x.type == "finding" else []
+    for field, key in split_out_links(cfg, recs, x, today):
+        rows.append({"out": field, "item": key, "to": []} if field == "blocked_by"
+                    else {"out": field, "id": key, "title": title_of(recs, key), "to": []})
+    for field, rid in split_in_links(recs, x):
+        rows.append({"in": field, "id": rid, "title": title_of(recs, rid), "state": recs[rid]["state"], "to": []})
+    return rows
+
+
+def split_read(cfg, recs, x, source, today):
+    """The plan in FILE (`-`, the standard input) checked against the tree, every row, before anything is written; refused, each
+    refusal naming its row by its line, with the tree as it was.  Returns the plan: `parts` (each a dict with its `label`, the
+    existing card's `id` or None, its fields and `body`), `evidence`, `out` and `in`, each {the row's key: [the labels it names]}."""
+    rows, problems = [], []
+
+    def bad(n, msg):
+        problems.append((n, msg))
+
+    def line(n, msg):
+        bad(n, f"line {n}: {msg}")
+
+    for n, text in enumerate(read_rows(source, "plan").splitlines(), 1):
+        if not text.strip():
+            continue
+        try:
+            row = json.loads(text)
+        except ValueError as e:
+            line(n, f"not valid JSON ({e})")
+            continue
+        if not isinstance(row, dict):
+            line(n, "a row is a JSON object")
+            continue
+        which = [k for k in ("split", "part", "evidence", "out", "in") if k in row]
+        if len(which) != 1:
+            line(n, 'a row holds one of "split", "part", "evidence", "out" or "in"')
+            continue
+        rows.append((n, which[0], row))
+    unreadable = bool(problems)  # a row that does not read: what the plan holds and lacks is not judged on the rest
+    heads = [(n, r) for n, k, r in rows if k == "split"]
+    if not heads:
+        raise Refused(f"the plan holds no header row, {{\"split\": \"{x.id}\", \"kind\": …, \"title\": …}}: run --plan again")
+    n, head = heads[0]
+    if head["split"] != x.id:
+        raise Refused(f"line {n}: the plan is for {head['split']}, not {x.id}")
+    if len(heads) > 1:
+        line(heads[1][0], f"a plan has one header, {x.id}'s, and line {n} is it")
+    if head.get("kind", x.type) != x.type:
+        line(n, f"the plan is for {kind_word(str(head.get('kind')))}, and {x.id} is {kind_word(x.type)}")
+
+    # the parts: new ones to mint, and open cards of the same kind that exist
+    parts, by_label, by_id = [], {}, {}
+    template = {"tags": list(x["tags"] or []), "value": x["value"], "size": x["size"]}
+    for n, k, r in rows:
+        if k != "part":
+            continue
+        label = r["part"]
+        if not isinstance(label, str) or not label.strip():
+            line(n, 'a part\'s label is a word, "A"')
+            continue
+        if label == WHOLE:
+            line(n, f"{WHOLE} is the word that keeps a link on {x.id}: a part is labelled another way")
+            continue
+        if label in by_label:
+            line(n, f"part {label} is named twice")
+            continue
+        part = {"label": label, "line": n, "id": None, "fields": {}, "body": ""}
+        by_label[label] = part  # a part row refused below still names its label, so that a row sent to it is not refused for it too
+        parts.append(part)
+        unknown = [key for key in r if key not in SPLIT_PART_KEYS]
+        if unknown:
+            line(n, f"part {label} has no key {', '.join(map(json.dumps, unknown))}; its keys are {', '.join(SPLIT_PART_KEYS)}")
+            continue
+        if "id" in r:
+            ident = r["id"]
+            c = recs.get(ident) if isinstance(ident, str) else None
+            if c is None:
+                line(n, f"part {label} names {ident}, which does not exist: a part that exists is an open card of the split card's kind")
+            elif c.id == x.id:
+                line(n, f"part {label} names {x.id}, the card that is split: a part is another card")
+            elif c.type != x.type or c["state"] != ("standing" if x.type == "finding" else "open"):
+                line(n, f"part {label} names {c.id}, which is {c['state']} and {kind_word(c.type)}: a part that exists is an open card of the split card's kind")
+            elif c.id in by_id:
+                line(n, f"part {label} names {c.id}, which part {by_id[c.id]} names too")
+            else:
+                held = [key for key in ("title", "summary", "body") if str(r.get(key) or "").strip()]
+                differs = [key for key in ("tags", "value", "size") if key in r and r[key] != template[key]]
+                if held or differs:
+                    line(n, f"part {label} names {c.id}, a card that exists: its title, summary, body, tags, value and size stay as they are, "
+                            "and its row holds them as the plan wrote them")
+                else:
+                    part["id"] = c.id
+                    by_id[c.id] = label
+            continue
+        try:
+            for key in ("title", "summary", "body"):
+                if r.get(key) is not None and not isinstance(r[key], str):
+                    raise Refused(f"\"{key}\" is a string")
+            tags = r.get("tags", template["tags"])
+            if not isinstance(tags, list) or not all(isinstance(t, str) and t.strip() for t in tags):
+                raise Refused("\"tags\" is a list of words")
+            title = check_title(cfg, r.get("title"))
+            summary = str(r.get("summary") or "").strip()
+            if not summary and x.type in NEEDS_SUMMARY:
+                raise Refused(f"{kind_word(x.type)} needs a summary: `--summary` gives a brief explanation of what it is, one paragraph of at most "
+                              f"{cfg.summary_max} characters, where the title says what it is in a line")
+            fields = {"title": title, "summary": check_summary(cfg, summary) if summary else None, "tags": tags}
+            if x.type not in ("goal", "direction"):
+                fields["value"] = check_value(cfg, r.get("value", template["value"]))
+            if x.type in ("question", "task"):
+                size = r.get("size", template["size"])
+                if size not in (None, *cfg.sizes):
+                    raise Refused(f"size {size!r} is not one of {', '.join(cfg.sizes)}")
+                fields["size"] = size
+            part["fields"], part["body"] = fields, r.get("body") or ""
+        except Refused as e:
+            line(n, f"part {label}: {e}")
+    if sum(1 for _, k, _ in rows if k == "part") < 2 and not unreadable:
+        bad(0, "a split makes two parts or more")
+    labels = [p["label"] for p in parts]
+
+    def names(n, row, allow_whole):
+        """The labels a row's `to` names, each once; refused, the line naming it, for a word that is no part of the plan."""
+        to = row.get("to")
+        if not isinstance(to, list) or not all(isinstance(t, str) for t in to):
+            line(n, '"to" is a list of part labels')
+            return None
+        for t in to:
+            if t not in labels and not (allow_whole and t == WHOLE):
+                if not unreadable:  # a part row that did not read may be the label's own
+                    line(n, f"{t} is no part of the plan")
+                return None
+        return list(dict.fromkeys(to))
+
+    # what the card holds, and the evidence: every row is of the card as it stands
+    evidence = {}
+    held = list(dict.fromkeys(str(e) for e in x["evidence"] or [])) if x.type == "finding" else []
+    out_now = split_out_links(cfg, recs, x, today)
+    out, seen = {}, {}
+    for n, k, r in rows:
+        if k == "evidence":
+            key = r["evidence"]
+            if not isinstance(key, str):
+                line(n, '"evidence" is an item, FORM:TARGET')
+            elif key not in held:
+                bad(n, f"the plan is stale: line {n} names an evidence item the card no longer has")
+            elif key in seen:
+                line(n, f"the row repeats line {seen[key]}")
+            else:
+                seen[key] = n
+                to = names(n, r, False)
+                if to is not None:
+                    evidence[key] = to
+                    if not to:
+                        line(n, f"{key} goes to no part: a composite's evidence is its parts' evidence")
+        elif k == "out":
+            field = r["out"]
+            key = r.get("item" if field == "blocked_by" else "id")
+            if not isinstance(field, str) or not isinstance(key, str) or (field, key) not in out_now:
+                bad(n, f"the plan is stale: line {n} names a link the card no longer has")
+            elif (field, key) in seen:
+                line(n, f"the row repeats line {seen[field, key]}")
+            else:
+                seen[field, key] = n
+                to = names(n, r, False)
+                if to is not None:
+                    out[field, key] = to
+    for e in held:
+        if e not in seen and not unreadable:
+            bad(0, f"the plan is stale: the card has an evidence item the plan does not hold (evidence of {x.id}: {e}): run --plan again")
+    for field, key in out_now:
+        if (field, key) not in seen and not unreadable:
+            bad(0, f"the plan is stale: the card has a link the plan does not hold ({field} of {x.id}: {key}): run --plan again")
+
+    # what names the card: each link a row, decided
+    names_in = split_in_links(recs, x)
+    inn, seen_in, undecided = {}, {}, []
+    for n, k, r in rows:
+        if k != "in":
+            continue
+        field, rid = r["in"], r.get("id")
+        if not isinstance(field, str) or not isinstance(rid, str) or (field, rid) not in names_in:
+            bad(n, f"the plan is stale: line {n} names a link the card no longer has")
+        elif (field, rid) in seen_in:
+            line(n, f"the row repeats line {seen_in[field, rid]}")
+        else:
+            seen_in[field, rid] = n
+            to = names(n, r, True)
+            if to is None:
+                continue
+            inn[field, rid] = to
+            if not to:
+                undecided.append(n)
+                continue
+            if field == "answered_by" and len(to) > 1:
+                line(n, f"{rid} is answered by one finding: its row names one part, or \"{WHOLE}\"")
+            mine = by_id.get(rid)  # a part that exists and names the card: its own row
+            if mine in to:
+                line(n, f"{rid} is part {mine}: a card does not name itself")
+            elif mine is not None and field == "references" and x.type != "finding" and WHOLE not in to:
+                line(n, f"{rid} is part {mine}, which names {x.id} in references as every part does: its row names \"{WHOLE}\"")
+    for field, rid in names_in:
+        if (field, rid) not in seen_in and not unreadable:
+            bad(0, f"the plan is stale: the card has a link the plan does not hold ({field} of {rid}): run --plan again")
+    if undecided:
+        bad(undecided[0], f"{len(undecided)} link(s) to {x.id} are undecided (lines {', '.join(map(str, undecided))}): "
+                          f"each names the parts it moves to, or \"{WHOLE}\" to keep it on {x.id}")
+    if x.type == "finding":
+        for p in parts:
+            if p["id"] is None and p["fields"] and not any(p["label"] in to for to in evidence.values()):
+                line(p["line"], f"part {p['label']} takes no evidence item: a finding rests on evidence")
+    # a block's item goes to a part that is not the one it waits on
+    for (field, key), to in out.items():
+        for t in to:
+            if field == "blocked_by" and by_label[t]["id"] == key:
+                line(seen[field, key], f"part {t} is {key}, which it would wait on: a card does not wait on itself")
+            elif field in ("references", "serves") and by_label[t]["id"] == key:
+                line(seen[field, key], f"part {t} is {key}, which it would name: a card does not name itself")
+    if problems:
+        raise Refused("\n".join(m for _, m in sorted(problems, key=lambda p: p[0])))
+    return {"parts": parts, "evidence": evidence,
+            "out": {(f, k): out[f, k] for f, k in out_now}, "in": {fk: inn[fk] for fk in names_in}}
+
+
+def cmd_split(cfg, recs, a, today):
+    """`flow split ID --from FILE`: the plan applied or refused whole.  The parts are minted with every field they take, the
+    records that name the card or that a part now names are written together, and the card itself is left standing over its
+    parts, by its kind: a finding as their composite, a question or a task blocked on them, the others by what names them."""
+    x = split_target(recs, a.id)
+    plan = split_read(cfg, recs, x, a.from_file, today)
+    labels = [p["label"] for p in plan["parts"]]
+    forced, watched, snaps, tmp = {}, {}, {}, []  # the ideas whose consumed_by changed; the records a plan row may change, and as they were
+
+    def touch(r):
+        """A record the apply may change: written, and counted, only where its fields differ from what they were."""
+        if r.id not in snaps:
+            watched[r.id], snaps[r.id] = r, copy.deepcopy(r.fm)
+        return r
+
+    def mirror(rec, ids):
+        """A reference written to an idea lists the record in its consumed_by."""
+        tmp.clear()
+        mirror_add(cfg, recs, rec, ids, unsaved=tmp)
+        for i in tmp:
+            forced[i.id] = i
+
+    take = {l: {f: [] for f in SPLIT_OUT} for l in labels}  # what the card holds that each part takes
+    for (field, key), to in plan["out"].items():
+        for l in to:
+            take[l][field].append(key)
+    items = {l: [e for e, to in plan["evidence"].items() if l in to] for l in labels}
+    movers = {l: [rid for (f, rid), to in plan["in"].items() if f == "references" and l in to] for l in labels}
+    b = x["blocked_by"] if x.type in ("question", "task") else None
+    holds = bool(blocked_now(cfg, recs, x, today))
+    reason = str(b.get("reason") or "").strip() if holds and isinstance(b, dict) else ""
+    ids, made = {}, []
+    for p in plan["parts"]:  # the new parts, minted as the card's kind in the order of the rows
+        if p["id"] is not None:
+            ids[p["label"]] = p["id"]
+            continue
+        l = p["label"]
+        fields = {**p["fields"], "source": f"split from {x.id}"}
+        if x.type in CARDS:
+            fields["owner"] = x["owner"]  # the card's deck, in no hand
+        if x.type == "finding":
+            fields.update(references=list(take[l]["references"]), evidence=list(items[l]))
+            if outside_forms(cfg, items[l]) and x["exception"] is not None:
+                fields["exception"] = x["exception"]
+        else:
+            fields["references"] = [x.id] + [i for i in take[l]["references"] if i != x.id]
+        if x.type == "question":
+            fields["serves"] = list(take[l]["serves"])
+        if x.type in ("question", "task") and take[l]["blocked_by"]:
+            fields["blocked_by"] = {"date": today, "on": list(take[l]["blocked_by"]), "reason": reason or SPLIT_REASON}
+        if x.type == "idea":
+            fields["consumed_by"] = list(movers[l])
+        part = new_record(cfg, x.type, fields, p["body"], today)
+        recs[part.id] = part
+        ids[l] = part.id
+        made.append(part)
+        mirror(part, part["references"])
+    for p in plan["parts"]:  # a part that exists gains what the plan gives it, where it lacks it
+        if p["id"] is None:
+            continue
+        c, l = touch(recs[p["id"]]), p["label"]
+        if x.type != "finding" and x.id not in (c["references"] or []):
+            c.fm["references"] = list(c["references"] or []) + [x.id]
+            mirror(c, [x.id])
+        added = [i for i in take[l]["references"] if i not in (c["references"] or []) and i != c.id]
+        if added:
+            c.fm["references"] = list(c["references"] or []) + added
+            mirror(c, added)
+        if take[l]["serves"] and c.type == "question":
+            c.fm["serves"] = list(c["serves"] or []) + [i for i in take[l]["serves"] if i not in (c["serves"] or [])]
+        if take[l]["blocked_by"] and c.type in ("question", "task"):
+            cb = c["blocked_by"] if isinstance(c["blocked_by"], dict) else {"date": today, "on": [], "reason": reason or SPLIT_REASON}
+            more = [o for o in take[l]["blocked_by"] if o not in blocked_on(cb)]
+            if more:
+                c.fm["blocked_by"] = {**cb, "on": blocked_on(cb) + more}
+                wait_return(c, "blocked")
+        new_items = [e for e in items[l] if e not in (c["evidence"] or [])]
+        if new_items and c.type == "finding":
+            c.fm["evidence"] = list(c["evidence"] or []) + new_items
+            if outside_forms(cfg, new_items) and c["exception"] is None and x["exception"] is not None:
+                c.fm["exception"] = x["exception"]
+                c.fm = {**{k: c.fm[k] for k in SCHEMA["finding"] if k in c.fm}, **{k: v for k, v in c.fm.items() if k not in SCHEMA["finding"]}}
+            clear_crosscheck(c, today, "evidence added: " + ", ".join(f"`{e}`" for e in new_items))
+    for (field, rid), to in plan["in"].items():  # each link that names the card leaves it for the parts its row names
+        r, keep, to_ids = touch(recs[rid]), WHOLE in to, [ids[l] for l in to if l != WHOLE]
+        if field == "answered_by":
+            if not keep:
+                r.fm["answered_by"] = to_ids[0]
+        elif field == "blocked_by":
+            on = blocked_on(r["blocked_by"])
+            r.fm["blocked_by"] = {**r["blocked_by"], "on": [o for o in on if o != x.id or keep] + [i for i in to_ids if i not in on]}
+        else:
+            was = list(r[field] or [])
+            r.fm[field] = [i for i in was if i != x.id or keep] + [i for i in to_ids if i not in was and i != r.id]
+            if field == "references":
+                if not keep and x.type == "idea":
+                    x.fm["consumed_by"] = [c for c in consumed_list(x) if c != r.id]
+                mirror(r, to_ids)
+    names = [f"{i} ({recs[i]['title']})" for i in ids.values()]
+    words = [f"split: into {', '.join(names[:-1])} and {names[-1]}."]
+    for l in labels:  # a sentence a part that took links, one for those kept on the card
+        took = []
+        for field in SPLIT_IN:
+            got = [rid for (f, rid), to in plan["in"].items() if f == field and l in to]
+            if got:
+                took.append(f"the {field} of {', '.join(got)}")
+        for field in SPLIT_OUT:
+            got = [key for (f, key), to in plan["out"].items() if f == field and l in to]
+            if got:
+                took.append(f"its {field} {', '.join(got)}")
+        if took:
+            words.append(f"To {ids[l]}: {'; '.join(took)}.")
+    stays = [(f, rid) for (f, rid), to in plan["in"].items() if WHOLE in to]
+    if stays:
+        words.append(f"Kept on {x.id}: " + "; ".join(f"the {f} of {', '.join(r for g, r in stays if g == f)}" for f in SPLIT_IN if any(g == f for g, _ in stays)) + ".")
+    moved = sum(1 for to in [*plan["out"].values(), *plan["in"].values()] if any(t != WHOLE for t in to))
+    kept = sum(1 for to in plan["in"].values() if WHOLE in to) + sum(1 for to in plan["out"].values() if not to)
+    # the card, left standing over its parts by its kind
+    if x.type == "finding":
+        x.fm["references"] = list(x["references"] or []) + [i for i in ids.values() if i not in (x["references"] or [])]
+    elif x.type in ("question", "task"):
+        left = [o for o in blocked_on(b) if holds and not any(o == key and to for (f, key), to in plan["out"].items() if f == "blocked_by")]
+        x.fm["blocked_by"] = {"date": today, "on": left + [i for i in ids.values() if i not in left],
+                              "reason": f"{reason}; {SPLIT_REASON}" if reason else SPLIT_REASON}
+        wait_return(x, "blocked")
+        if x.type == "question":
+            x.fm["checked"] = today
+    append_note(x, today, " ".join(words))
+    if x.type == "idea":  # the parts name the card in references, so its consumed_by lists them
+        x.fm["consumed_by"] = consumed_list(x) + [i for i in ids.values() if i not in consumed_list(x)]
+    changed = [x] + [r for i, r in {**watched, **forced}.items() if i != x.id and (i in forced or r.fm != snaps[i])]
+    _SPLIT.clear()
+    _SPLIT.update(id=x.id, parts=list(ids.values()), moved=moved, kept=kept)
+    save_many(cfg, changed)
+    return made, changed
+
+
 # --- the reference library, asked and never read ----------------------------------
 
 def stat(r):
@@ -13285,6 +13698,284 @@ def _selftest():
         rc, pl = say15(["forms", "--offered", "stated"], c=put15(base15))
         expect("`--offered stated`, where `stated` is a form of `forms` missing from `offered`, adds it: a form of `forms` is known",
                rc == 0 and "stated" in Config(r15).forms and pl["offered_added"] == ["stated"] and '"formal", "stated"]' in flow15.read_text(encoding="utf-8"))
+    # `flow split`: the plan's rows, each refusal of the apply, and the apply for each kind, the check clean after each
+    with tempfile.TemporaryDirectory() as t17, tempfile.TemporaryDirectory() as out17:
+        r17 = Path(t17)
+        do_init(r17, build_parser().parse_args(["init"]))
+        (r17 / "flow.toml").write_text(re.sub(r'^forms = .*$', 'forms = ["reference", "stated"]', (r17 / "flow.toml").read_text(encoding="utf-8"), count=1, flags=re.M), encoding="utf-8")
+        (r17 / "papers").mkdir()
+        (r17 / "papers" / "notes.md").write_text("# Notes\n\n## Method\n\nThe text.\n", encoding="utf-8")
+        (r17 / "body.md").write_text("What it asks.\n", encoding="utf-8")
+        c17 = Config(r17)
+        sd = "2026-09-25"
+        js17 = lambda argv: dispatched(c17, argv, today=sd, as_json=True, quiet=True)
+        mk17 = lambda argv: js17(argv)[1]["created"][0]
+        tree17 = lambda: {str(x.relative_to(r17)): x.read_bytes() for x in sorted(r17.rglob("*")) if x.is_file()}
+        ld = lambda: load_all(c17)
+        clean17 = lambda: js17(["check"])[1]["problems"]
+        body17 = str(r17 / "body.md")
+        st17, rf17, pr17 = "stated:papers/notes.md#method", "reference:https://example.org/rate", "peer-reviewed:smith2020"
+
+        def fill(to=None):
+            """A plan row filled: the two parts written, every `to` the parts `to` names for the row's id, item or evidence, else `A`."""
+            def row(r):
+                if r.get("part") == "A":
+                    r.update(title="The rate as a number", summary="The number the rate comes to.", body="Asks for the number.\n")
+                elif r.get("part") == "B":
+                    r.update(title="The rate and its cause", summary="Why the rate is what it is.", body="Asks for the cause.\n")
+                elif "to" in r:
+                    r["to"] = (to or {}).get(r.get("id") or r.get("item") or r.get("evidence"), ["A"])
+                return r
+            return row
+
+        def plan17(ident, edit=None, name="plan.jsonl"):
+            """The plan of `ident` as `--plan` writes it, each row passed through `edit` (which returns it, or None to drop it), written to a file."""
+            path = Path(out17) / name
+            js17(["split", ident, "--plan", str(path)])
+            rows = [r for r in map(edit or fill(), (json.loads(l) for l in path.read_text(encoding="utf-8").splitlines())) if r is not None]
+            path.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+            return path
+
+        def refuse17(path, ident, why, what):
+            """`flow split ID --from FILE` refused, saying `why`, the tree as it was."""
+            was = tree17()
+            rc, pl = js17(["split", ident, "--from", str(path)])
+            expect(f"planted: {what} is refused, saying `{why[:70]}`, and the tree is as it was",
+                   rc == 1 and why in "\n".join(x["msg"] for x in pl["problems"]) and was == tree17() and pl["created"] == [] and pl["changed"] == [])
+
+        i0 = mk17(["idea", "A thought to split from"])
+        g17 = mk17(["goal", "Know the rate"])
+        q17 = mk17(["question", "What is the rate and why?", "--serves", g17, "--ref", i0, "--size", "large", "--body", body17, "--tag", "rates"])
+        qx = mk17(["question", "Why is the rate so", "--body", body17])
+        f1, f2, f3 = (mk17(["finding", f"Rate {n}", "--evidence", rf17, "--ref", q17]) for n in "123")
+        t1, t2, tr = (mk17(["task", f"Measure {n}", "--ref", q17]) for n in "123")
+        js17(["remove", tr, "--reason", "never needed"])  # a removed record names the card too
+        qb = mk17(["question", "What follows from the rate", "--ref", q17])
+        js17(["block", qb, "--on", q17, "--reason", "it needs the rate"])
+        js17(["draw", q17, "--owner", "agent"])
+        qa = mk17(["question", "Is the rate a ratio?"])
+        fa = mk17(["finding", "The rate is a ratio, by two readings", "--evidence", rf17, st17, pr17, "--exception", "The person directed it on 2026-09-01.", "--answers", qa])
+        expect("the scratch project of the split's cases is clean", clean17() == [])
+
+        # the plan: a read that writes FILE alone
+        was = tree17()
+        rc, pl = js17(["split", q17, "--plan", "-"])
+        plan = pl["plan"]
+        part = lambda rows, key: [r for r in rows if key in r]
+        expect("the plan of a question: the header, two part rows with the card's tags, value and size, a row for each link it holds and each that names it, every `to` empty",
+               rc == 0 and plan[0] == {"split": q17, "kind": "question", "title": "What is the rate and why?"} and [r["part"] for r in part(plan, "part")] == ["A", "B"]
+               and part(plan, "part")[0] == {"part": "A", "title": "", "summary": "", "body": "", "tags": ["rates"], "value": None, "size": "large"}
+               and [(r["out"], r["id"]) for r in part(plan, "out")] == [("references", i0), ("serves", g17)] and part(plan, "out")[0]["title"] == "A thought to split from"
+               and not part(plan, "evidence") and len(part(plan, "in")) == 8 and all(r["to"] == [] for r in plan[3:]) and was == tree17())
+        expect("the plan lists each record that names the card by the field that names it, every state, a removed record too; `consumed_by` has no row",
+               [(r["in"], r["id"], r["state"]) for r in part(plan, "in")]
+               == [("references", f1, "standing"), ("references", f2, "standing"), ("references", f3, "standing"), ("references", qb, "open"), ("blocked_by", qb, "open"),
+                   ("references", t1, "open"), ("references", t2, "open"), ("references", tr, "removed")]
+               and not any(r.get("out") == "consumed_by" or r.get("in") == "consumed_by" for r in plan))
+        rc, pf = js17(["split", fa, "--plan", "-"])
+        expect("the plan of a finding: a row for each evidence item, the finding's value on the part rows and no `size`; an `answered_by` is a row of the finding it names",
+               [r["evidence"] for r in part(pf["plan"], "evidence")] == [rf17, st17, pr17] and "size" not in pf["plan"][1] and pf["plan"][1]["value"] is None
+               and [(r["in"], r["id"]) for r in part(pf["plan"], "in")] == [("answered_by", qa)])
+        path = Path(out17) / "written.jsonl"
+        said = text_of(c17, ["split", q17, "--plan", str(path)], sd)
+        expect("--plan FILE writes the rows to FILE, one JSON object a line, and says how many; nothing of the tree changes",
+               [json.loads(l) for l in path.read_text(encoding="utf-8").splitlines()] == plan and was == tree17() and f"{len(plan)} row(s) written to {path}" in said)
+        expect("--plan - prints the rows to the standard output and nothing else", [json.loads(l) for l in text_of(c17, ["split", q17, "--plan", "-"], sd).splitlines()] == plan)
+        for argv in (["split", q17], ["split", q17, "--plan", "-", "--from", "-"]):
+            try:
+                with contextlib.redirect_stderr(io.StringIO()):
+                    js17(argv)
+                usage = False
+            except SystemExit as e:
+                usage = e.code == 2
+            expect(f"planted: `flow {' '.join(argv)}` is a usage error, exit 2: the plan written, or the plan applied, one of the two", usage)
+        rc, pl = js17(["split", tr, "--plan", "-"])
+        expect("planted: a removed record is not split, the plan refused with its state and what to do instead",
+               rc == 1 and f"{tr} is removed: a closed card is not split, and what is left of it is a new card that references it" in pl["problems"][0]["msg"])
+        rc, pl = js17(["split", f1, "--plan", "-"])
+        expect("a finding that stands has a plan, one with no link naming it holding rows for its evidence and the links it holds alone",
+               rc == 0 and [list(r)[0] for r in pl["plan"]] == ["split", "part", "part", "evidence", "out"])
+
+        # every refusal of the apply: the tree as it was after each
+        refuse17(plan17(q17), qx, f"the plan is for {q17}, not {qx}", "a plan for another card")
+        for what, mut, why in (
+                ("a plan of one part", lambda r: None if r.get("part") == "B" else r, "a split makes two parts or more"),
+                ("two parts of one label", lambda r: {**r, "part": "A"} if r.get("part") == "B" else r, "part A is named twice"),
+                ("a link sent to a label no part has", lambda r: {**r, "to": ["Z"]} if r.get("id") == f1 else r, "Z is no part of the plan"),
+                ("a part with no title", lambda r: {**r, "title": ""} if r.get("part") == "A" else r, "a title is never empty"),
+                ("a part with a title over the limit", lambda r: {**r, "title": "t" * 101} if r.get("part") == "A" else r, "the title is 101 characters, over the limit of 100"),
+                ("a part with no summary", lambda r: {**r, "summary": ""} if r.get("part") == "B" else r, "a question needs a summary"),
+                ("a part with a summary over the limit", lambda r: {**r, "summary": "s" * 501} if r.get("part") == "B" else r, "the summary is 501 characters, over the limit of 500"),
+                ("a part row with a key it has no", lambda r: {**r, "bogus": 1} if r.get("part") == "A" else r, 'part A has no key "bogus"'),
+                ("a row for a link the card no longer has", lambda r: {**r, "id": "finding-0099"} if r.get("id") == f1 else r, "names a link the card no longer has"),
+                ("a plan missing the row of a link that names the card", lambda r: None if r.get("id") == f2 else r, f"the card has a link the plan does not hold (references of {f2})"),
+                ("a plan missing the row of a link the card holds", lambda r: None if r.get("id") == g17 else r, f"the card has a link the plan does not hold (serves of {q17}"),
+                ("an `in` row left empty", lambda r: {**r, "to": []} if r.get("id") in (f1, t2) and "in" in r else r, f"2 link(s) to {q17} are undecided (lines"),
+                ("a part that exists and is not open", lambda r: {"part": "B", "id": tr} if r.get("part") == "B" else r,
+                 f"part B names {tr}, which is removed and a task: a part that exists is an open card of the split card's kind"),
+                ("a part that is of another kind", lambda r: {"part": "B", "id": f1} if r.get("part") == "B" else r, f"part B names {f1}, which is standing and a finding"),
+                ("a part that does not exist", lambda r: {"part": "B", "id": "question-0099"} if r.get("part") == "B" else r, "part B names question-0099, which does not exist"),
+                ("a part that is the card", lambda r: {"part": "B", "id": q17} if r.get("part") == "B" else r, "the card that is split")):
+            refuse17(plan17(q17, lambda r, m=mut: m(fill()(r))), q17, why, what)
+        refuse17(plan17(q17, lambda r: {"part": "A", "id": qx} if r.get("part") == "A" else {"part": "B", "id": qx} if r.get("part") == "B" else fill()(r)), q17,
+                 f"part B names {qx}, which part A names too", "a card that exists named by two parts")
+        for what, mut in (("a part row with a key it has no", lambda r: {**r, "bogus": 1} if r.get("part") == "A" else r),
+                          ("two parts of one label", lambda r: {**r, "part": "A"} if r.get("part") == "B" else r)):
+            rc, pl = js17(["split", q17, "--from", str(plan17(q17, lambda r, m=mut: m(fill()(r)), "one.jsonl"))])
+            expect(f"planted: {what} is refused in one line, naming the row, with no refusal that follows from it (no `no part of the plan`, no `two parts or more`)",
+                   rc == 1 and len(pl["problems"]) == 1 and pl["problems"][0]["msg"].startswith("line ") and "no part of the plan" not in pl["problems"][0]["msg"])
+        refuse17(plan17(fa, fill({rf17: ["A"], st17: ["A"], pr17: ["A"], qa: ["A"]}), "fa1.jsonl"), fa, "part B takes no evidence item: a finding rests on evidence", "a part of a finding that takes no item")
+        refuse17(plan17(fa, fill({st17: []}), "fa2.jsonl"), fa, f"{st17} goes to no part: a composite's evidence is its parts' evidence", "an evidence item that goes to no part")
+        refuse17(plan17(fa, lambda r: None if r.get("evidence") == rf17 else fill()(r), "fa3.jsonl"), fa, "the card has an evidence item the plan does not hold", "a plan missing an evidence item")
+        refuse17(plan17(fa, lambda r: {**fill()(r), "evidence": "reference:https://example.org/other"} if r.get("evidence") == rf17 else fill()(r), "fa4.jsonl"), fa,
+                 "names an evidence item the card no longer has", "an evidence row for an item the card does not hold")
+        refuse17(plan17(fa, fill({qa: ["A", "B"]}), "fa5.jsonl"), fa, f"{qa} is answered by one finding: its row names one part, or \"whole\"", "an answered_by row that names two parts")
+        refuse17(plan17(fa, fill({qa: ["whole", "A"]}), "fa6.jsonl"), fa, f"{qa} is answered by one finding", "an answered_by row that names a part and \"whole\"")
+        stale = plan17(q17, name="stale.jsonl")  # a plan read before the card gained a link, and one read before a record dropped one
+        js17(["ref", q17, f"+{qx}"])
+        refuse17(stale, q17, f"the card has a link the plan does not hold (references of {q17}: {qx})", "a plan older than a link the card gained")
+        js17(["ref", q17, f"-{qx}"])
+        stale = plan17(q17, name="stale2.jsonl")
+        js17(["ref", t1, f"-{q17}"])
+        refuse17(stale, q17, "the plan is stale: line", "a plan whose row names a link that has gone")
+        js17(["ref", t1, f"+{q17}"])
+        was = tree17()
+        rc, pl = js17(["split", q17, "--from", str(Path(out17) / "none.jsonl")])
+        expect("planted: a plan file that is not there is refused, the tree as it was", rc == 1 and "plan file not found" in pl["problems"][0]["msg"] and was == tree17())
+        expect("every refusal above left the check clean", clean17() == [])
+
+        # a question split into two new parts and one that exists, every moved link in its place
+        n0, ex = len(ld()), ld()[qx]
+        route = {f1: ["A"], f2: ["B", "whole"], f3: ["A", "B"], t1: ["A"], t2: ["C"], tr: ["B"], qb: ["whole"], g17: ["A", "B"], i0: ["A"]}
+        pa = plan17(q17, fill(route), "apply.jsonl")
+        rows = [json.loads(l) for l in pa.read_text(encoding="utf-8").splitlines()]
+        rows.insert(3, {"part": "C", "id": qx})
+        pa.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+        rc, pl = js17(["split", q17, "--from", str(pa)])
+        recs = ld()
+        a17, b17 = pl["created"]
+        expect("the apply mints each new part as the card's kind in the order of the rows, with its title, summary, body, tags, value and size, `source: split from ID`, "
+               "the card's deck, in no hand and not ranked",
+               rc == 0 and len(recs) == n0 + 2 and recs[a17]["title"] == "The rate as a number" and recs[b17]["title"] == "The rate and its cause"
+               and recs[a17]["summary"] == "The number the rate comes to." and recs[a17].body == "Asks for the number.\n" and recs[a17]["tags"] == ["rates"]
+               and recs[a17]["size"] == "large" and recs[a17]["value"] is None and recs[a17]["source"] == f"split from {q17}" and recs[a17]["type"] == "question"
+               and recs[a17]["owner"] == "agent" and recs[a17]["drawn"] is None and recs[a17]["rank"] is None and recs[a17]["checked"] == sd)
+        expect("a part of any kind but a finding names the card in its references beside the references the plan gave it, and a part that exists gains the reference",
+               recs[a17]["references"] == [q17, i0] and recs[b17]["references"] == [q17] and recs[qx]["references"] == [q17] and ex["references"] == [])
+        expect("an `out` link goes to the parts its row names: a serves to both, and the idea a reference names lists the part in its consumed_by beside the card",
+               recs[a17]["serves"] == [g17] and recs[b17]["serves"] == [g17] and recs[q17]["serves"] == [g17] and recs[i0]["consumed_by"] == [q17, a17])
+        expect("an `in` row moves the link: the reference leaves the card for the parts its row names and stays where \"whole\" stands among them, a removed record's too",
+               recs[f1]["references"] == [a17] and recs[f2]["references"] == [q17, b17] and recs[f3]["references"] == [a17, b17] and recs[t1]["references"] == [a17]
+               and recs[t2]["references"] == [qx] and recs[tr]["references"] == [b17] and recs[qb]["references"] == [q17]
+               and recs[qb]["blocked_by"]["on"] == [q17] and recs[qb]["blocked_by"]["reason"] == "it needs the rate")
+        q = recs[q17]
+        expect("the card is blocked on its parts in the order of the rows, today's date, the reason `split into its parts`, out of the hand and checked today, and said as returned",
+               q["blocked_by"] == {"date": sd, "on": [a17, b17, qx], "reason": "split into its parts"} and q["drawn"] is None and q["owner"] == "agent" and q["checked"] == sd
+               and q["state"] == "open" and card_standing(c17, recs, q, sd) == ["blocked"] and not held_by(recs, "agent") and pl["returned"] == [{"id": q17, "owner": "agent"}])
+        want = [f"{sd} — split: into {a17} (The rate as a number), {b17} (The rate and its cause) and {qx} (Why is the rate so).",
+                f"To {a17}: the references of {f1}, {f3}, {t1}; its references {i0}; its serves {g17}.",
+                f"To {b17}: the references of {f2}, {f3}, {tr}; its serves {g17}.", f"To {qx}: the references of {t2}.",
+                f"Kept on {q17}: the references of {f2}, {qb}; the blocked_by of {qb}."]
+        expect("a dated note on the card says its parts, then a sentence for each that took links and one for those kept", [l for l in q.body.split("\n") if l in want] == want)
+        expect("the JSON carries split, parts, moved, kept and changed, the card first, and no notice of referrers follows",
+               pl["split"] == q17 and pl["parts"] == [a17, b17, qx] and pl["moved"] == 8 and pl["kept"] == 3 and pl["changed"][0] == q17
+               and sorted(pl["changed"]) == sorted([q17, f1, f2, f3, t1, t2, tr, qx, i0]) and pl["notices"] == [])
+        expect("the check is clean after a split, the index fresh", clean17() == [])
+        rc, pl = js17(["split", q17, "--from", str(pa)])
+        expect("planted: the plan applied a second time is refused as stale", rc == 1 and "the plan is stale" in pl["problems"][0]["msg"])
+
+        # the text of an apply: the parts, the card changed, one line of counts, the index
+        fq = mk17(["question", "Two questions in one", "--serves", g17])
+        fp = plan17(fq, lambda r: fill({g17: ["B"]})(r), "text.jsonl")
+        out = text_of(c17, ["split", fq, "--from", str(fp)], sd).splitlines()
+        recs = ld()
+        n1, n2 = [x for x in recs if x.startswith("question-") and recs[x]["source"] == f"split from {fq}"]
+        expect("the text of an apply: `created` for each part, `changed` for the card, the one line of counts, then the index line",
+               out[0] == f"created {n1} — The rate as a number  ({rel(c17, recs[n1].path)})" and out[1].startswith(f"created {n2} — ")
+               and out[2].startswith(f"changed {fq} (open, blocked; ") and out[2].endswith(f" — Two questions in one")
+               and out[3] == f"split {fq} into 2 part(s): 1 link(s) moved, 0 kept on it, 1 record(s) changed" and out[-1] == f"index refreshed: {rel(c17, c17.index)}" and len(out) == 5)
+
+        # the parts closed, the card is ready, and a composite of the parts' answers settles it
+        answers = [js17(["finding", f"The answer of {p}", "--evidence", rf17, "--answers", p])[1]["created"][0] for p in (a17, b17, qx)]
+        recs = ld()
+        expect("the parts closed, the card's block holds no more and it is ready again", card_standing(c17, recs, recs[q17], sd) == ["ready"])
+        rc, pl = js17(["finding", "The rate and its cause, together", "--compose", *answers, "--answers", q17])
+        recs = ld()
+        expect("the card is answered by a finding that composes the parts' answers, and the check is clean",
+               rc == 0 and recs[q17]["state"] == "answered" and recs[q17]["answered_by"] == pl["created"][0] and recs[pl["created"][0]]["references"] == answers and clean17() == [])
+
+        # a finding split: the composite stands over its parts with its evidence, an item outside `forms` carries the exception, the answered_by moves
+        pf = plan17(fa, fill({rf17: ["A"], st17: ["A", "B"], pr17: ["B"], qa: ["B"]}), "finding.jsonl")
+        rc, pl = js17(["split", fa, "--from", str(pf)])
+        recs = ld()
+        pa_, pb_ = pl["created"]
+        expect("a finding split: each part is a finding holding the items assigned in the card's order and no reference to the card; the card stands with the parts in its references",
+               rc == 0 and recs[pa_]["type"] == "finding" and recs[pa_]["evidence"] == [rf17, st17] and recs[pb_]["evidence"] == [st17, pr17] and recs[pa_]["references"] == []
+               and recs[fa]["references"] == [pa_, pb_] and recs[fa]["state"] == "standing" and recs[pa_]["state"] == "standing")
+        expect("the composite's evidence equals the union of its parts', and is as it was",
+               recs[fa]["evidence"] == [rf17, st17, pr17] and set(recs[pa_]["evidence"]) | set(recs[pb_]["evidence"]) == set(recs[fa]["evidence"]))
+        expect("a part with an item outside `forms` carries the card's exception word for word, and a part without one carries none",
+               recs[pb_]["exception"] == recs[fa]["exception"] == "The person directed it on 2026-09-01." and recs[pa_]["exception"] is None)
+        expect("the question the finding answered is answered by the part its row names", recs[qa]["answered_by"] == pb_ and recs[qa]["state"] == "answered" and pl["moved"] == 1 and pl["kept"] == 0)
+        expect("the check is clean after a finding is split", clean17() == [])
+
+        # a task split while blocked on a date: the date is kept and the parts are added, an item a row moved goes to its part
+        tq = mk17(["question", "A question the task waits on"])
+        td = mk17(["task", "Gather and report", "--ref", tq])
+        js17(["block", td, "--on", "2026-10-30", tq, "--reason", "the venue and the question"])
+        pt = plan17(td, fill({tq: ["B"], "2026-10-30": []}), "task.jsonl")
+        rows = [json.loads(l) for l in pt.read_text(encoding="utf-8").splitlines()]
+        expect("the plan of a blocked task has a row for each item of the block that holds, a date among them, and its part rows hold a `size`",
+               [r["item"] for r in rows if r.get("out") == "blocked_by"] == ["2026-10-30", tq] and "size" in rows[1])
+        rc, pl = js17(["split", td, "--from", str(pt)])
+        recs = ld()
+        ta, tb = pl["created"]
+        expect("a task split while blocked: the date stays, the item a row moved goes to its part under the block's reason and today's date, the parts are added to the card's block "
+               "after the earlier reason",
+               rc == 0 and recs[td]["blocked_by"] == {"date": sd, "on": ["2026-10-30", ta, tb], "reason": "the venue and the question; split into its parts"}
+               and recs[tb]["blocked_by"] == {"date": sd, "on": [tq], "reason": "the venue and the question"} and recs[ta]["blocked_by"] is None
+               and recs[ta]["references"] == [td] and recs[tb]["references"] == [td, tq] and recs[td]["state"] == "open" and recs[ta]["type"] == "task")
+        expect("the check is clean after a task is split", clean17() == [])
+
+        # an idea split: the parts name it, so its consumed_by lists them; a card that named it names the part its row names
+        i1 = mk17(["idea", "Two thoughts in one"])
+        t3 = mk17(["task", "From the thoughts", "--ref", i1])
+        rc, pl = js17(["split", i1, "--from", str(plan17(i1, fill({t3: ["B"]}), "idea.jsonl"))])
+        recs = ld()
+        ia, ib = pl["created"]
+        expect("an idea split: its consumed_by holds the parts; the card it listed names the part its row names and the part lists it; the idea stays open",
+               rc == 0 and recs[i1]["consumed_by"] == [ia, ib] and recs[i1]["state"] == "open" and recs[t3]["references"] == [ib] and recs[ib]["consumed_by"] == [t3]
+               and recs[ia]["references"] == [i1] and recs[ia]["owner"] is None and recs[ia]["consumed_by"] == [])
+        expect("the check is clean after an idea is split, and the idea is consumed by its own act", clean17() == [] and js17(["consume", i1])[0] == 0 and clean17() == [])
+
+        # a direction split with a serves moved; a goal and a direction may have no summary
+        d17 = mk17(["direction", "Rates and their causes", "--body", body17])
+        qd = mk17(["question", "Which rate along it", "--serves", d17])
+        rc, pd = js17(["split", d17, "--plan", "-"])
+        expect("the plan of a direction has no `value` on its part rows, and a row for each question that serves it",
+               rc == 0 and "value" not in pd["plan"][1] and "size" not in pd["plan"][1] and [(r["in"], r["id"]) for r in part(pd["plan"], "in")] == [("serves", qd)])
+        dplan = plan17(d17, lambda r: (lambda d: {**d, "summary": ""} if "part" in d else d)(fill({qd: ["B"]})(r)), "direction.jsonl")
+        rc, pl = js17(["split", d17, "--from", str(dplan)])
+        recs = ld()
+        da, db = pl["created"]
+        expect("a direction split: a question that served it serves the part its row names, the parts name it, and the direction is written by its note alone",
+               rc == 0 and recs[qd]["serves"] == [db] and recs[da]["references"] == [d17] and recs[da]["summary"] is None and recs[d17]["state"] == "open"
+               and recs[d17]["references"] == [] and pl["changed"] == [d17, qd] and f"To {db}: the serves of {qd}." in recs[d17].body)
+        expect("the check is clean after a direction is split", clean17() == [])
+
+        # a markdownlint violation in a part's body reverts the whole split
+        if shutil.which("markdownlint"):
+            _MDLINT_STANDIN[0] = False  # the cases that test linting run the real linter
+            tl = mk17(["task", "Two things in one"])
+            was = tree17()
+            rc, pl = js17(["split", tl, "--from", str(plan17(tl, lambda r: {**fill()(r), "body": "text\n- a\n- b\n"} if r.get("part") == "B" else fill()(r), "lint.jsonl"))])
+            expect("planted: a part whose body adds a markdownlint violation reverts the whole split, the tree as it was",
+                   rc == 1 and "markdownlint reports NEW violations" in pl["problems"][0]["msg"] and was == tree17())
+            _MDLINT_STANDIN[0] = True
+        elif os.environ.get("CI"):
+            expect("markdownlint is on PATH in CI, where the split's lint is tested", False)
+        else:
+            print("  --  the split's lint not tested: no markdownlint on PATH")
     staged_selftest(expect)
     _MDLINT_STANDIN[0] = False
     print(f"flow selftest: markdownlint started {_MDLINT_STATS[0]} time(s), {_MDLINT_STATS[1]:.1f} s spent in it")
@@ -13426,6 +14117,10 @@ def build_parser():
     p.add_argument("--from", dest="from_file", metavar="FILE",
                    help="many findings of one read, instead of FINDING: FILE (`-` for the standard input) holds one JSON object a line, "
                         "{\"id\": \"finding-0012\", \"by\": \"WHO\", \"body\": \"the note's text\"}; all or none")
+    p = sp.add_parser("split", help="a card split into parts, every link that names it decided: --plan writes the plan, --from applies it, all or none")
+    p.add_argument("id"); p.set_defaults(split_parser=p)
+    p.add_argument("--plan", metavar="FILE", help="the plan's rows, one JSON object a line, written to FILE or, for `-`, to the standard output; nothing else is written")
+    p.add_argument("--from", dest="from_file", metavar="FILE", help="the plan, filled, applied or refused whole (`-` for the standard input)")
     p = sp.add_parser("find")
     for f in ("type", "state", "tag", "owner", "grep"):
         p.add_argument("--" + f)
@@ -13517,7 +14212,7 @@ TRANSITIONS = {"idea": cmd_idea, "question": cmd_question, "task": cmd_task, "fi
                "consume": cmd_consume, "remove": cmd_remove, "reach": cmd_reach, "giveup": cmd_giveup, "drop": cmd_drop,
                "park": cmd_park, "unpark": cmd_unpark, "block": cmd_block, "unblock": cmd_unblock,
                "rank": cmd_rank, "checked": cmd_checked, "set": cmd_set, "ref": cmd_ref, "serves": cmd_serves,
-               "tag": cmd_tag, "note": cmd_note, "evidence": cmd_evidence, "crosscheck": cmd_crosscheck}
+               "tag": cmd_tag, "note": cmd_note, "evidence": cmd_evidence, "crosscheck": cmd_crosscheck, "split": cmd_split}
 # What a transition's notice reads of a record: a change of any of it is a change the records referring to it may follow.
 NOTICED = ("state", "parked", "blocked_by")
 
@@ -13999,7 +14694,9 @@ def dispatch(cfg, argv, today=None, as_json=False, quiet=False):
         if not many and a.finding is None:
             a.evidence_parser.error("evidence takes FINDING ITEM…, or for many --from FILE, --replace-from FILE, --retire-from FILE, --move OLD NEW "
                                     "or --move-from FILE")
-    writes = a.cmd in TRANSITIONS or a.cmd == "log" or (a.cmd == "index" and not a.print_ and not a.check) or (a.cmd == "reflow" and a.write)
+    if a.cmd == "split" and (a.plan is None) == (a.from_file is None):  # the plan written, or the plan applied: one of the two
+        a.split_parser.error("split takes ID --plan FILE, which writes the plan, or ID --from FILE, which applies it, one of the two")
+    writes = (a.cmd in TRANSITIONS and not (a.cmd == "split" and a.plan is not None)) or a.cmd == "log" or (a.cmd == "index" and not a.print_ and not a.check) or (a.cmd == "reflow" and a.write)
     with project_lock(cfg, cfg.research, "flow") if writes else contextlib.nullcontext():
         return _dispatch(cfg, a, today, as_json, quiet)
 
@@ -14016,7 +14713,7 @@ def _dispatch(cfg, a, today, as_json, quiet):
 
     try:
         ahead = kit_ahead(cfg)  # the project was brought to a newer release elsewhere: no write, a check that reports it, a warning on a read
-        if ahead and (a.cmd in TRANSITIONS or a.cmd == "log" or a.cmd == "check" or a.cmd == "index" and not (a.print_ or a.check) or a.cmd == "doctor" and a.fix or a.cmd == "reflow" and a.write or a.cmd == "forms" and a.offered):
+        if ahead and ((a.cmd in TRANSITIONS and not (a.cmd == "split" and a.plan is not None)) or a.cmd == "log" or a.cmd == "check" or a.cmd == "index" and not (a.print_ or a.check) or a.cmd == "doctor" and a.fix or a.cmd == "reflow" and a.write or a.cmd == "forms" and a.offered):
             raise Refused(ahead)  # `check` too: the mismatch is a problem found, exit 1, never "could not run"
         if ahead:
             out["kit_ahead"] = ahead
@@ -14096,6 +14793,19 @@ def _dispatch(cfg, a, today, as_json, quiet):
                         emit(f"  matched nothing: {x['old']} → {x['new']}")
                 if res["unchecked"]:
                     emit(f"  {res['unchecked']} new item(s) unchecked, the first: {res['why'].removeprefix('unchecked: ')}")
+        elif a.cmd == "split" and a.plan is not None:  # the plan: a read, FILE the one file written
+            rows = split_plan(cfg, recs, a.id, today)
+            out["plan"] = rows
+            lines = [json.dumps(x, ensure_ascii=False) for x in rows]
+            if a.plan != "-":
+                try:
+                    Path(a.plan).write_text("".join(ln + "\n" for ln in lines), encoding="utf-8")
+                except OSError as e:
+                    raise Refused(f"the plan cannot be written to {a.plan}: {e.strerror or e}")
+                out["plan_file"] = a.plan
+                lines = [f"{len(rows)} row(s) written to {a.plan}: fill each `to` with the parts it goes to, then `flow split {a.id} --from {a.plan}` applies the plan"]
+            for ln in lines:
+                emit(ln)
         elif a.cmd in TRANSITIONS:
             if a.cmd == "rank" and not a.set and not a.id:
                 raise Refused("rank takes ID N, --set ID..., or ID --clear")
@@ -14129,7 +14839,7 @@ def _dispatch(cfg, a, today, as_json, quiet):
                         stated.setdefault(p["id"], []).append(p)
             except Refused:
                 stated = {}  # a document that cannot be read is the check's to say; the notice refuses nothing
-            out["notices"] = notices(recs, before, created, changed, stated)
+            out["notices"] = [] if a.cmd == "split" else notices(recs, before, created, changed, stated)  # every referrer of a split card is a row of its plan
             said = {n["id"]: n for n in out["notices"]}
             recs = load_all(cfg)  # the records as the transition wrote them, so a record it minted has its title for the lines below
             if a.cmd == "rank":  # a ranking writes no record, and the cards it placed or cleared are what the command answers
@@ -14163,6 +14873,11 @@ def _dispatch(cfg, a, today, as_json, quiet):
                     emit(("nothing drawn: " if not f["drawn"] else "") + "the ranked list holds no more ready card this hand may draw"
                          + (f"; {f['unranked_ready']} ready card(s) are unranked and a refill never draws one" if f["unranked_ready"] else ""))
                 emit(f"{f['owner']}'s hand: {f['count']} of {f['limit']}" + (f", room for {f['room']}" if f["room"] else ", full"))
+            elif a.cmd == "split":  # the card changed, then what the split did in one line
+                out.update({k: _SPLIT[k] for k in ("parts", "moved", "kept")}, split=_SPLIT["id"])
+                emit(f"changed {changed[0].id} ({changed_words(cfg, recs, changed[0], today)}; {rel(cfg, changed[0].path)}){dash_title(recs, changed[0].id)}")
+                emit(f"split {_SPLIT['id']} into {len(_SPLIT['parts'])} part(s): {_SPLIT['moved']} link(s) moved, {_SPLIT['kept']} kept on it, "
+                     f"{len(changed)} record(s) changed")
             else:
                 for r in changed:
                     emit(f"changed {r.id} ({changed_words(cfg, recs, r, today)}; {rel(cfg, r.path)}){dash_title(recs, r.id)}")
