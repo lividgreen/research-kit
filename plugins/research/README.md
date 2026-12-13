@@ -1,4 +1,6 @@
-# research
+# research: a research project's records and references for a coding agent
+
+A plugin for Claude Code and other coding agents that keeps a research project's ideas, questions, tasks, findings and cited works as checked Markdown files in the project's own repository.
 
 The record side of research-kit: what a research project keeps in its own repository so that a coding agent works from it instead of from memory.
 Ideas, questions, tasks and findings are Markdown records the `flow` command moves through their states; the works the project cites are cards in a library that records how far each was read; a dashboard shows both; three reviews hold the documents to one another, an argument to its premises and a claim to its source; three working rules say how the agent reviews, designs and debugs.

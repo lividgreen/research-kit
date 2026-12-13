@@ -1,4 +1,6 @@
-# formal
+# formal: Lean 4 proofs by a coding agent, handed off and checked
+
+A plugin for Claude Code and other coding agents that hands Lean 4 proof work to a separate agent session and checks what comes back before any of it enters a document.
 
 The prover side of research-kit: the harness of a prover session for a project that pairs its documents with a machine-checked library.
 It is built for Lean 4, the only prover it has run with: the manifest generator is a Lean program, and the agent's tools are Lean's language server.

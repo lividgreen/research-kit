@@ -1,4 +1,4 @@
-# The formal setup
+# The formal setup: Lean 4 beside the research records
 
 `/formal:formal-init` sets the prover side up for a project with a Lean 4 workspace and checks an existing setup: it probes the workspaces, the project and the machine with `formal probe`, proposes what is missing, installs nothing without your word, re-checks what exists against the workspace as it stands and adds what is missing, rewriting nothing without your word, and reports.
 It runs on its own: with no research setup the handoff and the landing work from the document rows and the commit, and where the `research` plugin is set up ([The research setup](../research/research-init.md)) the setup reads its bindings to fill its own; the probe and `formal init` are commands of the `formal` script, which lives in the `land` skill, and the [`formal-init`](../../plugins/formal/skills/formal-init/SKILL.md) skill is the procedure around them.
