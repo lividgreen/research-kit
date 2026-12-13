@@ -14,7 +14,7 @@ The ranked records are the schedule the agent's hand is filled from, and this is
 The question is: what do we do next, for the whole project?
 `flow …` below is the `flow` skill's `scripts/flow.py`, run by its path from the project root as that skill says.
 Where the `flow` skill is not loaded, load it before the steps: no record is minted without it.
-Where the `method` skill is not loaded, load it too: steps 1 and 8 apply its test under "Working with the owner", step 3 its part "Evidence", step 4 its rules under "With a prover", and a wall its "Changing the target honestly".
+Where the `method` skill is not loaded, load it too: steps 1 and 8 apply its test under "Working with the owner", step 3 its part "Evidence", step 4 its rules under "With a prover" (its `references/targets.md`), and a wall its "Changing the target honestly" (its `references/targets.md`).
 A focus the person gives with the command, "let's focus on the research tasks", biases the ranking as a direction does and never orders it.
 It works no card: a card is read to be ranked, and what an idea holds, a goal, a direction, its open terms, is found out when the idea is worked from a hand, after the refill; no question about what an idea in a deck holds is put to the person here, and nothing is minted from one.
 
@@ -47,7 +47,7 @@ It works no card: a card is read to be ranked, and what an idea holds, a goal, a
    The value and, on a question and a task, the size are read when the cards are ordered, the way a due date is; neither moves a rank by itself, and the order stays the agent's judgment under the focus.
    Nothing is ranked down, parked or left off for lacking a route: a card with no known route is ranked, and finding the route is its first round's job.
    A parked or blocked card keeps its rank, and the list shows the wait; a card that waits on the person's decision is blocked on the task in the person's deck that holds the decision, and keeps its rank, and the refill of the agent's hand passes over it.
-   Where the project pairs documents with a machine-checked library, the `method` skill's rules under "With a prover" order ties among its formal targets.
+   Where the project pairs documents with a machine-checked library, the `method` skill's rules under "With a prover" (its `references/targets.md`) order ties among its formal targets.
 5. **Write the ranks.**
    A rank is a number alone: `flow rank ID N` for one item, `flow rank ID 1 --insert` to take a rank another record holds, moving that record and the ones below it down by one, or `flow rank --set ID …` for the whole order at once, which clears every other rank, writes an order only, refreshing no question's checked date, and prints each record as `ranked ID (rank N) — Title` or `unranked ID (was N) — Title`.
    Why each item stands where it does, and its first move, or "none yet", go in the log entry for this ranking, one clause each, a pointer by ID and never a restatement.
@@ -75,7 +75,7 @@ It works no card: a card is read to be ranked, and what an idea holds, a goal, a
    Propose which cards of the deck go into the person's hand with the agent's question tool where it has one and in the turn otherwise, in a form the tool accepts, which refuses a question of one option: with several cards, a multi-select question, a card to an option, and where the deck holds more cards than the tool takes options (at most four) the fewest such questions the tool allows, their sizes as even as the count allows, so that none has one option and no card is left out; with one card, a question of two options, draw it and leave it in the deck; with none, no question.
    A draw into the person's hand, `flow draw ID --owner owner`, is made only on that answer.
 
-**On a wall**, in the round an item commissions: change whatever reaches the goal — the statement, the definition, the object or the currency — under the `method` skill's "Changing the target honestly" invariants, the statement before and after written in the round's record, the question's body and the log entry; a result about the changed statement is never registered as settling the original.
+**On a wall**, in the round an item commissions: change whatever reaches the goal — the statement, the definition, the object or the currency — under the `method` skill's "Changing the target honestly" (its `references/targets.md`) invariants, the statement before and after written in the round's record, the question's body and the log entry; a result about the changed statement is never registered as settling the original.
 
 **Output.** Run `flow report whatsnext` at the end, once the ranks, the refill and, where the run wrote something, the log entry are written, and answer with its output: the script prints the tables and the lines it can compute exactly, and leaves a line, or a part of one, opening with `AGENT:` for each part that is the agent's, which the agent replaces with its words, none left in the report.
 `--since REV` names the base the statuses are computed against (`HEAD` where it is not given), `--top N` the cards `Next by rank` lists (five where not given); without git the view prints the present state and says which comparison it did not make, and nothing is refused.

@@ -50,8 +50,6 @@ An idea removed keeps its `consumed_by`: an idea dropped partly worked keeps wha
 A finding found false is removed: `flow remove F --reason R` keeps its card, out of the index's lists and counts, and the notice names everything that refers to it.
 What rested on it is the session's to review by hand, case by case, and the finding that replaces it references the removed one.
 A question it answered stays `answered`, and `flow remove` prints that question with the two commands, `flow reopen Q --reason "REASON"` and, once it is reopened, `flow remove Q --reason "REASON"`, and refuses nothing.
-A `--reason` that is exactly `REASON`, the placeholder those printed commands carry, is refused with exit 2, as an empty one is: the reason is written in words.
-`flow check` fails the question (V25) until it is reopened, answered again with a finding that stands, or, where it never was a question, reopened and removed with that reason.
 The tag `refuted` keeps its meaning, a finding whose claim is a negation.
 
 ## The notice
@@ -84,13 +82,13 @@ An open end a round finds beyond that is a question of its own, referencing the 
 A question whose parts each carry weight alone is split: at its mint, into one question per part; at answering, the part answered closes the question, and each part still open is minted on its own with a pointer to where it is stated.
 That split is for a question that bundled separate questions, each answerable alone.
 A question whose cases together are its answer, every case of a census, every member of a finite list, is neither split nor closed on the cases decided: it stays open, a question is minted for each case still undecided, and the first is blocked on them (`flow block Q --on Q2 --reason "…"`), the findings on the decided cases referenced from it (`flow ref Q +F`) and answering nothing until the last case is in.
-Its body is never narrowed to the decided cases so that a finding can answer it, as the `method` skill's "Changing the target honestly" has it.
+Its body is never narrowed to the decided cases so that a finding can answer it, as the `method` skill's "Changing the target honestly" (its `references/targets.md`) has it.
 Both are one command where the parts are written at once: `flow split Q --plan FILE` and `flow split Q --from FILE`, by "Balance: splitting a card" (`balance.md`).
 A wrong or impossible question is listed by the index under "Settled, do not re-open" with its word; so is any question but a removed one tagged `do-not-reopen` (`--tag` at its mint, or `flow tag`), the person's mark for a matter that must not be asked again; a removed record is in none of the index's lists and none of its counts, listed only by `flow find --state removed` or `--id`.
 Minting a question's first tasks is the commitment point: anything ready may be drawn without further approval, so mint them with that weight.
 The last cheap "no" is there; most ideas should be removed, and a removal keeps its reason.
 Before a question is answered, the session re-reads what the question's body says counts as an answer, version control showing any change of it since the mint, and names each shortfall of the finding against it in the finding's summary or in the log entry.
-What a question takes as its answer is fixed at its mint; the probes and criteria a round fixes bind that round alone, and the `method` skill's honest-change invariants say how a target may change.
+What a question takes as its answer is fixed at its mint; the probes and criteria a round fixes bind that round alone, and the `method` skill's honest-change invariants (the `method` skill's `references/targets.md`) say how a target may change.
 A question's body points at where the question is STATED (a document's section, a module) and never restates it.
 No question is parked, ranked down or excluded for lacking a route; parking carries a dated reason and a revival, what would bring the card back, and a park without one is refused.
 A result is registered in a document as a specific numbered statement with its rows and boundary, never as a thesis rewrite, and the finding that records it is written from the landed artifact, never from the design record that commissioned it.

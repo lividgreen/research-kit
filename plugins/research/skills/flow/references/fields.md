@@ -25,7 +25,7 @@ Parking or blocking a question, propose what becomes of the tasks that reference
 Blocked is calculated, never marked: a record is blocked while an item of its `blocked_by.on` holds, and is not once none does, and a blocker reopened blocks again.
 An item is one of three kinds, told apart exactly: a task's or a question's id, which holds until that record is settled (done, aborted, removed, answered, wrong or impossible); a date written alone, `YYYY-MM-DD`, which holds until that day; and anything else, words, which hold until removed by hand (`flow unblock T --on "…"`).
 Words that mention a date are words: a date waited on is an item of its own.
-`block` refuses an item that would never hold, a record already settled or a date not after today, refuses an item written as `YYYY-MM-DD` that is no day of the calendar (`2026-02-30`), which would otherwise be read as words, and refuses a second block while the first holds; a block that no longer holds is replaced.
+A block that no longer holds is replaced by the next one.
 `draw` reads the day, and clears a block none of whose items holds; a held card that becomes blocked goes to its owner's deck in the same transition, and stays there after the block clears until a refill draws it, a change of one record resolving nothing, and an idea is never blocked; `flow find --blocked` lists the records whose block holds today, `flow state` names a date waited on that has passed, and the index, which never reads the day, leaves out a record item that is settled and lists dates and words as written.
 `unblock` is for words and for a mistake, never needed because a blocker closed.
 
@@ -40,7 +40,6 @@ Each changed record is written whole, markdownlint runs once over the written re
 The closing line gives the rows written, unchanged and refused and the records changed, and under it each refused row with its number (its line in the file), its id, its field and why, then each record left half written, a row of it written and another refused, which is settled with a single `flow set`.
 `--json` carries `written`, `unchanged`, `refused` (each `{"row", "id", "field", "msg"}`) and `half`, and the exit is 1 where a row was refused.
 A field that went before this model is refused with its way: words for the body go in with `flow note`, links with `flow ref` and `flow serves`, a hand-off and a conjecture with `flow tag`.
-`flow ref` and `flow serves` take `flow tag`'s refusals: no change given, one entry both added and removed, an entry removed that is not held, an entry added that is held; `flow ref` also refuses to remove the last card a consumed idea lists, the way out being `flow reopen IDEA` first.
 
 `flow evidence --from FILE` adds evidence to many findings in one run: FILE, or `-` for the standard input, holds one JSON object a line, `{"id": "finding-0012", "evidence": ["form:target", …]}`.
 It is all or none: every row is checked first as `flow evidence ID ITEM…` checks it (the finding is standing, each item resolves, none is held already or given twice, the items an earlier row gave the same finding counted as held), one bad row refuses the run, and every bad row is reported with its row number, its line in the file, and its reason; then every finding is written and the index rebuilt once.
@@ -83,18 +82,7 @@ A transition that closes a ranked record takes it out of the ranks file, and pri
 
 ## Invariants the validator enforces
 
-- Every id is unique and matches its filename prefix; every id in `references` and `consumed_by` exists, `answered_by` names a finding and `serves` a goal or a direction.
-- State, size, value and owner (a deck or a hand) are legal values from `flow.toml`, and every field is the model's: a field of an older model fails, and `flow doctor` says what it reads now.
-- Every finding standing has evidence, each item of a form `[evidence] forms` lists and resolved by that form's shape, no item twice; a removed finding's evidence is history and no longer resolved.
-- Every open question has a last-checked date; an answered or impossible question names the one finding that settles it in `answered_by`, one value, never a task, one imported from before the flow excepted where it names none; no other question names one.
-- An idea's `consumed_by` is exactly the records that name it in `references`, whatever the idea's state, and a consumed idea lists at least one.
-- Every repository path a live record's body links is in the tree; one a closed or removed record links is warned of.
-- What a hand holds stays within its limit, the three kinds of card counting alike; a held card is open, has its owner and its `started` date and carries no parking and no block (V9); a closed card has no owner and no drawn date; a closed task lives in the archive and an open one does not; a removed, aborted or wrong record, a removed finding, a reached or given-up goal and a closed direction carry their dated reason in `closed`, and no other record carries one.
-- Parked and blocked sit on an open question or an open task, each with its date and reason, a block with what it waits on.
-- A done task carries `closed: {date: DAY}` and no reason (V17, whose message names `flow doctor` where the day is missing); an aborted or removed task keeps its date and its reason, and a card ended any other good way carries no `closed`.
-- The ranks file names open ideas, questions and tasks, each once.
-- Every body is one sentence per line; the committed index equals a fresh render.
-- Every library key a record cites is a card the library holds, where a library is bound.
+Each failure `flow check` prints carries its code, says what failed and, where one command mends it, names the command.
 
 The warnings, never failures: an open question whose tasks are all closed and which was not read since (below, `closings.md`), a due date passed, a closed record's body linking a path that is gone, evidence reported unchecked.
 `flow check` prints a coverage line saying which resolvers were configured, so a green says what it did not look at; on a failure it names the command that reproduces it, for a session where no skill is loaded.
