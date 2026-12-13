@@ -138,7 +138,8 @@ The log is dated entries, newest first, each a level-2 heading `## YYYY-MM-DD �
 A freeze's entry closes with the Freeze paragraph, `**Freeze.** DAY.`, and `flow state` prints, on a line of its own after its first line, the day of the newest one, or says the log holds none.
 Where the inbox holds no item it prints one line saying so, and where the tree holds uncommitted paths it prints one line after the Freeze paragraph's, `git: N uncommitted path(s), M of them record(s)`, adding that they came after the freeze where the log's top entry is a frozen one: a session that ended frozen leaves a clean tree, so such a line at a session's start means an earlier session left work behind, which this session reads (`git status`, `flow touched`) before it begins.
 Then the generated index, which lists the ranked list with each question's `serves`, each record's waits and, on a held card, its holder, each owner's hand and deck, the open goals and directions with the questions serving each, the open tasks in no hand (each with its deck where it is an owner's), the open, parked and blocked questions, the questions whose tasks are all closed and not read since, and the settled ones.
-Locate records with `flow find` or `flow show ID`; open record files only by ID.
+Locate records with `flow find --words "…"`, which ranks the records that hold the words, the title's before the summary's before the body's, the first twenty unless `--top N` asks for more, with `flow find`'s filters or with `flow show ID`; open record files only by ID.
+`flow about` gives the records nearest its subject first, within the same budget `flow show` keeps to.
 Before a session analyses, reviews or plans on a subject, it collects what the records hold on it, with `flow about` on the subject's question, task or finding, and its report opens with what it found.
 "Not measured", "not ruled", "never decided" and "no record tracks it" are written only after a search, and the sentence names the search (`flow about …`, `flow find --grep …`).
 Never glob the record directories, and never read a record directory whole.
@@ -197,12 +198,12 @@ Each is read with the agent's file tool at this skill's own path (`${CLAUDE_PLUG
 
 | The work | The commands | Read first |
 | --- | --- | --- |
-| reading | `flow state`, `flow find`, `flow show`, `flow about`, `flow table`, `flow graph`, `flow tags`, `flow directions`, `flow artifacts`, `flow parts`, `flow forms` (its `--offered` writes `[evidence] offered`, `references/fields.md`), and `flow pages`, which the dashboard asks and a session does not run | nothing; `references/fields.md` for a view's options |
+| reading | `flow state`, `flow find`, `flow show`, `flow about`, `flow table`, `flow graph`, `flow tags`, `flow directions`, `flow artifacts`, `flow parts`, `flow forms` (its `--offered` writes `[evidence] offered`, `references/fields.md`), `flow balance` (`references/balance.md`), and `flow pages`, which the dashboard asks and a session does not run | nothing; `references/fields.md` for a view's options |
 | a note, the log, the checks | `flow note`, `flow restate`, `flow log add`, `flow touched`, `flow state --check`, `flow check`, `flow index` | nothing; "The log entry" above |
 | minting a card or a finding | `flow idea`, `flow question`, `flow task`, `flow finding`, `flow goal`, `flow direction` | `references/mints.md`, since a title, a summary and a value are judged by its rules and a refused mint costs a round; `references/evidence.md` before a finding |
 | the hand and the list | `flow draw`, `flow return`, `flow pass`, `flow rank`, `flow park`, `flow unpark`, `flow block`, `flow unblock`, `flow checked` | nothing; `references/fields.md` for what a block's item may be |
 | closing | `flow make`, `flow abort`, `flow remove`, `flow consume`, `flow answer`, `flow wrong`, `flow impossible`, `flow reopen`, `flow reach`, `flow giveup`, `flow drop` | `references/closings.md`, since each closing has its own conditions and the wrong one is refused |
-| splitting a card | `flow split` | `references/balance.md`, since a split is judged by its criterion and its plan decides every link |
+| splitting a card | `flow split`, `flow balance` | `references/balance.md`, since a split is judged by its criterion and its plan decides every link |
 | a record's fields | `flow set`, `flow ref`, `flow serves`, `flow tag` | `references/fields.md` |
 | evidence | `flow evidence`, `flow crosscheck` | `references/evidence.md` |
 | the reports, the log's archive, other prose | `flow report`, `flow log archive`, `flow reflow` | `references/log.md` |

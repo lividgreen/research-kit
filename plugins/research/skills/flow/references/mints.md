@@ -5,6 +5,7 @@ This file holds the mints, how a title and a summary are written, and how a valu
 ## The mints
 
 Only the mints mint, one per kind, each the kind's name; every one takes the title as its one positional, `--summary "…"` (an idea, a question, a task and a finding are refused without one, a goal and a direction may have none), `--ref ID` (repeatable), `--tag T` (repeatable), `--source S` and `--body FILE` (required for an idea, a question and a task, `-` reading it from the standard input), and a mint of a card (an idea, a question, a task) `--value V` and `--for OWNER`, which puts the new card in that owner's deck and the common deck without it.
+A tag is a word several records share, so that `flow find --tag` lists them: before a new one the session reads `flow tags --counts`, and a mint or a `flow tag` that writes a tag no other record holds says so.
 
 | Mint | The kind's own flags |
 | --- | --- |
@@ -53,6 +54,7 @@ The park owns the tag: `flow unpark` removes it and says so in one line of its o
 A record has two fields for what it is, each written for a reader who has no other record open, the person looking at a card on a list and the agent reading one before it opens the file: the title says what the card is, and the summary explains it.
 Both are derived from the body, which is written first: an idea's body holds the thought, in the person's words where it came from them, a question's what counts as an answer, a task's what done means.
 The agent writes both at the mint and changes either with `flow set` when the person says so or the work shows the card was misread.
+Before a mint the session looks for the card that may already hold the thing, `flow find --words "…"` with the words of the title it is about to write, and adds to that card where there is one.
 
 The limits are the project's, and `flow state` prints them in its first line: a session reads them there before its first mint, and a refusal for length is for a session that did not.
 
@@ -68,6 +70,7 @@ A title is a line that says what the card is, whole, at most `[card] title_max` 
 A title's subject is never an id, a section number or a row's code, it is never a bare label of a topic (a word or a noun phrase that names where the thing is and says nothing of what it is), and it ends with no colon.
 
 A summary is one to four sentences in one paragraph, at most `[card] summary_max` characters: what the record states, asks or does, in which setting, and what it is for.
+It holds the words a search for the card would use: the project's own term for its subject and, where the thing has another common name, that name too; and it names every thing it speaks of, with no "this" or "the above" for something outside the card.
 It names another record by what that record is, the id after it in parentheses where it helps, and it does not say where the thing is stated or what became of it: where the thing is stated, with the argument and the evidence, is the body's, and the card's history is the body's dated notes.
 
 An invented card, to show the two together:

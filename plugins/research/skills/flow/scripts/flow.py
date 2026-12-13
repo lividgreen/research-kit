@@ -4601,6 +4601,14 @@ def cmd_find(cfg, recs, a, today):
         grep = re.compile(a.grep, re.I) if a.grep else None
     except re.error as e:
         raise Refused(f"--grep {a.grep!r} is not a regular expression: {e}")
+    if a.words is not None and not a.words.split():
+        raise Refused("--words takes one word or more: flow find --words \"cache slow\"")
+    if a.top is not None and a.words is None:
+        raise Refused("--top bounds --words: flow find --words \"W W\" --top N")
+    if a.top is not None and a.top < 1:
+        raise Refused(f"--top {a.top}: the rows --words prints, 1 or more")
+    if a.words is not None and a.by_value:
+        raise Refused("--by-value orders the findings by value and --words by how the records hold the words: one of the two")
     if a.deep and not a.refers:
         raise Refused("--deep follows --refers: flow find --refers ID --deep")
     if a.depth is not None and (not a.refers or a.deep):
@@ -4667,6 +4675,55 @@ def cmd_find(cfg, recs, a, today):
             continue
         hits.append(r)
     return by_value(cfg, recs, hits) if a.by_value else hits
+
+
+def words_match(r, words):
+    """How a record holds the words of `flow find --words`: (the class, the number of words the file holds, the number the title
+    holds, the number of the line of the file that first holds a word or None, that line's text).  The class is the narrowest
+    place that holds every word: `title`; `summary`, the title, the summary and the tags together; `body`, the whole file;
+    `some`, one word or more and not all.  None where the file holds none."""
+    text = render(r.fm, r.body)
+    low = text.lower()
+    title = str(r["title"] or "").lower()
+    head = " ".join([title, str(r["summary"] or "").lower(), *(str(t).lower() for t in r["tags"] or [])])
+    held = sum(w in low for w in words)
+    if not held:
+        return None
+    in_title = sum(w in title for w in words)
+    cls = "title" if in_title == len(words) else "summary" if all(w in head for w in words) else "body" if held == len(words) else "some"
+    line = body_line = None
+    if cls == "body":  # the first line of the body that holds a word
+        lines = text.split("\n")
+        start = next((i + 1 for i in range(1, len(lines)) if lines[i] == FENCE), 0)
+        found = next((i for i in range(start, len(lines)) if any(w in lines[i].lower() for w in words)), None)
+        if found is not None:
+            line, body_line = found + 1, lines[found].strip()
+            body_line = body_line if len(body_line) <= FIND_LINE else body_line[:FIND_LINE - 1] + "…"
+    return cls, held, in_title, line, body_line
+
+
+FIND_TOP = 20  # the rows `flow find --words` prints where --top is not given
+FIND_LINE = 200  # the longest a body line is printed under a `body` row
+
+
+def rank_words(cfg, hits, words):
+    """The records `hits` that hold a word of `words` (one string, split on spaces), ranked: the class (title, summary, body,
+    some), live records (open, standing) before closed ones, the number of words the title holds, then the newest first.
+    Returns [(record, match)], match = {"in", "words", "line"} with "text" the body line a `body` row prints."""
+    ws = list(dict.fromkeys(w.lower() for w in words.split()))
+    order = {"title": 0, "summary": 1, "body": 2, "some": 3}
+    rows = []
+    for r in sorted(hits, key=lambda r: (str(r["created"] or ""), r.id), reverse=True):
+        m = words_match(r, ws)
+        if m:
+            rows.append((r, {"in": m[0], "words": m[1], "line": m[3], "text": m[4], "title": m[2], "of": len(ws)}))
+    rows.sort(key=lambda x: (order[x[1]["in"]], closed_rank(x[0]), -x[1]["title"]))
+    return rows
+
+
+def closed_rank(r):
+    """1 for a record that is neither open nor standing, else 0: a live record ranks before a closed one."""
+    return 0 if r["state"] in ("open", "standing") else 1
 
 
 def referrer_counts(recs):
@@ -5107,10 +5164,8 @@ def resolution_of(t):
     return first_sentence(t.body[m.end():]) or None if m else None
 
 
-def about_subject(recs, ids, depth):
-    """{id: distance} of the given records and every record within `depth` links of one of them, either direction, over
-    `references`, `answered_by`, `serves` and the records among `blocked_by`'s items; a goal or a direction that is reached
-    is in it and not walked through, and a removed record is left out."""
+def about_near(recs):
+    """{id: the ids one link away, either direction} over the links `flow about` follows; a removed record is left out."""
     near = defaultdict(set)
     for r in recs.values():
         if r["state"] == "removed":
@@ -5119,6 +5174,14 @@ def about_subject(recs, ids, depth):
             if f in ABOUT_LINKS and v in recs and v != r.id and recs[v]["state"] != "removed":
                 near[r.id].add(v)
                 near[v].add(r.id)
+    return near
+
+
+def about_subject(recs, ids, depth, near=None):
+    """{id: distance} of the given records and every record within `depth` links of one of them, either direction, over
+    `references`, `answered_by`, `serves` and the records among `blocked_by`'s items; a goal or a direction that is reached
+    is in it and not walked through, and a removed record is left out.  `near` is `about_near`'s answer where the caller has it."""
+    near = about_near(recs) if near is None else near
     dist, frontier = {i: 0 for i in ids}, list(ids)
     for step in range(1, depth + 1):
         nxt = []
@@ -5148,7 +5211,7 @@ def about_entry(cfg, recs, r, dist, today):
 
 def cmd_about(cfg, recs, a, today):
     """What the records hold on a subject, read-only: the given records and those within `--depth` links of one of them, in
-    sections (what the subject hangs from, its findings, its done tasks, its open cards) under a character budget.
+    sections (what the subject hangs from, its findings, its done tasks, its open cards) under a character budget spent nearest first.
     Returns (the text's lines, the JSON's keys)."""
     if a.depth < 1:
         raise Refused(f"--depth {a.depth}: the links flow about follows from the given records, 1 or more")
@@ -5174,19 +5237,29 @@ def cmd_about(cfg, recs, a, today):
     head = "# About " + ", ".join(f"{i} ({recs[i]['title']})" for i in ids)
 
     def lay(budget):
-        """The sections' lines and records shown within a budget of characters, and the number of records cut: an entry is whole
-        or out, a section's heading goes with its first entry, and the first entry is always shown."""
-        used, shown, text, left, cut = len(head) + 1, {key: [] for _, key, _ in sections}, [], 0, False
-        for title, key, entries in sections:
+        """The sections' lines and records shown within a budget of characters, and the number of records cut: the records are
+        taken nearest first (every record one link away before any two away, within a distance in the sections' order, then by
+        id), an entry is whole or out, a section's heading goes with its first entry, and the first entry is always shown; the
+        text keeps the sections and each section's own order."""
+        used, taken, left, cut = len(head) + 1, set(), 0, False
+        order = sorted(((dist[r.id], n, r.id) for n, (_, _, entries) in enumerate(sections) for r, _ in entries))
+        lines_of = {(n, r.id): lines for n, (_, _, entries) in enumerate(sections) for r, lines in entries}
+        opened = set()
+        for d, n, i in order:
+            cost = sum(len(l) + 1 for l in lines_of[(n, i)]) + (len(sections[n][0]) + 4 if n not in opened else 0)
+            if not cut and (used + cost <= budget or not taken):
+                used += cost
+                taken.add((n, i))
+                opened.add(n)
+            else:
+                cut, left = True, left + 1
+        shown, text = {key: [] for _, key, _ in sections}, []
+        for n, (title, key, entries) in enumerate(sections):
             body = []
             for r, lines in entries:
-                cost = sum(len(l) + 1 for l in lines) + (len(title) + 4 if not body else 0)
-                if not cut and (used + cost <= budget or not any(shown.values())):
-                    used += cost
+                if (n, r.id) in taken:
                     body += lines
                     shown[key].append(r)
-                else:
-                    cut, left = True, left + 1
             if body:
                 text += ["", f"## {title}", *body]
         return text, shown, left
@@ -5200,6 +5273,125 @@ def cmd_about(cfg, recs, a, today):
     lines = [head, *text, "", counted, f"searched: flow about {' '.join(ids)} --depth {a.depth}"]
     keys = {"about": ids, "depth": a.depth, **{key: [about_entry(cfg, recs, r, dist, today) for r in shown[key]] for _, key, _ in sections}, "left_out": left}
     return lines, keys
+
+
+BALANCE_TOP = 5  # the lines a heading of `flow balance` prints where --top is not given
+INSTRUCTION_FILES = ("CLAUDE.md", ".claude/CLAUDE.md", "AGENTS.md", ".github/copilot-instructions.md", "GEMINI.md")  # the instruction files a session loads first, as setup.py keeps them
+
+
+def cmd_balance(cfg, recs, a):
+    """What may be out of balance in the records, read-only: the cards whose statement is over the read budget, the long histories, the
+    cards returned most, the records named most, each open goal and direction with what lies under it, the loose records, the tags and
+    what a session reads whole.  A signal, never a rule.  Returns (the print's sections [(heading or None, lines)], the JSON's keys)."""
+    if a.top is not None and a.top < 1:
+        raise Refused(f"--top {a.top}: the lines a heading prints, 1 or more")
+    top = BALANCE_TOP if a.top is None else a.top
+    budget = cfg.read_budget
+    live = [r for r in sorted(recs.values(), key=lambda r: r.id)
+            if (r.type in CARDS and r["state"] == "open") or (r.type == "finding" and r["state"] == "standing")]
+    more = {}
+
+    def listed(heading, rows):
+        """The first `top` rows as lines, and the line `and N more: --top M` where there are others."""
+        lines = [line for _, _, line in rows[:top]] or ["none"]
+        if len(rows) > top:
+            more[heading] = len(rows) - top
+            lines.append(f"and {len(rows) - top} more: --top {len(rows)}")
+        return lines
+
+    title = lambda r: r["title"]
+    over, history, returned = [], [], []
+    for r in live:
+        statement, first = statement_of(r.body)
+        rest = "\n".join(r.body.split("\n")[first:]).strip()
+        notes = dated_notes(r.body)
+        if len(statement) > budget:
+            over.append((len(statement), r, f"{r.id} — statement {len(statement)} characters — {title(r)}"))
+        elif len(render(r.fm, r.body)) > budget:
+            day = notes[-1][:10] if notes else None
+            history.append((len(rest), r, f"{r.id} — statement {len(statement)} characters, history {len(rest)} characters in {len(notes)} dated note(s)"
+                            + (f", the newest of {day}" if day else "") + f" — {title(r)}"))
+        sent = sum(NOTE_START.sub("", n, count=1).startswith("returned:") for n in notes) if r.type in CARDS else 0
+        if sent >= 2:
+            returned.append((sent, r, f"{r.id} — returned {sent} time(s), started {r['started'] or r['created']}, {len(notes)} dated note(s) — {title(r)}"))
+    order = lambda rows: sorted(rows, key=lambda x: (-x[0], x[1].id))
+    over, history, returned = order(over), order(history), order(returned)
+    near = about_near(recs)
+    named = defaultdict(set)
+    for r in recs.values():
+        if r["state"] == "removed":
+            continue
+        for f, v in link_ids(r):
+            if f in ABOUT_LINKS and v in recs and v != r.id and recs[v]["state"] != "removed" and recs[v].type not in ("goal", "direction"):
+                named[v].add(r.id)
+    heavy = sorted(((len(ns), recs[i], ns) for i, ns in named.items() if len(ns) > SHOW_REFERRERS), key=lambda x: (-x[0], x[1].id))
+
+    def kinds(ns):
+        n = Counter(recs[i].type for i in ns)
+        return dict(sorted(n.items(), key=lambda x: (-x[1], x[0])))
+
+    heavy = [(n, r, f"{r.id} — named by {n} record(s): " + ", ".join(f"{c} {k}(s)" for k, c in kinds(ns).items()) + f" — {title(r)}") for n, r, ns in heavy]
+    aims, aim_lines = [], []
+    for g in (r for r in sorted(recs.values(), key=lambda r: (r.type != "goal", r.id)) if r.type in ("goal", "direction") and r["state"] == "open"):
+        qs = [q for q in recs.values() if q.type == "question" and q["state"] != "removed" and g.id in [str(x) for x in q["serves"] or []]]
+        qs.sort(key=lambda q: q.id)
+        n_open = sum(q["state"] == "open" for q in qs)
+        within = [i for i in about_subject(recs, [q.id for q in qs], ABOUT_DEPTH, near) if recs[i].type == "finding" and recs[i]["state"] == "standing"] if qs else []
+        aims.append({"id": g.id, "type": g.type, "title": title(g), "questions": len(qs), "open_questions": n_open, "findings": len(within)})
+        aim_lines.append(f"{g.id} — " + (f"{len(qs)} question(s) serve it, {n_open} open; {len(within)} finding(s) within two links" if qs else "no question serves it") + f" — {title(g)}")
+    questions = [q for q in recs.values() if q.type == "question" and q["state"] != "removed"]
+    reached = about_subject(recs, [q.id for q in questions], ABOUT_DEPTH, near)
+    loose_q = [q.id for q in questions if q["state"] == "open" and not q["serves"]]
+    far = [r.id for r in sorted(recs.values(), key=lambda r: r.id) if r.type == "finding" and r["state"] == "standing" and r.id not in reached]
+    unlinked = [r.id for r in sorted(recs.values(), key=lambda r: r.id) if r["state"] != "removed" and not near.get(r.id)]
+    tags, untagged = cmd_tags(cfg, recs, argparse.Namespace(type=None), None)
+    single = sum(len(ids) == 1 for ids in tags.values())
+    whole = []
+    if cfg.index.is_file():
+        whole.append({"path": rel(cfg, cfg.index), "characters": len(cfg.index.read_text(encoding="utf-8")), "loaded": False})
+    if cfg.log and cfg.log.is_file():
+        ls = cfg.log.read_text(encoding="utf-8").split("\n")
+        entries = log_entries(ls)
+        if entries:
+            whole.append({"path": "the log's top entry", "characters": len("\n".join(entry_lines(ls, entries[0][0], entries[0][1]))), "loaded": False})
+    for name in INSTRUCTION_FILES:
+        if (cfg.root / name).is_file():
+            whole.append({"path": name, "characters": len((cfg.root / name).read_text(encoding="utf-8", errors="replace")), "loaded": True})
+    sections = [
+        (None, ["# Balance", "", f"read budget: {budget} characters"]),
+        ("Statement over the budget", listed("statement_over", over)),
+        ("Long history", listed("long_history", history)),
+        ("Returned most", listed("returned_most", returned)),
+        ("Named most", listed("named_most", heavy)),
+        ("Goals and directions", aim_lines or ["none"]),
+        ("Loose", [f"{len(loose_q)} open question(s) serve no goal and no direction",
+                   f"{len(far)} standing finding(s) lie more than two links from every question",
+                   f"{len(unlinked)} record(s) name no record and are named by none"]),
+        ("Tags", [f"{len(tags)} tag(s), {single} held by one record: flow tags --counts"] if tags else ["none"]),
+        ("Read whole", [f"{w['path']} — {w['characters']} characters" + (", loaded by every session before its first command" if w["loaded"] else "") for w in whole] or ["none"]),
+        (None, ["These are signals and no rules: nothing here is refused or failed."]),
+    ]
+    keys = {"budget": budget, "top": top, "more": more,
+            "statement_over": [{"id": r.id, "title": title(r), "statement": n} for n, r, _ in over[:top]],
+            "long_history": [{"id": r.id, "title": title(r), "statement": len(statement_of(r.body)[0]), "history": n, "notes": len(dated_notes(r.body)),
+                              "newest": dated_notes(r.body)[-1][:10] if dated_notes(r.body) else None} for n, r, _ in history[:top]],
+            "returned_most": [{"id": r.id, "title": title(r), "returned": n, "started": str(r["started"] or r["created"]), "notes": len(dated_notes(r.body))} for n, r, _ in returned[:top]],
+            "named_most": [{"id": r.id, "title": title(r), "named": n, "by_kind": kinds(named[r.id])} for n, r, _ in heavy[:top]],
+            "goals": aims, "loose_questions": loose_q, "far_findings": far, "unlinked": unlinked,
+            "tags": {"count": len(tags), "held_by_one": single, "untagged": len(untagged)}, "read_whole": whole}
+    return sections, keys
+
+
+def balance_text(sections, markdown=False):
+    """The balance as printed: the headings and their lines, a blank line between; with `markdown`, each line under a heading a list
+    item, so that the dashboard's page does not run the lines into one paragraph."""
+    out = []
+    for heading, lines in sections:
+        out += [""] if out else []
+        if heading:
+            out += [f"## {heading}"]
+        out += [f"- {l}" for l in lines] if markdown and heading else lines
+    return out
 
 
 def render_directions(recs):
@@ -6757,6 +6949,7 @@ def pages_manifest(cfg):
     nav.append({"label": "Index", "path": "/flow/index"})
     nav.append({"label": "Artifacts", "path": "/flow/artifacts"})
     nav.append({"label": "Tags", "path": "/flow/tags"})
+    nav.append({"label": "Balance", "path": "/flow/balance"})
     nav.append({"label": "Check", "path": "/flow/check"})
     columns = ["id", "type", "state", "standing"] + (["forms"] if cfg.has("finding") else []) + ["owner", "rank", "title"]
     selects = {"type": list(cfg.kinds), "value": [*cfg.values, "none"], "deck": [*table_owners(cfg), COMMON], "pile": ["discard", "graveyard"]}
@@ -6788,6 +6981,7 @@ def pages_manifest(cfg):
              "columns": ["id", "state", "title"], "link": link, "title": "Directions"},
             {"path": "/flow/artifacts", "view": "lines", "run": ["artifacts"], "field": "lines", "title": "Artifacts"},
             {"path": "/flow/tags", "view": "lines", "run": ["tags"], "field": "lines", "title": "Tags"},
+            {"path": "/flow/balance", "view": "markdown", "run": ["balance"], "field": "text", "title": "Balance"},
             {"path": "/flow/state", "view": "lines", "run": ["state"], "field": "lines", "title": "State"},
             {"path": "/flow/check", "view": "check", "run": ["check"], "title": "Check"},
         ],
@@ -11841,8 +12035,8 @@ def _selftest(mint_body):
                and all(isinstance(p, str) for p in lst9["params"] if not isinstance(p, dict)) and "owner" in lst9["params"] and "held" in lst9["flags"])
         expect("the directions route lists the open directions as a find of them",
                routes9["/flow/directions"]["view"] == "list" and routes9["/flow/directions"]["run"] == ["find", "--type", "direction", "--state", "open"])
-        expect("the navigation: Table, Ideas, Questions, Tasks, Findings, Goals, Directions, Index, Artifacts, Tags, Check",
-               [n["label"] for n in pm["nav"]] == ["Table", "Ideas", "Questions", "Tasks", "Findings", "Goals", "Directions", "Index", "Artifacts", "Tags", "Check"]
+        expect("the navigation: Table, Ideas, Questions, Tasks, Findings, Goals, Directions, Index, Artifacts, Tags, Balance, Check",
+               [n["label"] for n in pm["nav"]] == ["Table", "Ideas", "Questions", "Tasks", "Findings", "Goals", "Directions", "Index", "Artifacts", "Tags", "Balance", "Check"]
                and pm["nav"][0]["path"] == "/flow" and pm["nav"][7]["path"] == "/flow/index")
         expect("a record's page asks for the links as refs, each {id, title, type}, the type the kind of the record the id names",
                all(set(x) == {"id", "title", "type"} for x in say(["show", q_serves])[1]["links"]["serves"])
@@ -12620,6 +12814,12 @@ def _selftest(mint_body):
                small["left_out"] > 0 and small["hangs_from"] and re.search(r"; \d+ more beyond the budget: --budget \d+$", small_text[-2])
                and sum(len(x) + 1 for x in small_text) < 700)
         expect("a budget of one character still shows the first entry", len(ab(q10, "--budget", "1")["hangs_from"]) == 1)
+        # the budget is spent nearest first: a record two links away is shown only once every record one link away is
+        kinds10 = ("hangs_from", "findings", "closed_tasks", "open_cards")
+        near10 = {x["id"] for k in kinds10 for x in p[k] if x["distance"] < 2}
+        shown10 = [{x["id"] for k in kinds10 for x in ab(q10, "--budget", str(n))[k]} for n in range(1, 1200, 10)]
+        expect("about with a tight budget keeps every record one link away before any two away: the finding two links away is cut while the open cards one link away stay",
+               near10 in shown10 and f_far not in near10 and all(f_far not in ids or near10 <= ids for ids in shown10))
         for argv, why in (([q10, "nope-0001"], "an unknown id"), ([t_gone], "a removed record"), ([q10, "--depth", "0"], "--depth 0")):
             rc, p = say10(["about", *argv])
             expect(f"planted: {why} is refused", rc == 1 and ("nope-0001" in p["problems"][0]["msg"] if "nope-0001" in argv else True))
@@ -14315,6 +14515,176 @@ def _selftest(mint_body):
                 expect("a card with twenty-one referrers over the budget has one line a field in place of the list, `flow find --refers` named; --all lists them",
                        len(whole) > 2000 and f"\n  references ← 21 record(s): flow find --refers {hub}\n" in cut + "\n" and "Referrer 00" not in cut
                        and whole.count("Referrer ") == 21 and "record(s): flow find --refers" not in whole)
+    # a search that ranks, the tags and `flow balance`
+    with tempfile.TemporaryDirectory() as t21:
+        r21 = Path(t21)
+        do_init(r21, build_parser().parse_args(["init", "--log", "WORKLOG.md"]))
+        (r21 / "flow.toml").write_text((r21 / "flow.toml").read_text(encoding="utf-8").replace("budget = 14000", "budget = 2000"), encoding="utf-8")
+        c21 = Config(r21)
+        d21 = "2026-09-25"
+        js21 = lambda argv, day=d21: dispatched(c21, argv, today=day, as_json=True, quiet=True)
+        tx21 = lambda argv, day=d21: text_of(c21, argv, day=day).splitlines()
+        mk21 = lambda argv, day=d21: js21(argv, day)[1]["created"][0]
+        ld21 = lambda: load_all(c21)
+        put21 = lambda name, text: [(r21 / name).write_text(text, encoding="utf-8"), str(r21 / name)][1]
+        tree21 = lambda: {str(x.relative_to(r21)): x.read_bytes() for x in sorted(r21.rglob("*")) if x.is_file()}
+        ids21 = lambda argv: [x["id"] for x in js21(argv)[1]["records"]]
+        # the words `cache` and `slow`: in the title, in the summary, in the body, and one of them alone
+        q_t = mk21(["question", "Why is the cache slow", "--summary", "Lookups wait.", "--body", put21("b1.md", "It waits on the disk.\n")], "2026-09-01")
+        t_s = mk21(["task", "Profile the lookups", "--summary", "Find why the cache is slow on a cold start.", "--body", put21("b2.md", "Run it.\n")], "2026-09-02")
+        i_b = mk21(["idea", "Warm the lookups", "--summary", "Read ahead.", "--body", put21("b3.md", "Reading ahead.\nThe Cache stays warm,\nso nothing is SLOW.\n")], "2026-09-03")
+        f_p = mk21(["finding", "Cache misses", "--summary", "A miss costs a read.", "--evidence", "reference:INBOX.md", "--tag", "perf"], "2026-09-04")
+        q_c = mk21(["question", "A slow cache once", "--summary", "Settled.", "--body", put21("b4.md", "Old.\n")], "2026-09-05")
+        f_c = mk21(["finding", "The cache is slow on cold start", "--summary", "Measured.", "--evidence", "reference:INBOX.md", "--answers", q_c], "2026-09-06")
+        q_x = mk21(["question", "Unrelated", "--summary", "Nothing.", "--body", put21("b5.md", "Nothing here.\n")], "2026-09-07")
+        gone21 = mk21(["task", "Slow cache removed", "--summary", "Gone.", "--body", put21("b6.md", "x\n")], "2026-09-08")
+        js21(["remove", gone21, "--reason", "planted"], "2026-09-08")
+        before21 = tree21()
+        rc, pl = js21(["find", "--words", "CACHE slow"])
+        rows21 = [(x["id"], x["match"]) for x in pl["records"]]
+        expect("find --words ranks by class and, in a class, the live records before the closed: the title (the answered question after the live two, the newer finding first), the summary, the body, one word alone; a removed record is hidden",
+               rc == 0 and [i for i, _ in rows21] == [f_c, q_t, q_c, t_s, i_b, f_p]
+               and [m["in"] for _, m in rows21] == ["title", "title", "title", "summary", "body", "some"]
+               and [m["words"] for _, m in rows21] == [2, 2, 2, 2, 2, 1] and gone21 not in json.dumps(pl["records"]))
+        txt21 = tx21(["find", "--words", "CACHE slow"])
+        line21 = ld21()[i_b].path.read_text(encoding="utf-8").split("\n").index("The Cache stays warm,") + 1
+        expect("a row ends with its class, a body row has a second line, the file's path, the line's number and the first line of the body that holds a word, and the closing line counts the classes",
+               txt21[0] == f"{f_c} | standing, reference | The cache is slow on cold start — in: title".replace("standing, reference", "reference")
+               and f"{q_c} | answered (discard pile) | A slow cache once — in: title" in txt21 and f"{t_s} | open (ready) | Profile the lookups — in: summary" in txt21
+               and txt21[txt21.index(f"{i_b} | open (ready) | Warm the lookups — in: body") + 1] == f"  {rel(c21, ld21()[i_b].path)}:{line21}: The Cache stays warm,"
+               and f"{f_p} | reference | Cache misses — in: 1 of 2 words" in txt21
+               and txt21[-1] == "6 record(s) hold the words: 3 in the title, 1 in the summary, 1 in the body, 1 hold some")
+        txt21 = tx21(["find", "--words", "cache slow", "--top", "2"])
+        expect("--top N prints the first N rows and the closing line says how many were shown and the flag that shows all; where no row is left out the clause is not there, and twenty rows is the default",
+               len([l for l in txt21 if " — in: " in l]) == 2 and txt21[-1] == "6 record(s) hold the words: 3 in the title, 1 in the summary, 1 in the body, 1 hold some; the first 2 shown: --top 6"
+               and "shown" not in tx21(["find", "--words", "cache slow", "--top", "6"])[-1] and FIND_TOP == 20)
+        expect("--words goes with the other filters: --type, --tag, --state, and --grep stays a regular expression over the file",
+               ids21(["find", "--words", "cache slow", "--type", "finding"]) == [f_c, f_p] and ids21(["find", "--words", "cache", "--tag", "perf"]) == [f_p]
+               and ids21(["find", "--words", "cache", "--state", "answered"]) == [q_c] and ids21(["find", "--words", "cache slow", "--grep", "(?m)^type: finding"]) == [f_c, f_p])
+        rc, pl = js21(["find", "--words", "cache slow", "--top", "1"])
+        expect("under --json each record carries match, in, words and line (null but for a body row), and found counts the classes and the rows left out",
+               pl["records"][0]["match"] == {"in": "title", "words": 2, "line": None}
+               and pl["found"] == {"records": 6, "title": 3, "summary": 1, "body": 1, "some": 1, "left_out": 5}
+               and js21(["find", "--words", "warm"])[1]["records"][0]["match"] == {"in": "title", "words": 1, "line": None}
+               and js21(["find", "--words", "warm ahead"])[1]["records"][0]["match"] == {"in": "summary", "words": 2, "line": None}
+               and js21(["find", "--words", "stays slow"])[1]["records"][0]["match"] == {"in": "body", "words": 2, "line": line21})
+        expect("a search that holds no record says so in its closing line", tx21(["find", "--words", "zzzz"]) == ["0 record(s) hold the words: 0 in the title, 0 in the summary, 0 in the body, 0 hold some"]
+               and js21(["find", "--words", "zzzz"])[1]["records"] == [])
+        t_k = mk21(["task", "Slow disk", "--summary", "Waits.", "--body", put21("b7.md", "x\n")], "2026-09-03")
+        got21 = ids21(["find", "--words", "cache slow disk"])
+        expect("in a class the words the title holds come before the newest: of two records that hold some of the words, the older one with two in its title is first",
+               [x for x in got21 if x in (t_k, f_p)] == [t_k, f_p] and js21(["find", "--words", "cache slow disk"])[1]["records"][got21.index(t_k)]["match"]["in"] == "some")
+        for argv, why in ((["find", "--words", "  "], "--words takes one word or more"), (["find", "--top", "3"], "--top bounds --words"),
+                          (["find", "--words", "cache", "--top", "0"], "--top 0"), (["find", "--type", "finding", "--by-value", "--words", "cache"], "--by-value orders")):
+            rc, pl = js21(argv)
+            expect(f"planted: {' '.join(argv[1:])} is refused, saying `{why}`", rc == 1 and why in pl["problems"][0]["msg"])
+        # the tags
+        untagged21 = sum(1 for r in ld21().values() if r["state"] != "removed" and not r["tags"])
+        expect("tags --counts prints a line a tag, the most held first, then the tags, those held by one record and the records untagged; --json keeps the records of each tag",
+               tx21(["tags", "--counts"]) == ["perf (1)", f"1 tag(s), 1 held by one record; {untagged21} record(s) untagged"]
+               and js21(["tags"])[1]["tags"] == {"perf": [f_p]})
+        rc, pl = js21(["question", "Tagged twice", "--summary", "S.", "--tag", "perf", "--tag", "fresh", "--tag", "fresh2"])
+        out21 = tx21(["question", "Tagged again", "--summary", "S.", "--tag", "fresh", "--tag", "fresh3"])
+        expect("a mint with --tag prints, after its lines, a line for each tag no other record held, and none for one another record holds; under --json new_tags names them",
+               rc == 0 and pl["new_tags"] == ["fresh", "fresh2"]
+               and out21[-1] == "tag fresh3 is new: no other record holds it (`flow tags --counts` lists the tags in use)"
+               and not any(l.startswith("tag perf") or l.startswith("tag fresh is") for l in out21) and out21[-2].startswith("index refreshed"))
+        tags21 = tx21(["tags", "--counts"])
+        expect("tags --counts puts the tag held by most first, the tags held by one record after it by name", tags21[:2] == ["fresh (2)", "perf (2)"] and tags21[-1].startswith("4 tag(s), 2 held by one record; "))
+        rc, pl = js21(["tag", q_x, "+rare", "+perf"])
+        rc2, pl2 = js21(["tag", q_x, "-rare", "+fresh"])
+        expect("flow tag +T says a new tag in the same line and new_tags; a tag another record holds, a tag taken off and a tag the record held already are none",
+               pl["new_tags"] == ["rare"] and pl2["new_tags"] == [] and tx21(["tag", q_x, "+rare2"])[-1].startswith("tag rare2 is new: no other record holds it")
+               and js21(["idea", "Plain", "--summary", "S."])[1]["new_tags"] == [])
+        # a part of a split that carries a tag no record held: said once, not for a tag two parts carry or another record holds
+        sp21 = mk21(["question", "Two questions in one", "--summary", "S.", "--body", put21("sp.md", "What counts: two things.\n")])
+        plan21 = put21("plan.jsonl", "\n".join(json.dumps(x) for x in (
+            {"split": sp21, "kind": "question", "title": "Two questions in one"},
+            {"part": "A", "title": "Part A of the two", "summary": "The first.", "body": "What counts: the first.", "tags": ["splitnew", "shared-by-parts", "perf"], "value": None, "size": None},
+            {"part": "B", "title": "Part B of the two", "summary": "The second.", "body": "What counts: the second.", "tags": ["shared-by-parts"], "value": None, "size": None})) + "\n")
+        out21 = tx21(["split", sp21, "--from", plan21])
+        expect("a split whose part carries a tag no record held says it is new, once; a tag two parts carry and a tag another record holds are not new",
+               out21[-1] == "tag splitnew is new: no other record holds it (`flow tags --counts` lists the tags in use)" and sum(l.startswith("tag ") for l in out21) == 1)
+        # flow balance
+        js21(["remove", q_x, "--reason", "done with it"])
+        (r21 / "CLAUDE.md").write_text("Instructions.\n" * 10, encoding="utf-8")
+        (r21 / "AGENTS.md").write_text("More.\n", encoding="utf-8")
+        (r21 / "WORKLOG.md").write_text("# Log\n\n## 2026-09-25 — the top\n\nTop entry here.\n\n## 2026-09-20 — the first\n\nOld entry.\n", encoding="utf-8")
+        g21 = mk21(["goal", "Know the cache", "--body", put21("g.md", "The goal.\n")])
+        dn21 = mk21(["direction", "Smaller cards", "--body", put21("d.md", "The direction.\n")])
+        big = "The statement of a question that runs long. " * 60
+        qb21 = mk21(["question", "A statement over the budget", "--summary", "Long.", "--body", put21("big.md", big + "\n"), "--serves", g21])
+        qh21 = mk21(["question", "A history grown long", "--summary", "Notes.", "--body", put21("h.md", "Short statement.\n"), "--serves", g21], "2026-09-10")
+        for n in range(1, 5):
+            js21(["note", qh21, "--body", put21("n.md", f"Note {n}. " + "word " * 100 + "\n")], f"2026-09-{10 + n}")
+        for n in range(3):
+            js21(["draw", qh21, "--owner", "agent"], f"2026-09-{20 + n}")
+            js21(["return", qh21, "--note", "no further"], f"2026-09-{20 + n}")
+        qn21 = mk21(["question", "The question named by many", "--summary", "Many.", "--body", put21("m.md", "Named.\n")])
+        for n in range(SHOW_REFERRERS):
+            mk21(["task", f"A task {n}", "--summary", "S.", "--ref", qn21])
+        mk21(["finding", "A finding of it", "--summary", "S.", "--evidence", "reference:INBOX.md", "--ref", qn21])
+        far21 = mk21(["finding", "A finding alone", "--summary", "S.", "--evidence", "reference:INBOX.md"])
+        mk21(["finding", "A finding of the long history", "--summary", "S.", "--evidence", "reference:INBOX.md", "--ref", qh21])
+        before21 = tree21()
+        txt21 = tx21(["balance"], "2026-09-30")
+        after21 = tree21()
+        recs21 = ld21()
+        stmt21 = lambda i: len(statement_of(recs21[i].body)[0])
+        hist21 = len("\n".join(recs21[qh21].body.split("\n")[statement_of(recs21[qh21].body)[1]:]).strip())
+        under21 = lambda h: txt21[txt21.index(f"## {h}") + 1]
+        expect("flow balance prints its headings in order, each with a line of the brief's shape: a statement over the budget, a long history, the card returned most, the record named most",
+               txt21[:3] == ["# Balance", "", "read budget: 2000 characters"]
+               and [l for l in txt21 if l.startswith("## ")] == ["## Statement over the budget", "## Long history", "## Returned most", "## Named most", "## Goals and directions", "## Loose", "## Tags", "## Read whole"]
+               and under21("Statement over the budget") == f"{qb21} — statement {stmt21(qb21)} characters — A statement over the budget" and stmt21(qb21) > 2000
+               and under21("Long history") == f"{qh21} — statement {stmt21(qh21)} characters, history {hist21} characters in 7 dated note(s), the newest of 2026-09-22 — A history grown long"
+               and under21("Returned most") == f"{qh21} — returned 3 time(s), started 2026-09-20, 7 dated note(s) — A history grown long"
+               and under21("Named most") == f"{qn21} — named by {SHOW_REFERRERS + 1} record(s): {SHOW_REFERRERS} task(s), 1 finding(s) — The question named by many")
+        expect("goals and directions: each open one, goals first, with the questions that serve it and those open and the standing findings within two links of them; a direction no question serves says so",
+               under21("Goals and directions") == f"{g21} — 2 question(s) serve it, 2 open; 1 finding(s) within two links — Know the cache"
+               and txt21[txt21.index("## Goals and directions") + 2] == f"{dn21} — no question serves it — Smaller cards")
+        pl = js21(["balance"], "2026-09-30")[1]
+        open_loose21 = sorted(r.id for r in recs21.values() if r.type == "question" and r["state"] == "open" and not r["serves"])
+        expect("loose: the open questions that serve nothing, the standing findings more than two links from every question, the records that name none and are named by none, counted in the text and by id under --json",
+               pl["loose_questions"] == open_loose21 and qn21 in open_loose21 and qb21 not in open_loose21 and pl["far_findings"] == sorted([f_p, far21])
+               and far21 in pl["unlinked"] and f_p in pl["unlinked"] and g21 not in pl["unlinked"] and qn21 not in pl["unlinked"]
+               and txt21[txt21.index("## Loose") + 1:txt21.index("## Loose") + 4] == [f"{len(pl['loose_questions'])} open question(s) serve no goal and no direction",
+                                                                                      f"{len(pl['far_findings'])} standing finding(s) lie more than two links from every question",
+                                                                                      f"{len(pl['unlinked'])} record(s) name no record and are named by none"])
+        expect("tags and what is read whole: the tags and those held by one record, the index, the log's top entry and the instruction files the root holds, with the loaded ones said so",
+               under21("Tags") == f"{len(js21(['tags'])[1]['tags'])} tag(s), 3 held by one record: flow tags --counts"
+               and txt21[txt21.index("## Read whole") + 1:txt21.index("## Read whole") + 5] == [
+                   f"records/INDEX.md — {len(c21.index.read_text(encoding='utf-8'))} characters", f"the log's top entry — {len('## 2026-09-25 — the top' + chr(10) * 2 + 'Top entry here.')} characters",
+                   "CLAUDE.md — 140 characters, loaded by every session before its first command", "AGENTS.md — 6 characters, loaded by every session before its first command"]
+               and txt21[-2:] == ["", "These are signals and no rules: nothing here is refused or failed."])
+        expect("flow balance is a read: no file of the tree changes, and a heading of five lines or fewer has no `and N more` line", before21 == after21 and not any(l.startswith("and ") for l in txt21))
+        rc, pl = js21(["balance", "--top", "1"], "2026-09-30")
+        expect("under --json the answer holds the budget, the list of each heading, the goals, loose_questions, far_findings and unlinked, the tags, read_whole and the text the dashboard shows",
+               rc == 0 and {"budget", "statement_over", "long_history", "returned_most", "named_most", "goals", "loose_questions", "far_findings", "unlinked", "tags", "read_whole", "text"} <= set(pl)
+               and pl["statement_over"][0]["id"] == qb21 and pl["returned_most"][0]["returned"] == 3 and pl["named_most"][0]["by_kind"] == {"task": SHOW_REFERRERS, "finding": 1}
+               and pl["tags"]["count"] == len(js21(["tags"])[1]["tags"]) and [x["path"] for x in pl["read_whole"]][:2] == ["records/INDEX.md", "the log's top entry"]
+               and "## Statement over the budget\n- " in pl["text"])
+        extra21 = mk21(["question", "A second statement over the budget", "--summary", "Long.", "--body", put21("big2.md", big + "More.\n"), "--serves", g21])
+        lines = tx21(["balance", "--top", "1"], "2026-09-30")
+        at = lines.index("## Statement over the budget")
+        expect("--top N bounds the lines of a heading and a line `and N more: --top M` names the number that shows all of them",
+               lines[at + 1:at + 4] == [f"{extra21} — statement {len(statement_of(ld21()[extra21].body)[0])} characters — A second statement over the budget", "and 1 more: --top 2", ""]
+               and "and " not in "".join(l[:4] for l in tx21(["balance", "--top", "2"], "2026-09-30")[at + 1:at + 3]) and js21(["balance", "--top", "0"])[0] == 1)
+        # a project with no log, no instructions file, no tags and no records
+        with tempfile.TemporaryDirectory() as t22:
+            r22 = Path(t22)
+            (r22 / "flow.toml").write_text("", encoding="utf-8")
+            c22 = Config(r22)
+            lines = text_of(c22, ["balance"]).splitlines()
+            expect("flow balance in a project with no records, no log, no tags and no instructions file prints each heading as none or its zero line and writes nothing",
+                   [l for l in lines if l.startswith("## ")] == ["## Statement over the budget", "## Long history", "## Returned most", "## Named most", "## Goals and directions", "## Loose", "## Tags", "## Read whole"]
+                   and lines.count("none") == 7 and "0 open question(s) serve no goal and no direction" in lines and "0 record(s) name no record and are named by none" in lines
+                   and sorted(x.name for x in r22.rglob("*")) == ["flow.toml"]
+                   and dispatched(c22, ["find", "--words", "x"], today=d21, as_json=True, quiet=True)[0] == 0
+                   and dispatched(c22, ["tags", "--counts"], today=d21, as_json=True, quiet=True)[1]["lines"] == ["0 tag(s), 0 held by one record; 0 record(s) untagged"])
+        pg21 = next((x for x in pages_manifest(c21)["routes"] if x["path"] == "/flow/balance"), None)
+        expect("flow pages gives the dashboard a page for the balance, the markdown view of what `balance` answers in `text`, and the navigation names it",
+               pg21 == {"path": "/flow/balance", "view": "markdown", "run": ["balance"], "field": "text", "title": "Balance"} and {"label": "Balance", "path": "/flow/balance"} in pages_manifest(c21)["nav"])
     staged_selftest(expect)
     _MDLINT_STANDIN[0] = False
     print(f"flow selftest: markdownlint started {_MDLINT_STATS[0]} time(s), {_MDLINT_STATS[1]:.1f} s spent in it")
@@ -14488,6 +14858,9 @@ def build_parser():
     p.add_argument("--deck", metavar="OWNER|common", help="the cards of that deck that are in no hand")
     p.add_argument("--pile", metavar="discard|graveyard", help="the closed cards of a pile")
     p.add_argument("--id", action="append", dest="id_", metavar="ID", help="these records, a removed one among them; repeatable")
+    p.add_argument("--words", metavar="\"W W …\"", help="the records that hold the words, split on spaces and matched without case as parts of words, ranked: title, then summary "
+                   "(with the title and the tags), then body, then some of the words; the live records before the closed, the first twenty (--top N for another number)")
+    p.add_argument("--top", type=int, metavar="N", help="with --words: the rows printed (20 where not given)")
     p = sp.add_parser("table", help="the table as it lies: each owner's hand and deck, the common deck, the two piles")
     p.add_argument("--top", type=int, default=5, help="the cards a deck shows, from its top (five where not given)")
     p = sp.add_parser("show"); p.add_argument("id")
@@ -14516,6 +14889,7 @@ def build_parser():
     p.add_argument("--all", action="store_true", help="list each mechanical edit, not only the count per class")
     sp.add_parser("directions", help="the open directions as the owner's list")
     p = sp.add_parser("tags", help="every tag in use with its records, then the untagged"); p.add_argument("--type")
+    p.add_argument("--counts", action="store_true", help="one line a tag, `tag (N)`, the most held first, then how many tags, how many held by one record and how many records are untagged")
     p = sp.add_parser("touched", help="the records changed since the log's newest committed entry, for today's entry to name")
     p.add_argument("--since", metavar="REV", help="since this commit instead")
     p.add_argument("--unnamed", action="store_true", help="only those no line the log gained since the base names")
@@ -14531,7 +14905,9 @@ def build_parser():
     p = sp.add_parser("about", help="what the records hold on a subject: the given records and those within --depth links, in sections")
     p.add_argument("ids", nargs="+", metavar="ID", help="a record of any kind")
     p.add_argument("--depth", type=int, default=ABOUT_DEPTH, metavar="N", help=f"the links followed from the given records, either direction ({ABOUT_DEPTH} where not given)")
-    p.add_argument("--budget", type=int, metavar="N", help="the characters printed (`[read] budget` where not given, 14000 where that is unset); the records cut are counted in the closing line")
+    p.add_argument("--budget", type=int, metavar="N", help="the characters printed, the nearest records first (`[read] budget` where not given, 14000 where that is unset); the records cut are counted in the closing line")
+    p = sp.add_parser("balance", help="what may be out of balance in the records, read-only: statements over the read budget, long histories, cards returned most, records named most, the goals' regions, loose records, tags and what a session reads whole")
+    p.add_argument("--top", type=int, metavar="N", help=f"the lines a heading prints ({BALANCE_TOP} where not given)")
     p = sp.add_parser("parts", help="the parts of the documents compiled from the records, by the labels naming their records, and those that must carry one and do not")
     p.add_argument("paths", nargs="*", metavar="PATH", help="the documents to read, each one of [documents] globs' files; all of them where none is given")
     p.add_argument("--missing", action="store_true", help="only the parts that must name a finding and carry no label")
@@ -14551,6 +14927,7 @@ def build_parser():
     return ap
 
 
+TAG_WRITERS = ("idea", "question", "task", "finding", "goal", "direction", "tag", "split")  # the commands that write a tag the person chose: a mint's --tag, `tag ID +T`, a split part's "tags"
 TRANSITIONS = {"idea": cmd_idea, "question": cmd_question, "task": cmd_task, "finding": cmd_finding, "goal": cmd_goal,
                "direction": cmd_direction, "draw": cmd_draw, "return": cmd_return, "pass": cmd_pass, "make": cmd_make, "abort": cmd_abort,
                "answer": cmd_answer, "impossible": cmd_impossible, "wrong": cmd_wrong, "reopen": cmd_reopen,
@@ -15170,6 +15547,8 @@ def _dispatch(cfg, a, today, as_json, quiet):
             _CLEARED.clear()
             _ORPHANED.clear()
             before = {i: json.dumps([r.fm.get(k) for k in NOTICED], sort_keys=True, default=str) for i, r in recs.items()}
+            tags_before = {i: [str(t) for t in r["tags"] or []] for i, r in recs.items()} if a.cmd in TAG_WRITERS else {}
+            held_before = {t for i, ts in tags_before.items() if recs[i]["state"] != "removed" for t in ts}
             try:
                 created, changed = TRANSITIONS[a.cmd](cfg, recs, a, today)
             except BaseException:
@@ -15272,18 +15651,40 @@ def _dispatch(cfg, a, today, as_json, quiet):
             for n in out.get("notes") or []:
                 emit(f"note: {n['ref']} references {n['question']} ({n['title']}), which this finding does not: "
                      f"flow ref {created[0].id} +{n['question']} if it bears on it")
+            if a.cmd in TAG_WRITERS:  # a tag the command wrote that no record held before: said, never refused
+                held_now = Counter(str(x) for r in recs.values() if r["state"] != "removed" for x in r["tags"] or [])  # a tag two parts of a split carry is shared, not new
+                out["new_tags"] = list(dict.fromkeys(t for r in created + changed for t in (str(x) for x in r["tags"] or [])
+                                                     if t not in tags_before.get(r.id, ()) and t not in held_before and held_now[t] == 1))
+                for t in out["new_tags"]:
+                    emit(f"tag {t} is new: no other record holds it (`flow tags --counts` lists the tags in use)")
         elif a.cmd == "find":
             hits = cmd_find(cfg, recs, a, today)
+            ranked = rank_words(cfg, hits, a.words) if a.words is not None else None  # [(record, match)], the best first
+            if ranked is not None:
+                ranked = ranked[:FIND_TOP if a.top is None else a.top], ranked
+                hits, match = [r for r, _ in ranked[0]], dict((r.id, m) for r, m in ranked[0])
             out["records"] = [summary_of(cfg, r, recs, today) for r in hits]
             sigs = signals_of(cfg, recs, hits) if a.signals else {}
             for rec, r in zip(out["records"], hits):
                 rec.update(sigs.get(r.id, {}))
-                emit(f"{r.id} | {row_state(cfg, recs, r, today)} | {r['title']}")
+                m = match[r.id] if ranked is not None else None
+                if m:
+                    rec["match"] = {k: m[k] for k in ("in", "words", "line")}
+                emit(f"{r.id} | {row_state(cfg, recs, r, today)} | {r['title']}"
+                     + (f" — in: {m['words']} of {m['of']} words" if m and m["in"] == "some" else f" — in: {m['in']}" if m else ""))
+                if m and m["text"]:
+                    emit(f"  {rel(cfg, r.path)}:{m['line']}: {m['text']}")
                 if a.exception:
                     emit(f"  exception: {r['exception']}")
                 for ln in signal_lines(sigs[r.id]) if a.signals else []:
                     emit(ln)
-            emit(f"{len(hits)} record(s)")
+            if ranked is not None:
+                counts = Counter(m["in"] for _, m in ranked[1])
+                out["found"] = {"records": len(ranked[1]), **{k: counts[k] for k in ("title", "summary", "body", "some")}, "left_out": len(ranked[1]) - len(hits)}
+                emit(f"{len(ranked[1])} record(s) hold the words: {counts['title']} in the title, {counts['summary']} in the summary, "
+                     f"{counts['body']} in the body, {counts['some']} hold some" + (f"; the first {len(hits)} shown: --top {len(ranked[1])}" if out["found"]["left_out"] else ""))
+            else:
+                emit(f"{len(hits)} record(s)")
         elif a.cmd == "table":
             if a.top < 1:
                 raise Refused(f"--top {a.top}: the number of cards a deck shows, 1 or more")
@@ -15446,6 +15847,10 @@ def _dispatch(cfg, a, today, as_json, quiet):
             tags, untagged = cmd_tags(cfg, recs, a, today)
             out["tags"], out["untagged"] = tags, untagged
             out["lines"] = [f"{t} ({len(ids)}): {', '.join(ids)}" for t, ids in tags.items()] + [f"(none) ({len(untagged)}): {', '.join(untagged) or '-'}"]
+            if a.counts:  # one line a tag, the most held first, and what the vocabulary comes to
+                held = sorted(tags.items(), key=lambda x: (-len(x[1]), x[0]))
+                out["held_by_one"] = sum(len(ids) == 1 for _, ids in held)
+                out["lines"] = [f"{t} ({len(ids)})" for t, ids in held] + [f"{len(held)} tag(s), {out['held_by_one']} held by one record; {len(untagged)} record(s) untagged"]
             for ln in out["lines"]:
                 emit(ln)
         elif a.cmd == "report":
@@ -15471,6 +15876,12 @@ def _dispatch(cfg, a, today, as_json, quiet):
             out.update(keys)
             if not quiet and not as_json:
                 print("\n".join(lines))  # the blank lines between the sections are printed, which `emit` leaves out
+        elif a.cmd == "balance":
+            sections, keys = cmd_balance(cfg, recs, a)
+            out.update(keys)
+            out["text"] = "\n".join(balance_text(sections, markdown=True)) + "\n"  # the dashboard's page: each line a list item
+            if not quiet and not as_json:
+                print("\n".join(balance_text(sections)))
         elif a.cmd == "parts":
             lines, keys, failed = cmd_parts(cfg, recs, a)
             out.update(keys)

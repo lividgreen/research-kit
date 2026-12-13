@@ -29,3 +29,28 @@ A question and a task are blocked on their parts and leave the hand; a part draw
 When the parts are closed the card is closed by its own act: a question is answered by the finding that settles it, a composite of the parts' answers where they are several (`flow finding … --compose … --answers Q`), and a task is made with a resolution that names what the parts did.
 An idea is consumed (`flow consume`) once nothing of it is left outside its parts.
 The log entry names the split card and its parts, and `flow touched` lists the records whose links moved.
+
+## The signals
+
+`flow balance` reads the records and prints what may be out of balance, five lines a heading unless `--top N` asks for more; nothing it prints is refused or failed, and each line is a card or a count to look at.
+A card whose statement is over the budget is read whole (`flow show ID --all`): where it holds two things it is split, and where it is one thing its statement is restated shorter, what it argued at length staying in the history.
+A card with a long history has a statement that may no longer say where it stands: it is read with its newest notes and restated (`flow restate`), and a note that holds a result no finding states becomes a finding.
+A card returned most is one that no session finishes: its remaining step is named, and what is too big for one session becomes parts.
+A card named most is the entry to a region: where its referrers are about different things, it is split and each link goes to its part.
+A goal or a direction that many questions serve is the person's to divide; one that no question serves is said to the person and never dropped unasked.
+A loose question is given what it serves (`flow serves`) where it serves something, and is left where it stands alone, since a record needs nothing above it.
+A tag one record holds lists nothing: it is replaced by the tag the others use or taken off.
+The files read whole are each session's first cost: an instructions file that has grown is the person's to cut, by what the project's setup wrote into it and what gathered since.
+
+## Re-balancing a project
+
+It is done on the person's word, or proposed by `whatsnext` where the signals name a card of the hand or of the top of the ranked list.
+
+1. `flow balance`, and `flow balance --json` where the loose records are wanted by id.
+2. Each card named is read and judged by "When a card is split"; a card left as it is costs one clause in the log entry, so the next reading does not judge it again.
+3. A restate for a card that is one thing, and a plan for a card that is two, `flow split ID --plan FILE`, filled and read through.
+4. The person sees the plans where "The plan" says so.
+5. `flow split ID --from FILE` for each, then `flow check`.
+6. `flow balance` again, and the log entry: what was split, into what, what was restated, and what was left with its reason.
+
+No command re-balances a project in one step.

@@ -36,6 +36,7 @@ It works no card: a card is read to be ranked, and what an idea holds, a goal, a
    Never glob or read a record directory.
    Where the planning needs something found out that the records do not hold, the question is minted first, before the act that finds it out, and then goes the usual way, drawn and answered by a finding with its evidence, as the `method` skill's part "Evidence" says: a probe of the machine comes after the question "what are the parameters of this computer?", and its figures are the finding's, never prose in the body of a goal or another record.
    Before ranking a record, open what it points at — the document section, the module, the artifact — since records age.
+   The balance is read with the inventory, `flow balance`: a card it lists is read and, where it holds two things, its split is proposed among the session's proposals, by the `flow` skill's "When a card is split", a card that is one thing with a stale statement is restated when it is next held, and a ranking splits nothing.
    A block is calculated, so one on a record that has settled holds no more and needs no hand; a block on words is unblocked by hand once the words no longer hold (`flow unblock ID --on "…" --note "…"`).
 4. **Rank.**
    The cards of the three kinds, an idea beside a question and a task, stand in one list for the whole project, across the decks, the person's cards among them.

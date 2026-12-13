@@ -178,11 +178,11 @@ A card is in a deck and in at most one hand: `owner` is its deck, a name of `[ha
 `abort` takes a started task, held or not, and `remove` refuses a started task and names `abort`; every closing clears `owner` and `drawn` and keeps `started`, and `reopen` brings a card back into the common deck.
 A question's closing is its own act, refused for no task that references it; `answer`, `impossible` and `--answers` take a standing finding and an open question, and a closed question is reopened first with `flow reopen`, which a question or an idea tagged `do-not-reopen` refuses.
 An idea's closing is its own act too, never a mint's: a card minted from an idea names it with `--ref IDEA`, which lists the card in the idea's `consumed_by` at once, and `flow consume IDEA` closes the idea once it is fully processed, refused where `consumed_by` is empty, since an idea that produced nothing is removed with a reason.
-Views: `flow state` (the cold-start bundle, opening with the project's parameters, with the open goals and directions), `flow table` (the hands, the goals and the directions, the decks and the two piles as they lie, below), `flow find` (`--type`, `--state`, `--value` (a card's value, `none` the cards not judged), `--form` (repeatable: a finding carrying every form given; `--only`: those carrying no other), `--tag`, `--owner`, `--deck` (an owner's cards in no hand, `--deck common` the common deck's), `--pile` (`discard` or `graveyard`), `--refers`, `--deep`, `--depth`, `--ready` (the cards a refill may draw now), `--parked`, `--blocked`, `--held` (each reading the three kinds of card), `--ranked`, `--id`, `--grep`, `--signals` and `--by-value` (with `--type finding`, below); `--refers ID|PATH` lists the records naming a record or a repository path by any link, an evidence item, a `source` that is a path of the tree or a body link, `--deep` the records naming those and so on with no bound, `--depth N` those within N steps (1 is plain `--refers`), `--blocked` the records whose block holds today, and a removed record is left out unless `--state removed`, `--pile graveyard` or `--id` asks for it; `--state ready` and `--state active` are refused, a task's state being `open`, and each row prints a card's standing or a closed card's pile), `flow show ID` (a card's standing and place or a closed card's pile, its links and back-references by field), `flow about ID…` (what the records hold on a subject, below), `flow graph --from ID` (the neighbourhood of ID: the records within `--depth N` links of it, either direction, 2 where not given, and the edges among them, `--depth 0` the whole connected part, the last line saying how many records the bound left out; each link an edge labelled by its field), `flow directions` (the open directions as the owner's list), `flow tags` (every tag with its records, then the untagged; `--type`), `flow artifacts` (every repository path the records refer to, with the records naming each and whether it is in the tree), `flow forms` (the evidence forms with the findings carrying each, below), `flow parts` (the parts of the documents that name a record by a label, below), `flow index`, `flow check`, and `flow doctor`, which names every record and binding written in an older model's words.
+Views: `flow state` (the cold-start bundle, opening with the project's parameters, with the open goals and directions), `flow table` (the hands, the goals and the directions, the decks and the two piles as they lie, below), `flow find` (`--type`, `--state`, `--value` (a card's value, `none` the cards not judged), `--form` (repeatable: a finding carrying every form given; `--only`: those carrying no other), `--tag`, `--owner`, `--deck` (an owner's cards in no hand, `--deck common` the common deck's), `--pile` (`discard` or `graveyard`), `--refers`, `--deep`, `--depth`, `--ready` (the cards a refill may draw now), `--parked`, `--blocked`, `--held` (each reading the three kinds of card), `--ranked`, `--id`, `--grep`, `--words` (with `--top`, below), `--signals` and `--by-value` (with `--type finding`, below); `--refers ID|PATH` lists the records naming a record or a repository path by any link, an evidence item, a `source` that is a path of the tree or a body link, `--deep` the records naming those and so on with no bound, `--depth N` those within N steps (1 is plain `--refers`), `--blocked` the records whose block holds today, and a removed record is left out unless `--state removed`, `--pile graveyard` or `--id` asks for it; `--state ready` and `--state active` are refused, a task's state being `open`, and each row prints a card's standing or a closed card's pile), `flow show ID` (a card's standing and place or a closed card's pile, its links and back-references by field), `flow about ID…` (what the records hold on a subject, below), `flow graph --from ID` (the neighbourhood of ID: the records within `--depth N` links of it, either direction, 2 where not given, and the edges among them, `--depth 0` the whole connected part, the last line saying how many records the bound left out; each link an edge labelled by its field), `flow directions` (the open directions as the owner's list), `flow tags` (every tag with its records, then the untagged; `--type`; `--counts`, below), `flow balance` (what may be out of balance, below), `flow artifacts` (every repository path the records refer to, with the records naming each and whether it is in the tree), `flow forms` (the evidence forms with the findings carrying each, below), `flow parts` (the parts of the documents that name a record by a label, below), `flow index`, `flow check`, and `flow doctor`, which names every record and binding written in an older model's words.
 `flow about ID…` is the view a session reads before it analyses, reviews or plans on a subject: what the records already hold on it, from the records alone, written to nothing.
 Its arguments are one record id or more, of any kind, `--depth N` (2 where not given), `--budget N` (`[read] budget` where not given, 14000 characters where that is unset, as `flow state`) and `--json`.
 The subject is the given records and every record within N links of one of them, either direction, over `references`, `answered_by`, `serves` and the record ids among `blocked_by`'s items, `consumed_by` left out as the mirror of a reference; a goal or a direction that is reached is listed and not walked through, since everything serves one, and a removed record is left out.
-The text opens `# About ID (title)` and holds these sections, each left out where empty, a record one entry, nearer the given records first and then by id:
+The text opens `# About ID (title)` and holds these sections, each left out where empty, a record one entry, nearer the given records first and then by id; the budget is spent nearest first, so that every record one link away is shown before any two away, within a distance in the order of the sections below and then by id, and what the budget cuts is the farthest records, whatever their section:
 
 - `Hangs from`: the goals, directions and questions, each `ID — state or standing — title`, a question's summary on the next line;
 - `Findings`: the standing findings, each `ID — title — forms: f1, f2` with its summary on the next line;
@@ -193,6 +193,66 @@ The closing lines count the records within the depth, say how many the budget le
 An unknown id is refused, naming it.
 `--json` carries `about`, `depth`, `hangs_from`, `findings`, `closed_tasks`, `open_cards` and `left_out`, each record `{"id", "type", "state", "title", "summary", "distance"}` with `forms` for a finding, `standing` for an open card and `closed` and `resolution` for a done task.
 A session that analyses, reviews or plans collects what the records hold on its subject with it, on the subject's question, task or finding, and its report opens with what it found; "not measured", "not ruled", "never decided" and "no record tracks it" are written only after a search, and the sentence names the search (`flow about …`, `flow find --grep …`).
+`flow find --words "W W …"` ranks the records that hold the words, which are split on spaces and matched without case as parts of words, and it goes with every other filter of `flow find` and hides a removed record as `flow find` does.
+A record's class is the narrowest place that holds every word: `title`; else `summary`, the title, the summary and the tags together; else `body`, the whole file; else `some`, where it holds one word or more and not all.
+The order is the class, then the live records (open, standing) before the closed ones, then the number of the words the title holds, then the newest first.
+Each row is `flow find`'s with a dash and `in: title`, `in: summary`, `in: body` or `in: K of M words` after it, and a `body` row has a second line, indented by two spaces, `PATH:LINE: the first body line that holds a word`, cut at 200 characters; the first twenty are printed, `--top N` another number.
+The closing line is ``N record(s) hold the words: A in the title, B in the summary, C in the body, D hold some; the first 20 shown: --top N``, the last clause only where rows were left out.
+Under `--json` each record carries `"match": {"in": "title", "words": 3, "line": null}`, `line` being the body line's number for a `body` row, and `found` counts the records by class and those left out.
+`--grep` stays a regular expression over the record's file, its matches in id order with no rank, and `--by-value` with `--words` is refused, each being an order.
+`flow tags --counts` prints one line a tag, `tag (N)`, the most held first and then by name, then ``N tag(s), M held by one record; K record(s) untagged``, and under `--json` `held_by_one` beside the records of each tag.
+A tag is a word several records share; a mint's `--tag T` and `flow tag ID +T` (and a part of `flow split` whose row carries a tag) that write a tag no other record holds print after their lines ``tag T is new: no other record holds it (`flow tags --counts` lists the tags in use)``, and under `--json` the key `new_tags`; nothing is refused, and `flow set` writes no tag.
+A tag that two parts of one split carry is shared and is said of neither.
+`flow balance [--top N]` reads the records and writes nothing, and prints what may be out of balance under these headings, `none` standing under a heading with no line, five lines a heading unless `--top N` asks for more, and after them `and N more: --top M`:
+
+```text
+# Balance
+
+read budget: 14000 characters
+
+## Statement over the budget
+question-0001 — statement 18420 characters — Title
+
+## Long history
+question-0002 — statement 3150 characters, history 41200 characters in 31 dated note(s), the newest of 2026-03-02 — Title
+
+## Returned most
+question-0003 — returned 6 time(s), started 2026-02-02, 19 dated note(s) — Title
+
+## Named most
+question-0004 — named by 31 record(s): 26 finding(s), 5 task(s) — Title
+
+## Goals and directions
+goal-0001 — 9 question(s) serve it, 4 open; 61 finding(s) within two links — Title
+direction-0001 — no question serves it — Title
+
+## Loose
+8 open question(s) serve no goal and no direction
+17 standing finding(s) lie more than two links from every question
+3 record(s) name no record and are named by none
+
+## Tags
+24 tag(s), 11 held by one record: flow tags --counts
+
+## Read whole
+records/INDEX.md — 9120 characters
+the log's top entry — 2400 characters
+CLAUDE.md — 7600 characters, loaded by every session before its first command
+
+These are signals and no rules: nothing here is refused or failed.
+```
+
+- `Statement over the budget`: the open cards and the standing findings whose statement, the text before the first dated note, is longer than `[read] budget`, the longest first;
+- `Long history`: the open cards and the standing findings whose statement fits and whose file does not, the longest history first, with the dated notes counted and the day of the newest;
+- `Returned most`: the open cards whose body holds two dated notes that open with `returned:` or more, most first;
+- `Named most`: the records, goals and directions left out, that more than twenty other records name by a link of those `flow about` follows (the number at which `flow show` stops listing back-references one by one), most first, the count broken down by the naming records' kinds;
+- `Goals and directions`: every open one, goals first and then by id; the questions counted are those that serve it, the open ones among them, and the findings the standing ones within two links of such a question, by the links `flow about` follows and no goal or direction walked through;
+- `Loose`: three counts, the open questions whose `serves` is empty, the standing findings farther than two links from every question, and the records that name no record and are named by none, by the links `flow about` follows; under `--json` the ids, keys `loose_questions`, `far_findings` and `unlinked`;
+- `Tags`: how many tags are in use and how many one record holds, `none` where no record carries one;
+- `Read whole`: the index, the log's top entry and each file of `CLAUDE.md`, `.claude/CLAUDE.md`, `AGENTS.md`, `GEMINI.md` and the Copilot instructions file in the `.github` directory that the project's root holds, the characters of each; `--top` does not cut it.
+
+Under `--json` the keys are `budget`, `top`, `more`, `statement_over`, `long_history`, `returned_most`, `named_most`, `goals`, `loose_questions`, `far_findings`, `unlinked`, `tags`, `read_whole` and `text`, which is the print as Markdown, what the dashboard's `/flow/balance` page shows.
+A line is a card or a count to look at and nothing is refused or failed by it; the `flow` skill's `references/balance.md` says what a session does with each.
 `flow table [--top N]` prints the table as it lies, one heading a zone and one line a card, and under `--json` the key `zones`.
 A *zone* is a place cards lie in: one hand for each owner of `[hand]`, every owner but `agent` first in the file's order and then `agent`, the board's two zones, the goals and the directions, one deck for each owner in the same order, the common deck, the discard pile and the graveyard, in that order; each is `{"kind", "owner", "title", "count", "note", "room", "find", "cards"}`.
 `kind` is `hand`, `board`, `deck` or `pile`, `owner` the owner's name (`null` for a board zone, the common deck and a pile), `title` is `agent's hand`, `the goals`, `the directions`, `agent's deck`, `the common deck`, `the discard pile` or `the graveyard`, and `count` is every card of the zone.
