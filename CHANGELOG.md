@@ -28,6 +28,13 @@ The `research` plugin:
 - `[read] budget` in `flow.toml`, a whole number of characters of 2000 or more (14000 where the key is absent, which `flow init` now writes with its comment), is the bound that `flow state`, `flow show` and `flow about` keep to, their `--budget` defaulting to it; `flow doctor` notes the key where a `flow.toml` lacks it.
 - `flow show ID` keeps to the budget: where the whole print is over it, the path, the front matter and the statement are kept, one line (`[N earlier note(s), DAY to DAY, not shown: flow show ID --all]`) stands for the dated notes left out, the newest notes that fit follow, the newest one always, and then the standing and the links, the back-references as one line a field where they are over twenty; a statement over the budget alone is cut at a line's end, saying how many characters it goes on.
   `--all` prints the whole file as before, `--budget N` takes another bound, and `--json` is whole.
+- `flow about` spends its budget nearest first: every record one link away is shown before any two away, within a distance in the order of its sections and then by id, so the budget cuts the farthest records and no longer the last section; the print keeps its sections and its closing lines.
+- `flow find --words "W W …"` ranks the records that hold the words, split on spaces and matched without case as parts of words, by the narrowest place that holds all of them (`title`, `summary` with the title and the tags, `body`, else `some`), the live records before the closed in a class, then by the words the title holds and the newest; each row ends `— in: title`, `summary`, `body` or `K of M words`, a `body` row has a line of the file that holds a word, and a closing line counts the classes.
+  It prints the first twenty, `--top N` another number, goes with every other filter of `flow find` and is refused with `--by-value`; under `--json` each record carries `match` (`in`, `words`, `line`) and `found` the counts; `--grep` is as it was.
+- `flow tags --counts` prints one line a tag, `tag (N)`, the most held first, then how many tags are in use, how many one record holds and how many records are untagged.
+  A mint's `--tag T`, `flow tag ID +T` and a part of `flow split` that write a tag no other record holds print after their lines ``tag T is new: no other record holds it (`flow tags --counts` lists the tags in use)``, nothing refused, and under `--json` the key `new_tags`.
+- `flow balance [--top N]` reads the records and writes nothing: under headings of its own, the open cards and the standing findings whose statement is over `[read] budget`, those whose history is long, the cards returned most, the records named most, each open goal and direction with the questions that serve it and the findings within two links, three counts of loose records (ids under `--json`), the tags and the files a session reads whole; it is a list of signals and refuses nothing.
+  `flow pages` gives the dashboard a page for it, `/flow/balance`; the `flow` skill's `references/balance.md` gains "The signals" and "Re-balancing a project", and `whatsnext` reads the balance with its inventory.
 
 The documentation:
 
@@ -36,6 +43,7 @@ The documentation:
 The repository:
 
 - `tests/run.py` reads each skill's `SKILL.md` and every file under its `references/` together for the subcommands and flags a skill names, and checks for every skill with a `references/` directory that each file in it is named in its `SKILL.md`, as it did for the `flow` skill alone.
+- `tests/run.py` holds `INSTRUCTION_FILES`, the five instruction-file names `flow balance` reads, equal in `flow.py` and `setup.py`.
 
 ## v0.16.2 — 2026-12-13
 

@@ -1,6 +1,6 @@
 # The dashboard
 
-The dashboard serves the records and the cards as a read-only card table on localhost: the table of hands, goals, directions and decks, the lists of cards, each record with its links and back-references, the directions, the artifacts, the tags and the validator's verdict; each work of the library with its notes, extracts and citing sites, the candidates and the watches and the check.
+The dashboard serves the records and the cards as a read-only card table on localhost: the table of hands, goals, directions and decks, the lists of cards, each record with its links and back-references, the directions, the artifacts, the tags, the balance and the validator's verdict; each work of the library with its notes, extracts and citing sites, the candidates and the watches and the check.
 The tool is `scripts/dashboard.py` of the [`dashboard`](../../plugins/research/skills/dashboard/SKILL.md) skill (`/research:dashboard` in Claude Code), one Python 3.11 file on the standard library; the `markdown` package renders bodies where it is installed, paragraphs otherwise.
 This page is the tool: its commands, its pages, what it mounts, how a component is written, and its words.
 
@@ -47,6 +47,8 @@ The flow names the table, `/flow`, and the library none.
 ![The table of a project on its first day: the person's hand holds a task, the agent's hand two questions with two free places, and below them the open goal and the open direction](../assets/screenshots/dashboard-table.webp)
 
 Findings are in no hand and no deck and are reached from the navigation, as cards, listed in the order of their value (`flow find --type finding --by-value`), and so are the goals and the directions that are no longer open.
+
+**The balance** is the flow's page `/flow/balance`, the `markdown` view of `flow balance`'s text: each heading of the command's print with its lines as a list, the ids linked to their records.
 
 **A list** lays the same cards for the flow's `list` route, for the open directions and for the library, under the filter form the route names: a filter with a fixed set of values is a select, any other a text input, and a flag a checkbox.
 A component that has not told the dashboard how to lay its records on a card keeps its table of rows.

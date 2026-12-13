@@ -82,6 +82,8 @@ def main():
 
     ma, mb = source_of(SCRIPTS["flow"], ("_MDLINT_ROOT_CONFIGS",)), source_of(SCRIPTS["setup"], ("_MDLINT_ROOT_CONFIGS",))
     check("_MDLINT_ROOT_CONFIGS identical in flow.py and setup.py", "_MDLINT_ROOT_CONFIGS" in ma and ma == mb)
+    ia, ib = source_of(SCRIPTS["flow"], ("INSTRUCTION_FILES",)), source_of(SCRIPTS["setup"], ("INSTRUCTION_FILES",))
+    check("INSTRUCTION_FILES identical in flow.py and setup.py", "INSTRUCTION_FILES" in ia and ia == ib)
 
     print("the flow and the formal plugin's resolver, the two sides of one protocol")
     versions = {n: re.search(r"^RESOLVER_PROTOCOL = (\d+)$", SCRIPTS[n].read_text(encoding="utf-8"), re.M) for n in ("flow", "formal")}
