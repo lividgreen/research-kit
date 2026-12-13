@@ -29,7 +29,7 @@ Say the setup, the first thing in the session:
 /research:research-init
 ```
 
-The agent probes the project and the machine and says in one message what exists, what it will write and what is missing, with the command for each.
+The agent probes the project and the machine and says in one message what exists, what it will write and what is missing, with the line for each.
 Then it asks with its question tool, each question with its options and a recommended one first.
 The first is the idea of the project, asked alone, since the others are put against it: where the folder's name says what the project is, the agent proposes the idea in a sentence for you to take or reword, and where it does not, it asks for it in your own words, or you decline and the setup goes on.
 An idea can be this plain:

@@ -103,15 +103,24 @@ class Component:
 
     def ask(self, *args):
         """One question, answered as JSON; a command that does not answer is an error dict."""
+        what = f"{' '.join(self.command)} {' '.join(args)}"
         try:
             r = subprocess.run(self.command + ["--json"] + list(args), capture_output=True, text=True,
                                cwd=self.root, timeout=TIMEOUT)
-            ans = json.loads(r.stdout)
-            if not isinstance(ans, dict):
-                raise ValueError("not an object")
+        except (OSError, subprocess.TimeoutExpired) as e:
+            return {"ok": False, "problems": [{"msg": f"{what}: {e}"}]}
+        try:
+            ans = json.loads(r.stdout)  # parsed first: a component may answer an object and exit non-zero, as `flow check` does
+        except ValueError:
+            ans = None
+        if isinstance(ans, dict):
             return ans
-        except (OSError, ValueError, subprocess.TimeoutExpired) as e:
-            return {"ok": False, "problems": [{"msg": f"{' '.join(self.command)} {' '.join(args)}: {e}"}]}
+        if r.returncode == 0:
+            why = "printed no JSON object"
+        else:
+            lines = r.stderr.strip().splitlines()
+            why = f"exited {r.returncode}" + (f": {lines[-1].strip()}" if lines else "")
+        return {"ok": False, "problems": [{"msg": f"{what}: {why}"}]}
 
     def load(self):
         ans = self.ask("pages")
@@ -508,8 +517,9 @@ body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.45 system-ui,-app
 a{color:var(--acc)}a:focus-visible{outline:2px solid currentColor;outline-offset:2px}
 header{background:var(--bar);border-bottom:1px solid var(--line)}
 header .in{max-width:1500px;margin:0 auto;padding:14px 32px;display:flex;flex-wrap:wrap;align-items:baseline;gap:8px 22px}
-header a{color:var(--fg)}header a[aria-current]{font-weight:700}
+header a{color:var(--fg)}header a[aria-current="page"]{font-weight:700}
 header .ws{display:flex;flex-wrap:wrap;gap:4px 14px}
+header .ws a{color:var(--mut)}header .ws a[aria-current]{color:var(--fg)}
 header .brand{font:700 18px var(--serif);text-decoration:none}
 header .sep{color:var(--mut)}
 main{max-width:1500px;margin:0 auto;padding:28px 32px 48px}
@@ -784,7 +794,7 @@ def card_html(spec, rec, faces=None):
     waiting = any(w in WAITING for w in (c["standing"] or "").split(", "))
     cls = " ".join(["cd", face["cls"] if face else "k-x", c["frame"]] + (["wt"] if waiting else []))
     pip = f'<span class="pip" title="its place on the ranked list">{esc(c["rank"])}</span>' if c["rank"] is not None else ""
-    band = f'<span class="band">{pip}{face["sign"] if face else ""}<span class="cid">{esc(c["id"])}</span></span>'
+    band = f'<span class="band">{pip}{face["sign"] if face else ""}<span class="cid" title="{esc(c["id"])}">{esc(c["id"])}</span></span>'
     plate = f'<span class="plate"><span class="ttl">{esc(c["title"])}</span></span>'
     typeline = f'<span class="tl"><b>{esc(c["word"])}</b><i>{esc(c["tags"])}</i></span>'
     summary = (f'<span class="sum">{esc(c["summary"])}</span>' if c["summary"] else
@@ -1386,7 +1396,7 @@ KIT_HTML = {
         '<path d="M8 1.5a4.5 4.5 0 0 0-2.5 8.2V11h5V9.7A4.5 4.5 0 0 0 8 1.5z"/>'
         '<path d="M6 12.8h4M6.8 14.5h2.4"/>'
         '</svg>'
-        '<span class="cid">idea-0001</span>'
+        '<span class="cid" title="idea-0001">idea-0001</span>'
         '</span>'
         '<span class="plate">'
         '<span class="ttl">A idea &lt;x&gt;</span>'
@@ -1426,7 +1436,7 @@ KIT_HTML = {
         '<circle cx="8" cy="8" r="6.3"/>'
         '<path d="M6.2 6.3a1.9 1.9 0 1 1 2.8 1.7c-.6.3-1 .8-1 1.4M8 11.6v.1"/>'
         '</svg>'
-        '<span class="cid">question-0001</span>'
+        '<span class="cid" title="question-0001">question-0001</span>'
         '</span>'
         '<span class="plate">'
         '<span class="ttl">A question &lt;x&gt;</span>'
@@ -1472,7 +1482,7 @@ KIT_HTML = {
         '<rect x="2.5" y="2.5" width="11" height="11" rx="2"/>'
         '<path d="M5.2 8.3l2 2 3.6-4.3"/>'
         '</svg>'
-        '<span class="cid">task-0001</span>'
+        '<span class="cid" title="task-0001">task-0001</span>'
         '</span>'
         '<span class="plate">'
         '<span class="ttl">A task &lt;x&gt;</span>'
@@ -1518,7 +1528,7 @@ KIT_HTML = {
         '<path d="M8 1.8l5.4 6.2L8 14.2 2.6 8z"/>'
         '<path d="M5.6 8L8 10.6 10.4 8"/>'
         '</svg>'
-        '<span class="cid">finding-0001</span>'
+        '<span class="cid" title="finding-0001">finding-0001</span>'
         '</span>'
         '<span class="plate">'
         '<span class="ttl">A finding &lt;x&gt;</span>'
@@ -1557,7 +1567,7 @@ KIT_HTML = {
         '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="#ffffff" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">'
         '<path d="M4 14.5V2M4 2.5h7.5l-1.8 3 1.8 3H4"/>'
         '</svg>'
-        '<span class="cid">goal-0001</span>'
+        '<span class="cid" title="goal-0001">goal-0001</span>'
         '</span>'
         '<span class="plate">'
         '<span class="ttl">A goal &lt;x&gt;</span>'
@@ -1589,7 +1599,7 @@ KIT_HTML = {
         '<circle cx="8" cy="8" r="6.3"/>'
         '<path d="M10.6 5.4L9 9 5.4 10.6 7 7z"/>'
         '</svg>'
-        '<span class="cid">direction-0001</span>'
+        '<span class="cid" title="direction-0001">direction-0001</span>'
         '</span>'
         '<span class="plate">'
         '<span class="ttl">A direction &lt;x&gt;</span>'
@@ -1620,7 +1630,7 @@ KIT_HTML = {
         '<path d="M3 2.5h8.5A1.5 1.5 0 0 1 13 4v9.5H4.5A1.5 1.5 0 0 1 3 12z"/>'
         '<path d="M3 12a1.5 1.5 0 0 1 1.5-1.5H13"/>'
         '</svg>'
-        '<span class="cid">acme2021</span>'
+        '<span class="cid" title="acme2021">acme2021</span>'
         '</span>'
         '<span class="plate">'
         '<span class="ttl">A work</span>'
@@ -1852,6 +1862,16 @@ def selftest():
         expect("a component that does not answer is held, the others mounted, and the dashboard's page names it",
                [c.name for c in mounted] == ["fine"] and len(lost) == 1 and "`pages` did not answer a manifest" in lost[0]
                and "silent" in respond(Site(mounted, lost), "/components")[1])
+        def said(code):
+            return Component("c", [sys.executable, "-c", code], root).ask("pages")
+        broke = said("import sys; sys.stderr.write('noise\\nit broke\\n'); sys.exit(3)")["problems"][0]["msg"]
+        bare_exit = said("import sys; sys.exit(3)")["problems"][0]["msg"]
+        silent_ok = said("print('no json here')")["problems"][0]["msg"]
+        answered = said("import sys; print('{\"ok\": false, \"n\": 1}'); sys.exit(1)")
+        expect("a component that exits non-zero is named by its exit code and the last line of its standard error, and one that prints no object by that",
+               broke.endswith(" pages: exited 3: it broke") and bare_exit.endswith(" pages: exited 3") and silent_ok.endswith(" pages: printed no JSON object")
+               and "Expecting" not in broke + bare_exit + silent_ok)
+        expect("a command that prints a JSON object and exits 1 is taken as its answer", answered == {"ok": False, "n": 1})
         code, h = get("/stub/table")
         names = [esc(n) for n in ("Ann's hand", "Bot's hand", "The goals", "The directions", "Ann's deck", "Bot's deck", "The common deck", "Piles")]
         expect("table view: the zones in the answer's order, each heading in the serif face with its first letter raised",
@@ -2039,6 +2059,11 @@ def selftest():
                and sheet["body"].get("background") == "var(--bg)" and sheet["body"].get("color") == "var(--fg)" and "system-ui" in sheet["body"].get("font", ""))
         expect("the look, the page: up to 1500px wide, the header's row and the main alike",
                sheet["main"].get("max-width") == "1500px" and sheet["header .in"].get("max-width") == "1500px")
+        expect("the look, the header: the page alone is bold, the other workspaces muted and the current one in the text colour; a card's id carries itself as its title",
+               css_of(rules, 'header a[aria-current="page"]').get("font-weight") == "700" and not css_of(rules, "header a[aria-current]")
+               and css_of(rules, "header .ws a").get("color") == "var(--mut)" and css_of(rules, "header .ws a[aria-current]").get("color") == "var(--fg)"
+               and '<span class="cid" title="item-001">item-001</span>' in chunk(h, "item-001")
+               and card_html({"id": "id", "title": "title"}, {"id": 'formal:A&B#C"', "title": "t"}).count('title="formal:A&amp;B#C&quot;">formal:A&amp;B#C&quot;</span>') == 1)
         expect("the look, the paper: `#f8f5ee`, a waiting card's `#e0ddd3`, hairlines `#cfcabd`, text `#1d1c1a`, labels `#5a564d`, the same in both settings",
                (lt.get("--paper"), lt.get("--wait"), lt.get("--hair"), lt.get("--ink"), lt.get("--lab"))
                == ("#f8f5ee", "#e0ddd3", "#cfcabd", "#1d1c1a", "#5a564d") and not {"--paper", "--wait", "--hair", "--ink", "--lab"} & set(dark)
@@ -2149,7 +2174,7 @@ def selftest():
         expect("tables view: one table per run", code == 200 and "<th>a</th>" in h and "<td>x</td>" in h)
         code, h = get("/stub/check")
         expect("check view: the verdict, problems, warnings and coverage", code == 200 and "1 problem" in h and "V1" in h and "w1" in h and "kinds" in h)
-        expect("the header marks the entry of the page being read", 'aria-current="page">Check</a>' in h and h.count('aria-current="page"') == 1
+        expect("the header marks the entry of the page being read", 'aria-current="page">Check</a>' in h and h.split("<body>", 1)[1].count('aria-current="page"') == 1
                and 'aria-current="page">Open</a>' in get("/stub/list?state=open")[1])
         code, h = respond(site, "/stub/nowhere")
         expect("an unrouted path under a mount is a 404", code == 404)

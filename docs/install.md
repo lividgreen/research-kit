@@ -7,7 +7,7 @@ The agent runs each skill's script from the skill's own directory, so nothing is
 
 ### The `research` plugin
 
-- **Required**: Python 3.11 or later, standard library only, for every script; git for the project; a pre-commit runner, `prek` or `pre-commit`, for the hooks (the setup proposes one where none is on PATH).
+- **Required**: Python 3.11 or later, standard library only, for every script; git for the project; a pre-commit runner, `prek` or `pre-commit`, for the hooks (the setup names both where neither is on PATH).
 - **Recommended**: `markdownlint` (markdownlint-cli) on PATH, in which case a record write that adds a violation is reverted — with the project's configuration where one is bound or kept at the root (a `.markdownlint-cli2.*` file alone is read through `markdownlint-cli2` where that is on PATH, and otherwise the built-in rules lint, with one line saying the file is not read by `markdownlint`), else a built-in one that reads a record's `title:` as the document's title, and not as a heading for the levels and the single top-level heading (MD001 and MD025), so a body may open below `##` or hold a `#` heading (the kit bundles no linter).
 - **Optional**: `pdftotext` (poppler), or any command the project names in `library.toml`, for a kept PDF's text; the `markdown` package for the dashboard's rendered bodies (paragraphs otherwise); SQLite built with FTS5 for stemmed search (whole words otherwise).
 - **Optional environment variables** for the library's online commands: `LIBRARY_MAILTO`, `OPENALEX_API_KEY` and `SEMANTIC_SCHOLAR_API_KEY`; [What goes online](network.md) says where each is sent.
@@ -190,7 +190,7 @@ With a Lean workspace, `/formal:formal-init` follows for the prover side ([The f
     - id: formal-register # with [[register.class]] bound
 ```
 
-pre-commit, or `prek`, installs the kit at the pinned tag in an environment of its own at the first run, so the hooks need no other install; the runner itself comes from `pipx install pre-commit`, `uv tool install prek` or the system's packages, and the setup proposes one where none is on PATH.
+pre-commit, or `prek`, installs the kit at the pinned tag in an environment of its own at the first run, so the hooks need no other install; the runner itself is installed as its own page says, [prek](https://prek.j178.dev/) or [pre-commit](https://pre-commit.com/), and the setup names both where neither is on PATH.
 A hook runner sets aside the unstaged changes to tracked files and leaves untracked files in place, a tree that never existed, so `flow-check` and `library-check` run as `flow check --staged` and `library check --staged`: the same checks on a temporary checkout of the git index, which is what the commit holds, with a path git ignores read from the working tree ([The flow](research/flow.md#flow-check) and [The library](research/library.md#library-check) say how).
 A transition's move that is not staged, or a card minted and ranked first and not yet added, is no part of the commit and fails nothing; the four `formal` hooks read the working tree, where the workspace's build is.
 A project pins the kit by `rev` and moves the `rev` with the plugins ([Following the releases](#following-the-releases)).

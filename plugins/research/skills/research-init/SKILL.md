@@ -68,7 +68,7 @@ The session loads the `flow` skill before step 1, because the skill's hook refus
 1. Probe.
    Run the probe with the project root as the working directory: `python3 ${CLAUDE_PLUGIN_ROOT}/skills/research-init/scripts/setup.py probe` under Claude Code, this skill's own `scripts/setup.py` by its full path under any other agent (`--root DIR` for another project; `--json` for the same as data) and read the whole report: the environment, the project with its pins, the kit's version and layout, the proposals, the upgrade steps, the coverage line.
 2. Plan, in one message, then ask.
-   The plan is prose and carries no question list: what exists and is left alone, what will be written, what is missing with the proposal's command for each, and, in a project set up before, each pending upgrade step with its commands and the releases whose **Upgrading** paragraphs to read first.
+   The plan is prose and carries no question list: what exists and is left alone, what will be written, what is missing with the proposal's line for each, and, in a project set up before, each pending upgrade step with its commands and the releases whose **Upgrading** paragraphs to read first.
    Every choice among options in the setup goes through the agent's question tool where it has one, each question with its options and the recommended one first, and in the turn only where the agent has no such tool.
    Where the probe finds `flow.toml` absent, and so no records, and no documents with a References section, the idea of the project is asked first, before the other questions, which are put against it.
    Where the folder's name and what the probe found say what the project is, propose the idea in one sentence of the agent's own as the question, with the options to take it and to record no idea now; the person's own words are the tool's free-text answer.
@@ -81,7 +81,7 @@ The session loads the `flow` skill before step 1, because the skill's hook refus
    Where the probe's `instructions` item is pending for want of a `### Reviews` part, the project having documents with a References section, what its reviews hold them to (step 5) is a text to correct, not a choice among options: after the call it is put in prose, proposed from the documents, which the agent reads first, with which documents a review may correct in the session and which it reports and asks first about, and the gates an audit runs first, by name, where they are more than the hooks, and the person answers in their own words.
    Install nothing before the answer.
    In a run nobody can answer, write the project files with the defaults and list every proposal as left to the person.
-3. Install what was chosen, with the proposal's command as shown, then run the probe again.
+3. Install what was chosen: a proposal that names a tool gives its own page, and the way to install it is this machine's, picked with the person where more than one is at hand; then run the probe again.
 4. Write the bindings.
    `flow init --log LOG` where `flow.toml` is absent; `library init --scan RECORDS --scan LOG --documents GLOB…` where `library.toml` is absent, RECORDS the records directory `flow init` named, the globs those the probe found with a References section, `--kept` only when ruled.
    Where the probe proposes dropping `-layout` from `library.toml`'s `text_command`, it is listed with the plan and the file is edited by hand on the person's word, never rewritten by the setup.
