@@ -83,14 +83,14 @@ An idea, a question and a task carry a `value`, how much the card is worth to th
 A finding carries a `value` too, optional: one minted without it, or written before the field, has no key and reads as not judged, and nothing rewrites it.
 A goal and a direction carry neither.
 The agent judges the `value` at every mint of a card, and the `size` at a question's and a task's, from the card's title, its summary and the work it opens; it leaves `--value` out only where it cannot judge, and the card is judged later.
-It changes either with `flow set ID value V --note "why"` or `flow set ID size S --note "why"` when the person says so or the work shows the judgment was wrong (a consequence, a discussion, a finding), the note saying what changed it; `none` clears one, and a question's `checked` stays as it was.
+It changes either with `flow set ID value V --note "why"` or `flow set ID size S --note "why"` when the person says so or the work shows the judgment was wrong (a consequence, a discussion, a finding), the note saying what changed it; `none` clears one (a card's `value` is then `null`, a finding's key is removed), and a question's `checked` stays as it was.
 A value is a judgment, never a rank: it moves no card up the ranked list by itself, and a rank is still the agent's order, `whatsnext` reading the value and the size when it sets it.
 `flow find --value V` lists the ideas, questions, tasks and findings of that value, and `flow find --value none` every one not judged, the closed among them, `--state open` with it giving the live cards, which are the cards to judge and list no finding, a finding being `standing`; `--type finding` narrows either to the findings.
 The check fails a value outside `[card] values`, on a finding as on a card, and nothing warns on a record not judged.
 
 ### A finding's value
 
-The agent judges a finding's value at its mint, `flow finding … --value V`, from what the finding gives toward the open goals, and toward the directions after them; it is set later with `flow set F value V --note "why"` (`none` clears it), or in many with `flow set --from FILE`.
+The agent judges a finding's value at its mint, `flow finding … --value V`, from what the finding gives toward the open goals, and toward the directions after them; it is set later with `flow set F value V --note "why"` (`none` clears it, removing the key), or in many with `flow set --from FILE`.
 
 - High: the finding settles or narrows a part of a goal, as the answer to a question that serves one or as a headline result of a document, or much of the later work rests on it.
 - Medium: a step; the answer to a question serving a direction alone; a numbered statement of a document; a result several records rest on.

@@ -1011,7 +1011,8 @@ def forms_step(root):
     """The upgrade step for the evidence forms: pending where a form the flow knows, the shipped ones, each bound under
     `[evidence.resolvers]` and each of `[evidence] forms` (as `known_forms` of flow.py has them), is not in `[evidence] offered` of flow.toml, the forms put to the person, or where the key is absent
     (a project set up before it was written).  The line names the missing forms in two groups, those in `forms`, which the person
-    accepted and `flow doctor --fix` adds, and those in neither list, which are put to the person.  `none` where there is no flow.toml, a first setup, which puts every form."""
+    accepted and `flow doctor --fix` adds, and those in neither list, which are put to the person and recorded by `flow forms --offered`
+    (by hand where the doctor cannot write the key).  `none` where there is no flow.toml, a first setup, which puts every form."""
     step = lambda state, detail, commands=(): {"item": "forms", "state": state, "detail": detail, "commands": list(commands)}
     try:
         flow_toml = (Path(root) / "flow.toml").read_text(encoding="utf-8")
@@ -1050,8 +1051,9 @@ def forms_step(root):
         commands.append(f"add {', '.join(accepted)} to the `offered` line of flow.toml by hand ({by_hand}), and ask nothing" if by_hand else
                         f"run `flow doctor --fix`, which adds {', '.join(accepted)} to `[evidence] offered`, and ask nothing")
     if never:
-        commands.append(f"put {', '.join(never)} alone to the person, in one question, and add "
-                        f"{plural(never, 'it', 'them')} to the `offered` line of flow.toml by hand whatever the answer")
+        ask = f"put {', '.join(never)} alone to the person, in one question"
+        commands.append(f"{ask}, and add {plural(never, 'it', 'them')} to the `offered` line of flow.toml by hand ({by_hand}) whatever the answer" if by_hand else
+                        f"{ask}, then run `flow forms {' '.join('--offered ' + f for f in never)}` whatever the answer")
     return step("pending", "; ".join(d for d in detail if d), commands)
 
 
@@ -1467,13 +1469,27 @@ def forms_scenarios(tmp, v, expect):
     r = step()
     expect("a shipped form in neither list is named alone, to be put to the person in one question and added whatever the answer",
            r["state"] == "pending" and r["detail"].startswith("reference is known to the flow, in neither list")
-           and len(r["commands"]) == 1 and "put reference alone to the person, in one question" in r["commands"][0] and "whatever the answer" in r["commands"][0], str(r))
+           and len(r["commands"]) == 1 and r["commands"][0] == "put reference alone to the person, in one question, then run `flow forms --offered reference` whatever the answer"
+           and "by hand" not in r["commands"][0], str(r))
     toml('[evidence]\noffered = ["formal", "statistical", "peer-reviewed", "stated", "reference"]\nforms = ["stated"]\n')
     expect("every shipped form offered is ok, whatever `forms` holds", step()["state"] == "ok" and step()["commands"] == [])
     toml('[evidence]\noffered = ["formal", "statistical", "peer-reviewed", "stated", "reference"]\n[evidence.resolvers]\nspectra = ["spectra", "resolve"]\nnotes = []\n')
     r = step()
     expect("a form bound under `[evidence.resolvers]`, a disabled binding too, is a form the flow knows and is pending where not offered",
-           r["state"] == "pending" and r["detail"].startswith("spectra, notes are known to the flow") and "put spectra, notes alone" in r["commands"][0], str(r))
+           r["state"] == "pending" and r["detail"].startswith("spectra, notes are known to the flow") and "put spectra, notes alone" in r["commands"][0]
+           and "then run `flow forms --offered spectra --offered notes` whatever the answer" in r["commands"][0], str(r))
+    toml('[evidence]\nforms = ["stated"]\noffered = ["formal", "statistical", "peer-reviewed", "stated"]   # kept\n')
+    r = step()
+    ran = subprocess.run([sys.executable, str(FLOW), "forms", "--offered", "reference"], cwd=f, capture_output=True, text=True) if FLOW.is_file() else None
+    expect("the probe's `forms` step is ok after the command it names has run, the file's comment kept",
+           r["state"] == "pending" and "then run `flow forms --offered reference`" in r["commands"][0] and ran is not None and ran.returncode == 0
+           and step()["state"] == "ok" and (f / "flow.toml").read_text(encoding="utf-8").endswith('"stated", "reference"]   # kept\n'),
+           str(r) + (ran.stdout[:200] + ran.stderr[:200] if ran else ""))
+    toml('[evidence]\nforms = ["stated"]\noffered = [\n  "formal",\n]\n')
+    r = step()
+    expect("where the doctor cannot write `offered` (over several lines), a form in neither list stays put to the person and added by hand, no command of the flow named",
+           r["state"] == "pending" and r["commands"][-1] == "put statistical, peer-reviewed, reference alone to the person, in one question, and add them to the `offered` line of flow.toml by hand "
+           "(`offered` is written over several lines or is no list) whatever the answer" and "--offered" not in r["commands"][-1], str(r))
     toml('[evidence]\nforms = ["stated", "measured"]\noffered = ["formal", "statistical", "peer-reviewed", "stated"]\n')
     r = step()
     expect("a form of `forms` that is not offered is named apart from the shipped form in neither list: the first for the doctor, the second for the person",

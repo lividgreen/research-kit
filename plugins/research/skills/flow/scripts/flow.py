@@ -3632,8 +3632,8 @@ def apply_set(cfg, r, field, text, note, to_summary, today, skip_standing=False)
     elif note:
         append_note(r, today, f"{field} set: {note.strip()}")
     r.fm[field] = value
-    if field == "exception" and value is None:  # the attribute is absent where there is none
-        r.fm.pop("exception")
+    if value is None and (field == "exception" or field == "value" and r.type == "finding"):  # the attribute is absent where there is none; on
+        r.fm.pop(field)  # a finding the value is optional, absent while nobody judged it, where another card's `value: null` is a field of its card
     if r.type in OPTIONAL and field in OPTIONAL[r.type]:  # a field the record lacked is written in its place in the kind's order
         r.fm = {**{k: r.fm[k] for k in SCHEMA[r.type] if k in r.fm}, **{k: v for k, v in r.fm.items() if k not in SCHEMA[r.type]}}
     if changes_claim:  # the second reader read the claim as it stood
@@ -4135,7 +4135,7 @@ def forms_of_standing(cfg, recs):
 
 
 def cmd_forms(cfg, recs, a):
-    """`flow forms`: a read, nothing written.  Returns (the forms' rows, drop) where drop is None, or {"kept", "left", "plan"} under --drop.
+    """`flow forms`: a read, nothing written but under --offered (see `offered_add`).  Returns (the forms' rows, drop) where drop is None, or {"kept", "left", "plan"} under --drop.
     A form's row: whether [evidence] forms and `offered` hold it, how many standing findings carry an item of it (of a form outside
     [evidence] forms, under an exception), of those how many would keep an item of another accepted form were its items gone, and
     how many would be left with none."""
@@ -4145,6 +4145,8 @@ def cmd_forms(cfg, recs, a):
         carried += [f for _, f in items if f]
     names = list(dict.fromkeys([*known_forms(cfg), *cfg.offered, *sorted(set(carried))]))
     drop = list(dict.fromkeys(a.drop or []))
+    if a.offered and (drop or a.plan is not None):
+        raise NotRun("--offered writes `[evidence] offered` and nothing else: it is run alone, not with --drop or --plan")
     if a.plan is not None and not drop:
         raise Refused("--plan writes the rows of --drop: flow forms --drop FORM --plan FILE")
     for f in drop:
@@ -4802,8 +4804,8 @@ def state_lines(cfg, skip=0, budget=14000, recs=None, today=None):
     The project's parameters, one line and a blank one, open the bundle: a page that starts after them (`skip`) does not print them."""
     out = [parameters_line(parameters(cfg), getattr(cfg, "script_version", None))]
     if cfg.log and cfg.log.is_file():  # the day of the newest Freeze paragraph, the log's entries first and its archive files after them
-        day = newest_freeze(log_texts(cfg))
-        day = day[0] if day else None
+        found = newest_freeze(log_texts(cfg))
+        day = found[0] if found else None
         out.append(f"{rel(cfg, cfg.log)}: the newest Freeze paragraph is of {day}" if day else f"{rel(cfg, cfg.log)}: the log holds no Freeze paragraph")
     out += uncommitted_lines(cfg)
     out.append("")
@@ -5129,8 +5131,8 @@ def records_at(cfg, base):
 
 
 def report_cell(text):
-    """Text as a table cell: a pipe escaped, a line break a space."""
-    return str(text).replace("|", "\\|").replace("\n", " ")
+    """Text as a table cell: a pipe escaped, the backslashes right before it doubled so the escape stays one, a line break a space."""
+    return re.sub(r"(\\*)\|", lambda m: m.group(1) * 2 + "\\|", str(text)).replace("\n", " ")
 
 
 def report_table(head, rows):
@@ -5658,14 +5660,16 @@ def freeze_day(lines, start, end):
 
 
 def newest_freeze(texts):
-    """(day, the entry's heading line) of the newest Freeze paragraph of the texts, read in order, each text's entries from the top down;
-    None where none holds one."""
+    """(day, the entry's heading line, how many entries of that heading stand below it in its text) of the newest Freeze paragraph of the
+    texts, read in order, each text's entries from the top down; None where none holds one.  Entries are added at the top and a day's
+    entries move to an archive file together, so the count from the bottom names the entry through the commits."""
     for text in texts:
         ls = text.split("\n")
-        for s, e, _ in log_entries(ls):
+        entries = log_entries(ls)
+        for k, (s, e, _) in enumerate(entries):
             day = freeze_day(ls, s, e)
             if day:
-                return day, ls[s]
+                return day, ls[s], sum(1 for s2, _, _ in entries[k + 1:] if ls[s2] == ls[s])
     return None
 
 
@@ -5677,22 +5681,24 @@ def log_texts(cfg, at=None):
     return [p.read_text(encoding="utf-8") for p in [cfg.log] + found if p.is_file()]
 
 
-def holds_mark(cfg, at, log_path, heading, day):
-    """Whether, at the commit `at`, the entry opening `heading` holds the Freeze paragraph of `day`, in the log (at the path it had then)
-    or in the archive file of the entry's month."""
+def holds_mark(cfg, at, log_path, heading, below, day):
+    """Whether, at the commit `at`, the entry opening `heading` with `below` entries of that heading under it holds the Freeze paragraph
+    of `day`, in the log (at the path it had then) or in the archive file of the entry's month."""
     month = re.match(r"^## (\d{4}-\d{2})", heading)
     names = [log_path] + ([f"{rel(cfg, cfg.log_archive)}/{month.group(1)}.md"] if cfg.log_archive and month else [])
     for n in names:
         text = git(cfg, "show", f"{at}:./{n}")
         ls = text.split("\n") if text else []
-        if any(ls[s] == heading and freeze_day(ls, s, e) == day for s, e, _ in log_entries(ls)):
+        entries = log_entries(ls)
+        if any(ls[s] == heading and freeze_day(ls, s, e) == day and sum(1 for s2, _, _ in entries[k + 1:] if ls[s2] == heading) == below
+               for k, (s, e, _) in enumerate(entries)):
             return True
     return False
 
 
 def marked_base(cfg):
     """(commit, day) of the previous freeze: the commit in which the newest committed Freeze paragraph first appeared.  The newest is
-    the first one of HEAD's log and archive files, never one of the tree; its entry (by its heading) is followed back through the commits
+    the first one of HEAD's log and archive files, never one of the tree; its entry (by its heading and its place among the entries of that heading, counted from the bottom) is followed back through the commits
     that touched the log, a rename of the log followed, to the oldest at which the entry holds it, so that the same paragraph in two
     entries, an entry moved to an archive file and a log that was renamed leave the base where the paragraph first appeared.
     None where no commit holds one."""
@@ -5704,12 +5710,12 @@ def marked_base(cfg):
     found = newest_freeze(texts)
     if found is None:
         return None
-    (day, heading), base = found, None
+    (day, heading, below), base = found, None
     out = git(cfg, "log", "--follow", "--name-only", "--relative", "--format=%x00%H", "--", rel(cfg, cfg.log)) or ""
     for chunk in out.split("\x00")[1:]:  # newest first, each commit with the log's name at it
         sha, _, names = chunk.partition("\n")
         path = names.strip().split("\n")[0]
-        if not path or not holds_mark(cfg, sha.strip(), path, heading, day):
+        if not path or not holds_mark(cfg, sha.strip(), path, heading, below, day):
             break
         base = sha.strip()
     return (base or head, day)
@@ -6589,6 +6595,37 @@ def offered_lines():
     return ls[j:i]
 
 
+def evidence_table(cfg):
+    """flow.toml's `[evidence]` table as the file stands, not as cfg read it: (the lines, with the line ends turned to `\\n`, whether the
+    file has CRLF line ends, whether they are mixed, the table as parsed, the range of the table's body lines), or None where the file
+    is unreadable, not TOML or holds no `[evidence]` table.  The two writers of `[evidence] offered` read the file through it."""
+    try:
+        raw = (cfg.root / "flow.toml").read_bytes().decode("utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+    crlf = "\r\n" in raw
+    mixed = crlf and raw.count("\n") != raw.count("\r\n")
+    text = raw if mixed else raw.replace("\r\n", "\n")
+    try:
+        ev = tomllib.loads(text).get("evidence", {})
+    except tomllib.TOMLDecodeError:
+        return None
+    ls = text.split("\n")
+    start = next((n for n, l in enumerate(ls) if re.match(r"^\[evidence\]\s*(#.*)?$", l)), None)
+    if start is None:
+        return None
+    end = next((n for n in range(start + 1, len(ls)) if re.match(r"^\[", ls[n])), len(ls))
+    return ls, crlf, mixed, ev, range(start + 1, end)
+
+
+def extend_list_line(m, forms):
+    """The one-line list `m` matched (`key = [`, the items, `]` and what follows) with `forms` added after its items, a trailing comma
+    of the list kept as the separator and not doubled."""
+    inner = m.group(2).rstrip()
+    sep = " " if inner.endswith(",") else ", "
+    return m.group(1) + (inner + sep if inner.strip() else "") + ", ".join(json.dumps(f) for f in forms) + m.group(3)
+
+
 def offered_plan(cfg):
     """What `flow doctor` finds of `[evidence] offered`, read from flow.toml's text: (state, forms, new text, why not).  `absent`: no
     such key, set or commented (a commented one is a project's decline, and is left), the forms every form the flow knows, the text
@@ -6598,25 +6635,11 @@ def offered_plan(cfg):
     file whose line ends are mixed), the forms what is missing and the last item why; `ok` otherwise (a form that is shipped or
     bound and in neither list is left for the person).  A file with CRLF line ends is read and written with them."""
     ok = ("ok", [], None, None)
-    try:
-        raw = (cfg.root / "flow.toml").read_bytes().decode("utf-8")
-    except (OSError, UnicodeDecodeError):
+    found = evidence_table(cfg)  # the file as it stands, not as cfg read it: a run after a write reads the write
+    if found is None:
         return ok
-    crlf = "\r\n" in raw
-    if crlf and raw.count("\n") != raw.count("\r\n"):
-        text, mixed = raw, True
-    else:
-        text, mixed = raw.replace("\r\n", "\n"), False
-    try:  # the file as it stands, not as cfg read it: a run after a write reads the write
-        ev = tomllib.loads(text).get("evidence", {})
-    except tomllib.TOMLDecodeError:
-        return ok
-    ls = text.split("\n")
-    start = next((n for n, l in enumerate(ls) if re.match(r"^\[evidence\]\s*(#.*)?$", l)), None)
-    if start is None:
-        return ok
-    end = next((n for n in range(start + 1, len(ls)) if re.match(r"^\[", ls[n])), len(ls))
-    body = range(start + 1, end)
+    ls, crlf, mixed, ev, body = found
+    end = body.stop
     key = next((n for n in body if re.match(r"^#?\s*offered\s*=", ls[n])), None)
     out = lambda new: new.replace("\n", "\r\n") if crlf else new
     if key is not None:
@@ -6628,8 +6651,7 @@ def offered_plan(cfg):
         m = re.match(r"^(offered\s*=\s*\[)(.*?)(\][ \t]*(?:#.*)?)$", ls[key])
         if mixed or not m or ls[key].startswith("#"):
             return "hand", missing, None, "the file's line ends are mixed" if mixed else "`offered` is written over several lines"
-        inner = m.group(2).rstrip()
-        ls[key] = m.group(1) + (inner + ", " if inner.strip() else "") + ", ".join(json.dumps(f) for f in missing) + m.group(3)
+        ls[key] = extend_list_line(m, missing)
         return "lacks", missing, out("\n".join(ls)), None
     forms = list(known_forms(cfg))
     fk = next((n for n in body if re.match(r"^forms\s*=", ls[n])), None)
@@ -6659,6 +6681,40 @@ def fix_offered(cfg):
         with open(cfg.root / "flow.toml", "w", encoding="utf-8", newline="") as fh:
             fh.write(new)
     return state, forms, why
+
+
+def offered_add(cfg, forms):
+    """`flow forms --offered`'s write: each of `forms` added to the one-line `[evidence] offered` list of flow.toml, in place, the file's
+    other bytes and its line ends kept, by the extension `offered_plan` makes for `flow doctor --fix`.  Returns (the forms added, the forms
+    already there, the new text); refused (`NotRun`, exit 2), nothing written, where a form is none the flow knows, every form is there already, the key
+    stands absent or commented out (the doctor writes the first, the second is a decline), or the doctor could not write it either."""
+    known = known_forms(cfg)
+    unknown = [f for f in forms if f not in known]
+    if unknown:
+        raise NotRun(f"--offered {', '.join(unknown)}: no form the flow knows; they are {', '.join(known)}")
+    found = evidence_table(cfg)
+    if found is None:
+        raise NotRun(f"flow.toml holds no `[evidence]` table to hold `offered`: add {', '.join(forms)} to `[evidence] offered` by hand")
+    ls, crlf, mixed, ev, body = found
+    key = next((n for n in body if re.match(r"^#?\s*offered\s*=", ls[n])), None)
+    if key is None:
+        state, _, _, why = offered_plan(cfg)
+        raise NotRun("flow.toml has no `[evidence] offered` key: `flow doctor --fix` writes it" if state == "absent"
+                      else f"flow.toml has no `[evidence] offered` key and the doctor cannot write it ({why}): write `offered = [...]` after `forms` by hand, holding {', '.join(forms)}")
+    if ls[key].startswith("#"):
+        raise NotRun("`[evidence] offered` is commented out in flow.toml, which is a decline: nothing is recorded; remove the comment mark to record a form")
+    listed = ev.get("offered")
+    m = re.match(r"^(offered\s*=\s*\[)(.*?)(\][ \t]*(?:#.*)?)$", ls[key])
+    if mixed or not m or not isinstance(listed, list):
+        raise NotRun(f"`[evidence] offered` cannot be written in flow.toml ({'the file' + chr(39) + 's line ends are mixed' if mixed else 'it is not a one-line list'}): "
+                      f"add {', '.join(forms)} to it by hand")
+    present = [f for f in dict.fromkeys(forms) if f in listed]
+    added = [f for f in dict.fromkeys(forms) if f not in listed]
+    if not added:
+        raise NotRun(f"--offered {', '.join(present)}: already in [evidence] offered")
+    ls[key] = extend_list_line(m, added)
+    new = "\n".join(ls)
+    return added, present, new.replace("\n", "\r\n") if crlf else new
 
 
 def doctor_notes(cfg):
@@ -9607,7 +9663,7 @@ def _selftest():
                 return dispatched(c, argv, today=today, as_json=True, quiet=True)
             c3 = at('release = "v1.3.0"')
             (r3 / "entry.md").write_text(f"## {today} — x\n\n**State.** X.\n", encoding="utf-8")
-            refusals = {" ".join(argv): answer(c3, argv) for argv in (["idea", "an idea"], ["doctor", "--fix"], ["log", "add", str(r3 / "entry.md")], ["index"])}
+            refusals = {" ".join(argv): answer(c3, argv) for argv in (["idea", "an idea"], ["doctor", "--fix"], ["log", "add", str(r3 / "entry.md")], ["index"], ["forms", "--offered", "stated"])}
             expect("a newer [kit] release refuses every write, naming both releases and the commands that move the plugin",
                    all(rc == 1 and "v1.3.0" in pl["problems"][0]["msg"] and "this flow script is v1.2.0" in pl["problems"][0]["msg"]
                        and "claude plugin update research@research-kit --scope project" in pl["problems"][0]["msg"]
@@ -9615,7 +9671,7 @@ def _selftest():
                    and not list((r3 / "records" / "ideas").glob("idea-*.md")))
             rc, pl = answer(c3, ["check"])
             expect("a newer [kit] release makes `flow check` report the mismatch as a problem, exit 1, with the same words", rc == 1 and "v1.3.0" in pl["problems"][0]["msg"])
-            reads = [answer(c3, argv) for argv in (["state"], ["find", "--type", "idea"], ["index", "--check"], ["doctor"])]
+            reads = [answer(c3, argv) for argv in (["state"], ["find", "--type", "idea"], ["index", "--check"], ["doctor"], ["forms"])]
             expect("a newer [kit] release lets the reads answer, each with the warning",
                    all(rc == 0 and "v1.3.0" in pl.get("kit_ahead", "") for rc, pl in reads))
             buf = io.StringIO()
@@ -10288,6 +10344,20 @@ def _selftest():
         expect("set value takes a finding: a field it lacked is written in the kind's order, and `none` clears it", rc == 0 and load_all(c8)[f8]["value"] == "high"
                and list(load_all(c8)[f8].fm)[list(load_all(c8)[f8].fm).index("references") + 1] == "value"
                and say(["set", f8, "value", "none"])[0] == 0 and load_all(c8)[f8]["value"] is None)
+        recs8 = load_all(c8)
+        expect("a finding set to a value and then to `none` holds no `value` key, as one cleared of its exception holds no `exception`, and passes `flow check`",
+               "value" not in recs8[f8].fm and "\nvalue:" not in recs8[f8].path.read_text(encoding="utf-8") and say(["check"])[0] == 0
+               and say(["set", f8, "value", "none"])[0] == 0 and "value" not in load_all(c8)[f8].fm)
+        say(["set", f8, "value", "low"])
+        expect("a finding's `value` set again after its removal is written in the kind's order", list(load_all(c8)[f8].fm)[list(load_all(c8)[f8].fm).index("references") + 1] == "value")
+        say(["set", f8, "value", "none"])
+        tn8, qn8 = (say([k, f"A {k} set to a value and then to none", "--value", "low"])[1]["created"][0] for k in ("task", "question"))
+        for i in (tn8, qn8):
+            say(["set", i, "value", "none"])
+        expect("planted: a task and a question set to `none` hold `value: null`, an idea never judged too, the key being a card's field",
+               all("\nvalue: null\n" in load_all(c8)[i].path.read_text(encoding="utf-8") and "value" in load_all(c8)[i].fm for i in (tn8, qn8, i0)) and say(["check"])[0] == 0)
+        for i in (tn8, qn8):
+            load_all(c8)[i].path.unlink()  # the tree goes on as it was
         found = lambda argv: sorted(r["id"] for r in say(argv)[1]["records"])
         expect("find --value lists the records of that level, and `none` those not judged, a finding among them, a goal and a direction never",
                found(["find", "--value", "high"]) == sorted([i1, q0, q1]) and found(["find", "--value", "none"]) == sorted([i0, f8])
@@ -10404,6 +10474,8 @@ def _selftest():
         rc, pl = say(["set", "--from", str(rows10)])
         recs10 = load_all(c10)
         expect("set --from sets a finding's value as a card's, `none` clearing it", rc == 0 and pl["written"] == 2 and recs10[f6]["value"] == "medium" and recs10[f5]["value"] is None)
+        expect("a `set --from` row of `none` on a finding removes the `value` key", "value" not in recs10[f5].fm and "\nvalue:" not in recs10[f5].path.read_text(encoding="utf-8")
+               and say(["check"])[0] == 0)
         rc, pl = say(["find", "--type", "finding", "--value", "none"])
         expect("the finding whose value was cleared is listed as not judged", [r["id"] for r in pl["records"]] == [f5])
         say(["index"])
@@ -12451,7 +12523,7 @@ def _selftest():
             ls_split = ["## 2026-03-02 — x", "", "**State.** s.", "", "**Freeze.** ", "2026-03-02. Gates.", "", "**Freeze.**", "2026-03-03."]
             expect("freeze_day reads the split mark, trailing blanks allowed, as the first paragraph opening with the label and a day",
                    freeze_day(ls_split, 0, 6) == "2026-03-02" and freeze_day(ls_split, 0, len(ls_split)) == "2026-03-02"
-                   and newest_freeze(["\n".join(ls_split)]) == ("2026-03-02", ls_split[0]))
+                   and newest_freeze(["\n".join(ls_split)]) == ("2026-03-02", ls_split[0], 0))
             expect("a split mark needs a day on the next line, a paragraph of its own, and no code fence",
                    freeze_day(["## 2026-03-02 — x", "", "**Freeze.**", "", "2026-03-02."], 0, 5) is None
                    and freeze_day(["## 2026-03-02 — x", "", "**Freeze.**", "the day", "2026-03-02."], 0, 5) is None
@@ -12500,6 +12572,67 @@ def _selftest():
             commit16("the log renamed")
             expect("a renamed log leaves the base at the commit where the paragraph first appeared, not the rename's",
                    js16(["report", "freeze"], d3)[1]["base"] == f2b)
+
+    # a title in a report's table cell: a pipe escaped, the backslashes before it doubled, read back as a table reads it
+    def split_row(row):  # as GitHub splits a row: a backslash escapes the next character, an unescaped pipe splits; the cells unescaped
+        cells, cur, i = [], "", 1
+        while i < len(row) - 1:
+            if row[i] == "\\" and i + 1 < len(row) - 1 and row[i + 1] in "\\|":
+                cur, i = cur + row[i + 1], i + 2
+            elif row[i] == "|":
+                cells, cur, i = cells + [cur.strip()], "", i + 1
+            else:
+                cur, i = cur + row[i], i + 1
+        return cells + [cur.strip()]
+    for title in ("a \\| b", "a \\\\| b", "a | b", "a \\ b", "a \\\\\\| b", "a\\", "a \\|", "|"):
+        table = report_table(["Card", "Title", "Status"], [["`task-0001`", title, "drawn"]])
+        expect(f"a title {title!r} gives a row with as many cells as the header, and the cell reads back as the title",
+               [len(split_row(x)) for x in table] == [3, 3, 3] and split_row(table[2])[1] == title)
+    expect("planted: the pipe escaped alone, a title holding a backslash and a pipe breaks the row",
+           len(split_row("| " + " | ".join(["`t`", "a \\| b".replace("|", "\\|"), "x"]) + " |")) != 3)
+    expect("a line break in a cell stays a space", report_cell("a\nb") == "a b")
+
+    # two freezes of one day under one heading: each entry is told by its heading and its place among those of that heading
+    with tempfile.TemporaryDirectory() as t16b:
+        r16b = Path(t16b)
+        do_init(r16b, build_parser().parse_args(["init", "--log", "LOG.md"]))
+        c16b = Config(r16b)
+        dd = "2026-12-05"
+        js16b = lambda argv, day=dd: dispatched(c16b, argv, today=day, as_json=True, quiet=True)
+        if shutil.which("git"):
+            gitb = ["git", "-c", "user.name=flow", "-c", "user.email=flow@selftest", "-c", "commit.gpgsign=false"]
+            git16b = lambda *argv: subprocess.run(gitb + list(argv), cwd=r16b, capture_output=True, text=True).stdout.strip()
+            commit16b = lambda msg: (git16b("add", "-A"), git16b("commit", "-q", "--no-verify", "-m", msg), git16b("rev-parse", "HEAD"))[2]
+            freeze16b = lambda head, state: ((r16b / "e.md").write_text(f"## {dd} — {head}\n\n**State.** {state}\n", encoding="utf-8"),
+                                            js16b(["log", "add", str(r16b / "e.md"), "--freeze"]))
+            git16b("init", "-q")
+            (r16b / "LOG.md").write_text("# Log\n", encoding="utf-8")
+            freeze16b("frozen", "First freeze.")
+            fa16 = commit16b("first freeze")
+            ta16 = js16b(["task", "Between the freezes"])[1]["created"][0]
+            freeze16b("frozen", "Second freeze.")
+            fb16 = commit16b("second freeze")
+            tb16 = js16b(["task", "After the second"])[1]["created"][0]
+            two16 = (r16b / "LOG.md").read_text(encoding="utf-8")
+            rc, fz = js16b(["report", "freeze"])
+            expect("two entries of one day and one heading, each with its Freeze paragraph and committed one after the other: the base is the second's commit",
+                   rc == 0 and two16.count("**Freeze.**") == 2 and fz["base"] == fb16 != fa16 and [x["id"] for x in fz["cards"]] == [tb16]
+                   and newest_freeze([two16]) == (dd, f"## {dd} — frozen", 1))
+            expect("`newest_freeze` counts the entries of the heading below the newest Freeze paragraph's, and `holds_mark` matches that count",
+                   newest_freeze([two16.replace("**Freeze.**", "**Freeze**", 1)]) == (dd, f"## {dd} — frozen", 0)
+                   and holds_mark(c16b, fb16, "LOG.md", f"## {dd} — frozen", 1, dd) and not holds_mark(c16b, fa16, "LOG.md", f"## {dd} — frozen", 1, dd)
+                   and holds_mark(c16b, fa16, "LOG.md", f"## {dd} — frozen", 0, dd))
+            (r16b / "e.md").write_text(f"## {dd} — frozen\n\n**State.** No freeze here.\n", encoding="utf-8")
+            js16b(["log", "add", str(r16b / "e.md")])
+            commit16b("an entry of the same heading with no Freeze paragraph")
+            freeze16b("frozen", "Fourth entry, frozen.")
+            fm16 = commit16b("freeze after an entry with none")
+            expect("a Freeze paragraph with an entry of the same heading and none between it and the older freezes: the base is its own commit",
+                   js16b(["report", "freeze"])[1]["base"] == fm16)
+            freeze16b("frozen elsewhere", "Fourth freeze.")
+            fc16 = commit16b("third freeze")
+            expect("two freezes of one day under different headings: the base is the newest one's commit",
+                   js16b(["report", "freeze"])[1]["base"] == fc16)
 
     # `flow forms`: the forms' numbers, the plan of a dropped form, `[evidence] offered`
     with tempfile.TemporaryDirectory() as t15, tempfile.TemporaryDirectory() as out15:
@@ -12656,6 +12789,64 @@ def _selftest():
         expect("with the form dropped from `forms`, `flow check` is clean", rc == 0 and pl["problems"] == [])
         rc, pl = say15(["forms", "--drop", "stated"], c=c15)
         expect("a form dropped from `forms` is dropped no more: only an accepted form is dropped", rc == 1 and "no form of [evidence] forms" in pl["problems"][0]["msg"])
+        # `flow forms --offered FORM`: recorded in place by the doctor's writer, refused with nothing written
+        flow15 = r15 / "flow.toml"
+        put15 = lambda txt: (flow15.write_bytes(txt.encode()), Config(r15))[1]
+        by_form = lambda pl: {x["form"]: x for x in pl["forms"]}
+        form15 = "stated"
+        base15 = re.sub(r'^offered = .*$', 'offered = ["formal"]   # kept', wrote15, flags=re.M)
+        c15 = put15(base15)
+        expect("the form the cases below add is one of `forms` and missing from `offered`", form15 in c15.forms and form15 not in c15.offered and "reference" in c15.forms)
+        rc, pl = say15(["forms", "--offered", form15], c=c15)
+        want15 = base15.replace('"formal"]   # kept', f'"formal", {json.dumps(form15)}]   # kept')
+        expect("`flow forms --offered FORM` adds the form to the `offered` line in place, the comment after the list and every other byte kept, and prints the rows",
+               rc == 0 and flow15.read_text(encoding="utf-8") == want15 and pl["offered_added"] == [form15] and by_form(pl)[form15]["offered"]
+               and pl["lines"][0] == f"flow.toml: [evidence] offered now holds {form15}" and len(pl["lines"]) == 1 + len(pl["forms"]) and say15(["check"], c=Config(r15))[0] == 0
+               and form15 in Config(r15).offered)
+        expect("`--offered` writes no log entry and no record", not any(p.name.startswith("LOG") for p in r15.glob("*")) and list(load_all(Config(r15))) == list(load_all(c15)))
+        put15(base15)
+        rc, pl = say15(["forms", "--offered", form15, "--offered", "reference", "--offered", "formal"], c=Config(r15))
+        expect("a mix of new forms and one present adds the new, one `--offered` each, and names the present in the line",
+               rc == 0 and pl["offered_added"] == [form15, "reference"] and "offered now holds " + f"{form15}, reference; formal was there already" in pl["lines"][0]
+               and flow15.read_text(encoding="utf-8") == base15.replace('"formal"]   # kept', f'"formal", {json.dumps(form15)}, "reference"]   # kept'))
+        put15(base15.replace("\n", "\r\n"))
+        rc, pl = say15(["forms", "--offered", form15], c=Config(r15))
+        got15 = flow15.read_bytes().decode()
+        expect("`--offered` writes a file with CRLF line ends in CRLF, the comment after the list kept",
+               rc == 0 and got15.count("\n") == got15.count("\r\n") and got15.replace("\r\n", "\n") == want15)
+        mixed15 = base15.replace("\n", "\r\n", 1)
+        multi15b = re.sub(r'^offered = .*$', 'offered = [\n  "formal",\n]', base15, flags=re.M)
+        noforms15 = base15.replace("forms = [", "# forms = [", 1).replace("# offered = [", "offered = [", 1)
+        absent15 = re.sub(r'^offered = .*\n', '', base15, flags=re.M)
+        nolines15 = re.sub(r'^forms = .*\n', '', absent15, flags=re.M)
+        commented15 = re.sub(r'^offered = .*$', '# offered = ["formal"]', base15, flags=re.M)
+        string15 = re.sub(r'^offered = .*$', 'offered = "formal"', base15, flags=re.M)
+        for what, txt, argv, why in (
+                ("a form the flow does not know", base15, ["--offered", "nonesuch"], "no form the flow knows"),
+                ("a form that is in `offered` alone", base15, ["--offered", "formal"], "already in [evidence] offered"),
+                ("an `offered` key that is absent", absent15, ["--offered", form15], "`flow doctor --fix` writes it"),
+                ("an `offered` key commented out, a decline", commented15, ["--offered", form15], "a decline: nothing is recorded"),
+                ("an `offered` over several lines", multi15b, ["--offered", form15], "not a one-line list"),
+                ("an `offered` that is no list", string15, ["--offered", form15], "not a one-line list"),
+                ("an `offered` absent in a file with no `forms` line", nolines15, ["--offered", form15], "the doctor cannot write it"),
+                ("line ends that are mixed", mixed15, ["--offered", form15], "line ends are mixed"),
+                ("`--offered` with `--drop`", base15, ["--offered", form15, "--drop", "reference"], "not with --drop or --plan"),
+                ("`--offered` with `--plan`", base15, ["--offered", form15, "--plan", str(Path(out15) / "y.jsonl")], "not with --drop or --plan")):
+            c15 = put15(txt)
+            before_bytes = flow15.read_bytes()
+            rc, pl = say15(["forms", *argv], c=c15)
+            expect(f"planted: `flow forms --offered` with {what} is refused, exit 2, saying why, and writes nothing",
+                   rc == 2 and why in pl["problems"][0]["msg"] and flow15.read_bytes() == before_bytes and "offered_added" not in pl and not (Path(out15) / "y.jsonl").exists())
+        expect("the unknown form's refusal names the forms the flow knows", "formal, statistical, peer-reviewed, stated, reference" in say15(["forms", "--offered", "nonesuch"], c=put15(base15))[1]["problems"][0]["msg"])
+        expect("the refusal for an absent key in a file with no `forms` line names what to write by hand", "write `offered = [...]` after `forms` by hand" in say15(["forms", "--offered", form15], c=put15(nolines15))[1]["problems"][0]["msg"])
+        rc, pl = say15(["forms", "--offered", form15], c=put15(re.sub(r'^offered = .*$', 'offered = ["formal",]   # kept', base15, flags=re.M)))
+        expect("a list with a trailing comma is extended into a list that still parses, the comma not doubled",
+               rc == 0 and flow15.read_text(encoding="utf-8") == want15 and Config(r15).offered == ("formal", form15))
+        rc, pl = say15(["forms", "--offered", form15], c=put15(re.sub(r'^offered = .*$', 'offered = []', base15, flags=re.M)))
+        expect("an empty list is written as a list of the form alone", rc == 0 and Config(r15).offered == (form15,) and 'offered = ["stated"]' in flow15.read_text(encoding="utf-8"))
+        rc, pl = say15(["forms", "--offered", "stated"], c=put15(base15))
+        expect("`--offered stated`, where `stated` is a form of `forms` missing from `offered`, adds it: a form of `forms` is known",
+               rc == 0 and "stated" in Config(r15).forms and pl["offered_added"] == ["stated"] and '"formal", "stated"]' in flow15.read_text(encoding="utf-8"))
     staged_selftest(expect)
     _MDLINT_STANDIN[0] = False
     print(f"flow selftest: markdownlint started {_MDLINT_STATS[0]} time(s), {_MDLINT_STATS[1]:.1f} s spent in it")
@@ -12867,9 +13058,11 @@ def build_parser():
     p.add_argument("paths", nargs="*", metavar="PATH", help="the documents to read, each one of [documents] globs' files; all of them where none is given")
     p.add_argument("--missing", action="store_true", help="only the parts that must name a finding and carry no label")
     p.add_argument("--strict", action="store_true", help="exit 1 where a part that must carry a label has none, whatever `strict` in flow.toml says")
-    p = sp.add_parser("forms", help="each evidence form with whether the project accepts and was offered it and how many standing findings carry it; a read")
+    p = sp.add_parser("forms", help="each evidence form with whether the project accepts and was offered it and how many standing findings carry it; a read, but under --offered")
     p.add_argument("--drop", action="append", metavar="FORM", help="repeatable: the findings that keep an item of another accepted form were these forms dropped "
                    "(each with the items that would go), and those left with none (each with the question it answers and what that serves)")
+    p.add_argument("--offered", action="append", metavar="FORM", help="repeatable: add FORM to `[evidence] offered` in flow.toml, in place, then print "
+                   "the rows; refused, nothing written, for a form the flow does not know, one already there, or an `offered` the doctor cannot write; not with --drop or --plan")
     p.add_argument("--plan", metavar="FILE", help="with --drop: the first group as rows for `flow evidence --retire-from`, {\"id\", \"old\", \"reason\"}, "
                    "written to FILE or, for `-`, to the standard output; no row for the second group")
     sp.add_parser("pages")
@@ -13377,7 +13570,7 @@ def _dispatch(cfg, a, today, as_json, quiet):
 
     try:
         ahead = kit_ahead(cfg)  # the project was brought to a newer release elsewhere: no write, a check that reports it, a warning on a read
-        if ahead and (a.cmd in TRANSITIONS or a.cmd == "log" or a.cmd == "check" or a.cmd == "index" and not (a.print_ or a.check) or a.cmd == "doctor" and a.fix or a.cmd == "reflow" and a.write):
+        if ahead and (a.cmd in TRANSITIONS or a.cmd == "log" or a.cmd == "check" or a.cmd == "index" and not (a.print_ or a.check) or a.cmd == "doctor" and a.fix or a.cmd == "reflow" and a.write or a.cmd == "forms" and a.offered):
             raise Refused(ahead)  # `check` too: the mismatch is a problem found, exit 1, never "could not run"
         if ahead:
             out["kit_ahead"] = ahead
@@ -13782,8 +13975,18 @@ def _dispatch(cfg, a, today, as_json, quiet):
             emit(f"{len(arts)} path(s) referred to, {sum(not x['exists'] for x in arts)} missing")
         elif a.cmd == "forms":
             rows, d = cmd_forms(cfg, recs, a)
+            lines = []
+            if a.offered:
+                added, present, new = offered_add(cfg, a.offered)
+                with open(cfg.root / "flow.toml", "w", encoding="utf-8", newline="") as fh:
+                    fh.write(new)
+                for r in rows:
+                    r["offered"] = r["offered"] or r["form"] in added
+                out["offered_added"] = added
+                lines.append(f"flow.toml: [evidence] offered now holds {', '.join(added)}"
+                             + (f"; {', '.join(present)} {'was' if len(present) == 1 else 'were'} there already" if present else ""))
             out["forms"] = rows
-            lines = form_lines(rows)
+            lines += form_lines(rows)
             if d is not None:
                 out.update(drop=d["drop"], kept=d["kept"], left=d["left"], plan=d["plan"])
                 lines += drop_lines(d)
