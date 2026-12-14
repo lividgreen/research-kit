@@ -252,7 +252,7 @@ class NotRun(Refused):
 RELEASE_TAG = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")
 # how an older plugin, or an older hooks' pin, is moved to the release a project was brought to elsewhere
 KIT_MOVE = ("`claude plugin marketplace update research-kit`, then `claude plugin update research@research-kit --scope project` "
-            "and a restart of the session; for remote hooks, `prek autoupdate` (or `pre-commit autoupdate`)")
+            "and a restart of the session; for remote hooks, the kit's `rev` set by hand (`prek autoupdate` or `pre-commit autoupdate` moves every repository's `rev` in the file)")
 
 
 def release_key(tag):
@@ -10680,7 +10680,7 @@ def _selftest(mint_body):
             expect("a newer [kit] release refuses every write, naming both releases and the commands that move the plugin",
                    all(rc == 1 and "v1.3.0" in pl["problems"][0]["msg"] and "this flow script is v1.2.0" in pl["problems"][0]["msg"]
                        and "claude plugin update research@research-kit --scope project" in pl["problems"][0]["msg"]
-                       and "prek autoupdate" in pl["problems"][0]["msg"] for rc, pl in refusals.values())
+                       and "the kit's `rev` set by hand (`prek autoupdate` or `pre-commit autoupdate` moves every repository's `rev` in the file)" in pl["problems"][0]["msg"] for rc, pl in refusals.values())
                    and not list((r3 / "records" / "ideas").glob("idea-*.md")))
             rc, pl = answer(c3, ["check"])
             expect("a newer [kit] release makes `flow check` report the mismatch as a problem, exit 1, with the same words", rc == 1 and "v1.3.0" in pl["problems"][0]["msg"])

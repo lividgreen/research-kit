@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/flow_skill.py\""
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/skill_hook.py\""
           }
         ]
       }
@@ -16,7 +16,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/flow_skill.py\""
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/skill_hook.py\""
           }
         ]
       }
@@ -27,7 +27,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "d=$(cat); case \"$d\" in *flow*) printf '%s' \"$d\" | python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/flow_skill.py\" ;; esac"
+            "command": "d=$(cat); case \"$d\" in *flow*|*library*) printf '%s' \"$d\" | python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/skill_hook.py\" ;; esac"
           }
         ]
       }

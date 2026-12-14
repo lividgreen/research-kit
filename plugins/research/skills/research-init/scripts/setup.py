@@ -129,84 +129,6 @@ def md_files(root):
                 yield Path(dirpath) / f
 
 
-MAKE_ASSIGN = re.compile(r"(?:(?:export|override)[ \t]+)*([A-Za-z_][A-Za-z0-9_.-]*)[ \t]*(::?|\?|\+)?=[ \t]*(.*)$")
-MAKE_REF = re.compile(r"\$\$|\$[@<^*?]|\$\(([A-Za-z_][A-Za-z0-9_.-]*)\)|\$\{([A-Za-z_][A-Za-z0-9_.-]*)\}")
-
-
-def make_variables(make):
-    """A Makefile's simple variables, name -> value: an assignment at the margin, `=`, `:=`, `::=`, `?=` (the first one read
-    wins) and `+=` (appended after a space), after `export` or `override` where they stand; a line continued by a backslash is joined
-    and a comment after the value is dropped."""
-    out = {}
-    for line in re.sub(r"[ \t]*\\\n[ \t]*", " ", make).split("\n"):
-        m = None if line.startswith("\t") else MAKE_ASSIGN.match(line)
-        if not m:
-            continue
-        name, op, value = m.group(1), m.group(2), re.split(r"(?<!\\)#", m.group(3))[0].strip()
-        if op == "?":
-            out.setdefault(name, value)
-        elif op == "+":
-            out[name] = f"{out[name]} {value}".strip() if name in out else value
-        else:
-            out[name] = value
-    return out
-
-
-def expand_make(line, variables):
-    """`line` with each reference `$(NAME)` or `${NAME}` to a variable the Makefile assigns replaced by its value, the values
-    expanded in turn up to five levels; `$$` and an automatic variable (`$@`, `$<`, `$^`, `$*`, `$?`) are no reference, and a
-    name the file does not assign is left as written."""
-    for _ in range(5):
-        new = MAKE_REF.sub(lambda m: variables.get(m.group(1) or m.group(2), m.group(0)) if m.group(1) or m.group(2) else m.group(0), line)
-        if new == line:
-            break
-        line = new
-    return line
-
-
-def rules(make):
-    """A Makefile's rules, target -> (prerequisites, recipe lines): a rule may name several targets and carry
-    an inline recipe after `;`; a recipe line is tab-indented, a commented one is dropped, and a conditional
-    at the margin does not end the recipe; an assignment is no rule, and the simple variables are expanded in the rest."""
-    out, cur = {}, []
-    variables = make_variables(make)
-    for line in re.sub(r"[ \t]*\\\n[ \t]*", " ", make).split("\n"):
-        if line.startswith("\t"):
-            if not line.strip().startswith("#"):
-                cur.append(expand_make(line.strip(), variables))
-        elif re.match(r"(?:ifn?eq|ifn?def|else|endif)\b", line):
-            continue
-        elif MAKE_ASSIGN.match(line):
-            cur = []
-        elif line.strip() and not line.startswith("#"):
-            m = re.match(r"([^:=#\t][^:=#]*?)\s*::?(?!=)\s*([^;#]*)(?:;(.*))?$", expand_make(line, variables))
-            cur = []
-            if m:
-                cur = [m.group(3).strip()] if m.group(3) and m.group(3).strip() else []
-                for t in m.group(1).split():
-                    out[t] = (m.group(2).split(), cur)
-    return out
-
-
-def runs_hooks(make, target="check"):
-    """Whether a Makefile's target runs the hooks, in its recipe or in a prerequisite's, one level down."""
-    rs = rules(make)
-    hooks = lambda t: any(re.search(r"\b(?:prek|pre-commit) run\b", l) for l in rs.get(t, ([], []))[1])
-    return target in rs and (hooks(target) or any(hooks(t) for t in rs[target][0]))
-
-
-def unexpanded_reference(make, target="check"):
-    """The first reference, as written, that a recipe line of the target or of a prerequisite still holds after the variables are
-    expanded (`$(NAME)` of a name the file does not assign), or None."""
-    rs = rules(make)
-    for t in [target, *rs.get(target, ([], []))[0]]:
-        for line in rs.get(t, ([], []))[1]:
-            for m in MAKE_REF.finditer(line):
-                if m.group(1) or m.group(2):
-                    return m.group(0)
-    return None
-
-
 HEADING = re.compile(r"^ {0,3}(#{1,6})[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$")
 # the heading of the section holding the records rules: the data and how the project works with it; a trailing
 # parenthesis such as "(author, 2026-09-14)" is allowed.  `Research records` is what earlier setups wrote.
@@ -546,18 +468,6 @@ def project(root):
                   "detail": f"{mdl[0]}, which the flow's lint reads in place of its built-in rules{', bound in flow.toml' if bound else ''}; the setup leaves it as it is" if mdl else
                   f"none of {', '.join(_MDLINT_ROOT_CONFIGS)}; a bare `markdownlint` or an editor reports line length on the one-sentence lines, "
                   f"so the setup proposes {MARKDOWNLINT_PROPOSED} holding the flow's own rules"})
-    mk = root / "Makefile"
-    try:
-        make = mk.read_text(encoding="utf-8", errors="replace") if mk.is_file() else None
-    except OSError:
-        make = None
-    runs = make is not None and runs_hooks(make)
-    could = "a `check` target can run the checks through the hooks (`prek run --all-files` or `pre-commit run --all-files`)"
-    unseen = make is not None and not runs and unexpanded_reference(make)
-    items.append({"item": "Makefile", "need": "present" if make is not None else "absent", "ok": True,
-                  "detail": "its `check` target runs the hooks" if runs else
-                  f"its `check` target holds a variable the probe does not expand (`{unseen}`), so it could not tell whether the target runs the hooks; {could}" if unseen else
-                  f"found no `check` target running the hooks; {could}" if make is not None else f"none; {could}"})
     items.append(wrappers_item(root, found))
     items.append(tracked_item(root))
     items.append(kit_pins(root, kit_version()))
@@ -920,7 +830,7 @@ def kit_pins(root, version, record=None, latest=None, dirty=None, main_tree=None
         steps += [f"claude plugin install {n} --scope project" for n in missing]
         moves = bool(steps)  # a plugin or the marketplace moves: the session is to restart
         if tags.get("the hooks' rev", T) != T:
-            steps.append(f"set the hooks' `rev` to {T} in .pre-commit-config.yaml (`prek autoupdate` or `pre-commit autoupdate` does it)")
+            steps.append(f"set the hooks' `rev` to {T} in .pre-commit-config.yaml, on the kit's entry by hand (`prek autoupdate` or `pre-commit autoupdate` moves every repository's `rev` in the file, the others' too)")
         if local:
             steps.append(f"replace the local hooks {', '.join(f'`{h}`' for h in local)} in .pre-commit-config.yaml with the kit's, pinned by `rev`: "
                          f"`repo: https://github.com/{KIT_REPO}`, `rev: {T}`, the kit's hooks (`flow-check`, `library-check`, `formal-check`, "
@@ -972,7 +882,7 @@ def kit_setup(root, version):
     return step("pending", f"the project was brought to {marker} on another machine or checkout, and this plugin is {me}, behind it: "
                 "the flow's scripts refuse to write until it moves",
                 ["claude plugin marketplace update research-kit", "claude plugin update research@research-kit --scope project",
-                 "restart the session", "for remote hooks, `prek autoupdate` (or `pre-commit autoupdate`)"], marker)
+                 "restart the session", "for remote hooks, the kit's `rev` set by hand (`prek autoupdate` or `pre-commit autoupdate` moves every repository's `rev` in the file)"], marker)
 
 
 def flow_answer(flow, root, *argv):
@@ -1289,7 +1199,9 @@ def installed_scenarios(tmp, v, expect):
     expect("pins behind the installed plugin move to its tag: the ref edited to follow the releases, the marketplace added at it, the hooks' rev set, the restart",
            not r["ok"] and r["target"] == f"v{v}" and [c.split(" ")[0] for c in r["commands"]] == ["edit", "claude", "set", "restart"]
            and f"to {KIT_FOLLOW} in .claude/settings.json" in r["commands"][0] and r["commands"][1] == f"claude plugin marketplace add '{KIT_REPO}#{KIT_FOLLOW}' --scope project"
-           and "the hooks' rev and the marketplace's ref differ" in r["detail"] and f"after v0.0.1 up to v{v}" in str(r["releases"]), str(r["commands"]))
+           and "the hooks' rev and the marketplace's ref differ" in r["detail"] and f"after v0.0.1 up to v{v}" in str(r["releases"])
+           and r["commands"][2] == f"set the hooks' `rev` to v{v} in .pre-commit-config.yaml, on the kit's entry by hand "
+           "(`prek autoupdate` or `pre-commit autoupdate` moves every repository's `rev` in the file, the others' too)", str(r["commands"]))
     kit_settings(p, "v99.0.0")
     kit_hooks(p, "v99.0.0")
     r = against({"research@research-kit": [entry("project", v)]})
@@ -1716,7 +1628,7 @@ def marker_scenarios(tmp, v, expect):
     s = kit_setup(p, v)
     expect("a marker ahead of this plugin says the project was brought further elsewhere, with the moves of the plugin",
            s["state"] == "pending" and "another machine" in s["detail"] and "claude plugin update research@research-kit --scope project" in s["commands"]
-           and any("prek autoupdate" in c for c in s["commands"]), str(s))
+           and any("the kit's `rev` set by hand (`prek autoupdate` or `pre-commit autoupdate` moves every repository's `rev` in the file)" in c for c in s["commands"]), str(s))
     toml('[kit]\nrelease = "0.7"\n')
     expect("a marker that is no release tag is pending, its line to write", kit_setup(p, v)["state"] == "pending" and "no release tag" in kit_setup(p, v)["detail"])
     expect("an unknown release of this script compares nothing", kit_setup(p, None)["state"] in ("not run", "pending"))
@@ -2013,49 +1925,11 @@ def selftest():
         settings({"source": "git", "url": "https://github.com/lividgreen/research-kit.git#v0.0.1"})
         expect("a git url's #ref is read, and one pin off is said in the singular",
                not pins(bare, v)["ok"] and "the marketplace's ref differs from" in pins(bare, v)["detail"])
-        mkfile = lambda text: (bare / "Makefile").write_text(text, encoding="utf-8")
-        hooked = lambda: next(it for it in project(bare)[0] if it["item"] == "Makefile")["detail"] == "its `check` target runs the hooks"
-        for text in ("lint check:\n\tprek run --all-files\n", "check: hooks\nhooks:\n\tpre-commit run --all-files\n",
-                     "check: ; prek run --all-files\n", "check:\nifeq ($(CI),1)\n\tprek run --all-files\nendif\n"):
-            mkfile(text)
-            expect(f"a check target running the hooks is read: {text.splitlines()[0]!r}", hooked())
-        mkfile("check:\n\t# prek run --all-files\n\techo nothing\n")
-        expect("a commented recipe line does not run the hooks", not hooked())
-        mkfile("all:\n\techo\n")
-        expect("a Makefile with no check target is told so, with the target proposed",
-               "found no `check` target" in next(it for it in project(bare)[0] if it["item"] == "Makefile")["detail"])
-        mkfile("check: lint\n\t@echo checking\n\tprek run --all-files\n")
-        expect("a Makefile whose check target runs the hooks is read as one",
-               next(it for it in project(bare)[0] if it["item"] == "Makefile")["detail"] == "its `check` target runs the hooks")
-        for text in ("HOOK = prek run --all-files\n\n.PHONY: check\ncheck:\n\t@$(HOOK) flow-check\n",
-                     "HOOK = prek run --all-files\ncheck:\n\t${HOOK}\n",
-                     "A := prek\nB ::= $(A) run\nHOOK = $(B) --all-files\ncheck:\n\t$(HOOK)\n",
-                     "RUN = prek\nRUN += run\nRUN += --all-files\ncheck:\n\t$(RUN)\n",
-                     "HOOK = pre-commit run --all-files\nHOOK ?= echo nothing\ncheck:\n\t$(HOOK)\n",
-                     "HOOK ?= prek run --all-files\nHOOK ?= echo nothing\ncheck: lint\nlint:\n\t$(HOOK)\n"):
-            mkfile(text)
-            expect(f"a check target running the hooks through a variable is read as running them: {text.splitlines()[0]!r}", hooked())
-        for text in ("export HOOK = prek run --all-files\ncheck:\n\t$(HOOK)\n", "override HOOK := pre-commit run --all-files\ncheck:\n\t$(HOOK)\n",
-                     "HOOK = prek \\\n  run --all-files\ncheck:\n\t$(HOOK)\n", "check:\n\tprek \\\n\trun --all-files\n"):
-            mkfile(text)
-            expect(f"an assignment after `export` or `override`, and a line continued by a backslash, are read: {text.splitlines()[0]!r}", hooked())
-        mkfile("HOOK = echo nothing\nHOOK ?= prek run --all-files\ncheck:\n\t$(HOOK)\n")
-        expect("a ?= after an assignment does not replace it", not hooked())
-        mkfile("check:\n\t$(UNKNOWN) flow-check\n")
-        d = next(it for it in project(bare)[0] if it["item"] == "Makefile")["detail"]
-        expect("a recipe holding a variable the file does not assign is read the third way, naming it",
-               d.startswith("its `check` target holds a variable the probe does not expand (`$(UNKNOWN)`), so it could not tell whether the target runs the hooks; a `check` target can run")
-               and not hooked(), d)
-        mkfile("A = $(A) x\ncheck:\n\t$(A) flow-check\n")
-        expect("a variable that refers to itself is expanded five levels and no more, and read the third way", "does not expand (`$(A)`)" in
-               next(it for it in project(bare)[0] if it["item"] == "Makefile")["detail"] and not hooked())
-        mkfile("check:\n\techo $@ $$HOME\n")
-        d = next(it for it in project(bare)[0] if it["item"] == "Makefile")["detail"]
-        expect("an automatic variable and `$$` are no reference: a recipe with them and no hooks is read as before",
-               d.startswith("found no `check` target running the hooks;"), d)
-        mkfile("HOOK = prek run --all-files\ncheck: $(STEP)\nSTEP = lint\nlint:\n\t@$(HOOK)\n")
-        expect("a prerequisite named by a variable, whose recipe runs the hooks through one, is read as running them", hooked())
-        for f in (bare / "Makefile", bare / ".pre-commit-config.yaml", bare / ".claude" / "settings.json"):
+        (bare / "Makefile").write_text("check: ## run the checks\n\t$(HOOK) flow-check\n", encoding="utf-8")
+        expect("the probe has no item of its own for a Makefile, whatever its check target holds: the wrappers' and the tracked files' items read it, none judges it",
+               not any(it["item"] == "Makefile" for it in project(bare)[0]) and any(it["item"] == "wrappers over the kit's scripts" for it in project(bare)[0]))
+        (bare / "Makefile").unlink()
+        for f in (bare / ".pre-commit-config.yaml", bare / ".claude" / "settings.json"):
             f.unlink()
         r = subprocess.run([sys.executable, __file__, "probe", "--root", str(bare), "--json"], capture_output=True, text=True)
         expect("probe --json is one JSON document", r.returncode == 0 and json.loads(r.stdout)["root"] == str(bare))

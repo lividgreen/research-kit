@@ -124,19 +124,20 @@ def main():
             check(f"a resolver bound in [evidence.resolvers] that gives {name} leaves the items {'unchecked' if want[1] == 0 else 'with one V6 problem, no record named'}", ok, r.stdout + r.stderr)
         (proj / "flow.toml").write_text(toml, encoding="utf-8")
 
-    print("the research plugin's hook, which refuses a session's first flow command once where the `flow` skill is not loaded")
+    print("the research plugin's hook, which refuses a session's first flow or library command once where that tool's skill is not loaded")
     hook_json = json.loads((PLUGINS["research"] / "hooks/hooks.json").read_text(encoding="utf-8"))["hooks"]
-    hook_script = PLUGINS["research"] / "hooks/flow_skill.py"
+    hook_script = PLUGINS["research"] / "hooks/skill_hook.py"
     check("hooks.json runs the script on PostToolUse (Skill), UserPromptExpansion and PreToolUse (Bash), each by ${CLAUDE_PLUGIN_ROOT} and a file that exists",
           set(hook_json) == {"PostToolUse", "UserPromptExpansion", "PreToolUse"}
           and [m.get("matcher") for m in hook_json["PostToolUse"]] == ["Skill"] and [m.get("matcher") for m in hook_json["PreToolUse"]] == ["Bash"]
-          and all(h["type"] == "command" and "${CLAUDE_PLUGIN_ROOT}/hooks/flow_skill.py" in h["command"] for ms in hook_json.values() for m in ms for h in m["hooks"])
-          and hook_script.is_file())
+          and all(h["type"] == "command" and "${CLAUDE_PLUGIN_ROOT}/hooks/skill_hook.py" in h["command"] for ms in hook_json.values() for m in ms for h in m["hooks"])
+          and hook_script.is_file() and "*flow*|*library*" in hook_json["PreToolUse"][0]["hooks"][0]["command"])
     with tempfile.TemporaryDirectory() as tmp:
         data_dir, proj, bare, sub = Path(tmp) / "data", Path(tmp) / "proj", Path(tmp) / "bare", Path(tmp) / "proj" / "deep" / "er"
         sub.mkdir(parents=True)
         bare.mkdir()
         (proj / "flow.toml").write_text("", encoding="utf-8")
+        (proj / "library.toml").write_text("", encoding="utf-8")
 
         def hook(event, env=True, raw=None, **fields):
             payload = {"hook_event_name": event, "cwd": str(proj), **fields} if raw is None else raw
@@ -147,13 +148,13 @@ def main():
         def bash(session, command, **kw):
             return hook("PreToolUse", session_id=session, tool_name="Bash", tool_input={"command": command}, **kw)
 
-        def denied(out):
+        def denied(out, tool="flow"):
             try:
                 o = json.loads(out)["hookSpecificOutput"]
             except (ValueError, KeyError):
                 return False
             return o == {"hookEventName": "PreToolUse", "permissionDecision": "deny",
-                         "permissionDecisionReason": "nothing of this command ran, the other commands chained with the flow command among them: load the `flow` skill (research:flow), then run it again"}
+                         "permissionDecisionReason": f"nothing of this command ran, the other commands chained with the {tool} command among them: load the `{tool}` skill (research:{tool}), then run it again"}
         flow_cmd = 'python3 "${CLAUDE_PLUGIN_ROOT}/skills/flow/scripts/flow.py" state'
         check("a flow command with the skill not loaded is denied, once, with the way out",
               denied(bash("s1", flow_cmd)[1]) and bash("s1", flow_cmd) == (0, "") and bash("s1", "flow state") == (0, ""))
@@ -186,7 +187,7 @@ def main():
                  "python3 PATH/flow.py --json doctor", "flow --root=X doctor", "flow --today 2026-12-13 --root X check", "bash -c 'flow check'",
                  "cd sub && flow check && flow doctor"]
         check("flow check, flow doctor without --fix and flow init --print-instructions pass with the skill not loaded, spend no refusal and leave no marker",
-              all(bash("s8r", c) == (0, "") for c in reads) and not (data_dir / "refused--s8r").exists() and denied(bash("s8r", "flow state")[1]) and (data_dir / "refused--s8r").is_file())
+              all(bash("s8r", c) == (0, "") for c in reads) and not (data_dir / "refused-flow--s8r").exists() and denied(bash("s8r", "flow state")[1]) and (data_dir / "refused-flow--s8r").is_file())
         writes = ["flow doctor --fix", "flow init", "flow state", "flow --root X doctor --fix", "python3 PATH/flow.py doctor --fix --all", "flow doctor --fi", "flow init --records r",
                   "flow init --print", "flow --root X state", "flow --root=X init", "flow --today doctor", "flow --root", "flow check && flow doctor --fix", "flow check; flow log add e.md",
                   "flow doctor && flow state", "bash -c 'flow doctor --fix'", "flow touched", "flow report whatsnext", "flow show task-0001", "flow --json state --check"]
@@ -214,12 +215,86 @@ def main():
               and hook("PreToolUse", session_id="s12", tool_name="Bash", tool_input={"command": ["flow", "check"]}) == (0, "")
               and hook("PreToolUse", session_id="s12", tool_name="Read", tool_input={"command": "flow state"}) == (0, "")
               and hook("SessionStart", session_id="s12") == (0, ""))
-        old = data_dir / "loaded--ancient"
+        lib_cmd = 'python3 "${CLAUDE_PLUGIN_ROOT}/skills/library/scripts/library.py" register "A title" --kind paper'
+        check("a library command with the skill not loaded is denied, once, with the way out, in the library's own words",
+              denied(bash("l1", lib_cmd)[1], "library") and bash("l1", lib_cmd) == (0, "") and bash("l1", "library show key") == (0, ""))
+        hook("PostToolUse", session_id="l2", tool_name="Skill", tool_input={"skill": "research:library"})
+        hook("PostToolUse", session_id="l3", tool_name="Skill", tool_input={"skill": "library"})
+        hook("UserPromptExpansion", session_id="l4", command_name="/research:library")
+        check("the Skill call that loads `research:library` or `library`, and a typed /research:library, let the session's library commands pass, silently",
+              all(bash(s_, lib_cmd) == (0, "") and bash(s_, "library show key") == (0, "") for s_ in ("l2", "l3", "l4")) and (data_dir / "loaded-library--l2").is_file())
+        hook("UserPromptExpansion", session_id="l5", command_name="research:whatsnext")
+        hook("PostToolUse", session_id="l5", tool_name="Read", tool_input={"skill": "research:library"})
+        check("another skill, or another tool naming the library skill, loads nothing", denied(bash("l5", "library show key")[1], "library"))
+        lib_forms = [lib_cmd, "python3 ${CLAUDE_PLUGIN_ROOT}/skills/library/scripts/library.py find x", "python3.12 -u .agents/skills/library/scripts/library.py show key",
+                     "cd sub && FOO=1 python3 /a/b/library.py register T --kind paper", "library show key", "git add -A; library find x | head", "./library.py find x",
+                     "uv run python3 plugins/research/skills/library/scripts/library.py find x", "uv run library.py find x", "timeout 30 python3 library.py find x",
+                     "bash -c 'library find x'", "echo go\npython3 library.py find x"]
+        check("each form the skill and the package give for a library command is one", all(denied(bash(f"lform{i}", c)[1], "library") for i, c in enumerate(lib_forms)))
+        lib_free = ["library check", "python3 PATH/library.py check --staged", "library init --print-instructions", "library --root X check", "library --json check",
+                    "library --today 2026-12-14 --root=X check", "bash -c 'library check'", "cd sub && library check && library init --print-instructions",
+                    "python3 PATH/library.py find --help", "library -h", "library.py register --help", "bash -c 'library show --help'"]
+        check("library check, library init --print-instructions and a help request pass with the skill not loaded, spend no refusal and leave no marker",
+              all(bash("l6", c) == (0, "") for c in lib_free) and not (data_dir / "refused-library--l6").exists()
+              and denied(bash("l6", "library find x")[1], "library") and (data_dir / "refused-library--l6").is_file())
+        lib_writes = ["library init", "library init --dir refs", "library doctor", "library check && library find x", "library --root X find x", "library --root", "library init --print",
+                      "bash -c 'library init'", "library check; library show key", "library show key --help-me", "library find"]
+        check("every other library command is refused, `init` without `--print-instructions` included, and `doctor`, which only the flow has, is not a pass",
+              all(denied(bash(f"lw{i}", c)[1], "library") for i, c in enumerate(lib_writes)))
+        check("the flow's `doctor` pass is the flow's alone: `library doctor` is refused where `flow doctor` passes",
+              bash("l7", "flow doctor") == (0, "") and denied(bash("l7", "library doctor")[1], "library"))
+        check("with no library.toml from the working directory up, a library command passes, and spends no refusal",
+              bash("l8", "library find x", cwd=str(bare)) == (0, "") and denied(bash("l8", "library find x")[1], "library"))
+        (proj.parent / "flowonly").mkdir()
+        (proj.parent / "flowonly" / "flow.toml").write_text("", encoding="utf-8")
+        check("a project with a flow.toml and no library.toml asks for the flow skill only",
+              bash("l9", "library find x", cwd=str(proj.parent / "flowonly")) == (0, "") and denied(bash("l9", "flow state", cwd=str(proj.parent / "flowonly"))[1]))
+        check("a library.toml above the working directory counts", denied(bash("l10", "library find x", cwd=str(sub))[1], "library"))
+        hook("PostToolUse", session_id="x1", tool_name="Skill", tool_input={"skill": "research:flow"})
+        check("a flow load does not cover a library command, which is refused once",
+              denied(bash("x1", "library find x")[1], "library") and bash("x1", "library find x") == (0, "") and bash("x1", "flow state") == (0, ""))
+        hook("PostToolUse", session_id="x3", tool_name="Skill", tool_input={"skill": "research:library"})
+        check("a library load does not cover a flow command, which is refused once",
+              denied(bash("x3", "flow state")[1]) and bash("x3", "flow state") == (0, "") and bash("x3", "library find x") == (0, ""))
+        check("a refusal of the library spends none of the flow's, and the reverse",
+              denied(bash("x4", "library find x")[1], "library") and denied(bash("x4", "flow state")[1]) and bash("x4", "flow state") == (0, "")
+              and denied(bash("x4b", "flow state")[1]) and denied(bash("x4b", "library find x")[1], "library"))
+        both = "flow state && library find x"
+        check("a line that runs both is refused for the first of them in the line's order that is unloaded and not refused yet, once, and the other is asked at its next command",
+              denied(bash("x5", both)[1]) and denied(bash("x5", both)[1], "library") and bash("x5", both) == (0, "")
+              and denied(bash("x6", "library find x; flow state")[1], "library") and denied(bash("x6", "library find x; flow state")[1])
+              and bash("x6", "library find x; flow state") == (0, ""))
+        hook("PostToolUse", session_id="x7", tool_name="Skill", tool_input={"skill": "research:flow"})
+        hook("PostToolUse", session_id="x8", tool_name="Skill", tool_input={"skill": "research:library"})
+        hook("PostToolUse", session_id="x9", tool_name="Skill", tool_input={"skill": "flow"})
+        hook("PostToolUse", session_id="x9", tool_name="Skill", tool_input={"skill": "library"})
+        check("a line that runs both is refused for the tool whose skill is not loaded, and passes where both are",
+              denied(bash("x7", both)[1], "library") and denied(bash("x8", both)[1]) and bash("x9", both) == (0, ""))
+        hook("PostToolUse", session_id="s14", tool_name="Skill", tool_input={"skill": "research:library"})
+        check("a subagent is keyed apart for the library as for the flow: the session's load does not cover it, it is refused once, and its own load covers it",
+              denied(bash("s14", "library find x", agent_id="a1")[1], "library") and bash("s14", "library find x", agent_id="a1") == (0, "") and bash("s14", "library find x") == (0, "")
+              and denied(bash("s14", "library find x", agent_id="a2")[1], "library")
+              and hook("PostToolUse", session_id="s14", agent_id="a3", tool_name="Skill", tool_input={"skill": "research:library"}) == (0, "")
+              and bash("s14", "library find x", agent_id="a3") == (0, ""))
+        check("a command that only names the library script, in a commit message, a here-document or a path, is no library command",
+              all(bash("l11", c) == (0, "") for c in ["git commit -m 'run `library check`; python3 library.py find'", "cat plugins/research/skills/library/scripts/library.py", "echo library find",
+                                                      "python3 other.py library.py", "ls library", "cat <<'EOF'\nlibrary find x\nEOF"]) and denied(bash("l11", "library find x")[1], "library"))
+        pre_cmd = hook_json["PreToolUse"][0]["hooks"][0]["command"]
+
+        def filtered(session, command):
+            """The PreToolUse command of hooks.json itself, as Claude Code runs it, over a Bash call's input."""
+            payload = {"hook_event_name": "PreToolUse", "cwd": str(proj), "session_id": session, "tool_name": "Bash", "tool_input": {"command": command}}
+            r = subprocess.run(["bash", "-c", pre_cmd], input=json.dumps(payload), capture_output=True, text=True, timeout=30,
+                               env={**os.environ, "CLAUDE_PLUGIN_DATA": str(data_dir), "CLAUDE_PLUGIN_ROOT": str(PLUGINS["research"])})
+            return r.stdout
+        check("the PreToolUse command of hooks.json sends a flow command and a library command to the script, and a command naming neither passes unread",
+              denied(filtered("f1", "flow state")) and denied(filtered("f2", "library find x"), "library") and filtered("f3", "ls") == "" and filtered("f3", "flow state") != "")
+        old = data_dir / "loaded-flow--ancient"
         old.write_text("", encoding="utf-8")
         os.utime(old, (time.time() - 5 * 86400, time.time() - 5 * 86400))
         hook("UserPromptExpansion", session_id="s13", command_name="research:flow")
         check("a marker older than a few days is removed when a new one is written, a recent one is kept",
-              not old.exists() and (data_dir / "loaded--s13").is_file() and (data_dir / "loaded--s3").is_file())
+              not old.exists() and (data_dir / "loaded-flow--s13").is_file() and (data_dir / "loaded-flow--s3").is_file())
 
     print("manifests")
     market = json.loads((ROOT / ".claude-plugin/marketplace.json").read_text())

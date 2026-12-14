@@ -157,6 +157,23 @@ It ties no entry to a card, which is `library check`'s L12.
 `resolve`, `verify`, `fetch`, `restore` and `watch` call arXiv, doi.org, Crossref, OpenAlex, the OpenCitations index, GitHub's API and, when asked, zbMATH, Semantic Scholar and Unpaywall; they read three optional environment variables and never a file.
 [What goes online, and what runs](../network.md) lists the hosts, the variables and the limits; nothing else in the kit leaves the machine.
 
+## The hook that asks for the skill
+
+The skill's text is where the commands' flags and the card's forms are in one place, and a session that never loads it learns them by being refused.
+Claude Code has no way for a skill to name a skill it needs, so the `research` plugin ships a hook, `hooks/hooks.json` over `hooks/skill_hook.py`, one Python file on the standard library, that asks for it; the same hook asks for the `flow` skill, and the library's markers and refusals are kept apart from the flow's:
+
+- A Skill call that loads `research:library` (or `library`), and a typed `/research:library`, write a marker file under the plugin's data directory, `${CLAUDE_PLUGIN_DATA}`, named from the library, the session's id and, in a subagent, the agent's id as well.
+- A Bash call that runs the library script (`python3 PATH/library.py …`, with an environment assignment, `uv run`, `timeout` or an interpreter's option before it, the script run by its own name, a `bash -c` over one, or the `library` console script) in a project whose `library.toml` stands at or above the working directory, and that finds no library marker, is denied once, with the reason "nothing of this command ran, the other commands chained with the library command among them: load the `library` skill (research:library), then run it again", and the refusal is recorded.
+- The session's, or the subagent's, next library command passes, loaded or not, so one refusal at most and a command taken for a library command by mistake locks nobody out.
+A library command that only asks for help, `-h` or `--help` among its arguments, is not refused, so `python3 PATH/library.py register --help` runs before the skill is loaded.
+Nor are two reads an upgrade runs, `library check` and `library init --print-instructions`, each passing with no marker and spending no refusal; every other command, the other reads included, asks for the skill.
+A line that runs both a flow command and a library command is refused for the first of them, in the line's order, whose skill is not loaded and which has not been refused yet, once; the other is asked for at its next command.
+The hook reads the command's text, so a script named through a shell variable is not seen; nothing is built for that case.
+A command that only names the script, in quotes (a commit message of several lines among them), in a comment or in a here-document, is not a library command.
+Anything the hook cannot read, a missing data directory included, passes it with no output, and a pass prints nothing; markers older than a few days are removed when a new one is written.
+
+It is Claude Code's alone: another agent that installs the plugin runs no hook, and loses nothing but the reminder.
+
 ## Words
 
 - **card** — one file per referred work: its fields, how it was read, our notes, its extracts, its copy.
