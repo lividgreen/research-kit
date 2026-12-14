@@ -4,6 +4,19 @@ Each release is a tag; the version is read from the tag and the version fields `
 
 ## Unreleased
 
+**Upgrading**: move the plugins and the hooks' `rev` as [Install](docs/install.md#following-the-releases) says and restart; nothing in a project changes, and a project at v0.17.0 moves straight to this release, v0.17.1's paragraph asking nothing more.
+Under Claude Code a session's first library command is now refused once where the `library` skill is not loaded, as a flow command is where the `flow` skill is not loaded; `library check` and `library init --print-instructions` pass.
+
+The `research` plugin:
+
+- The hook asks for the `library` skill as it asks for the `flow` skill: a session's first library command, in a project whose `library.toml` stands at or above the working directory, is refused once with the way out where the `library` skill is not loaded; a help request, `library check` and `library init --print-instructions` pass unloaded, a flow load covers no library command nor the reverse, and a line that runs both is refused for the first of them that is unloaded; the script is renamed `hooks/skill_hook.py`, and `docs/research/library.md` gains the section that says how it recognises a command.
+- The pins step names the kit's `rev` as edited by hand: the probe's step reads "set the hooks' `rev` to T in .pre-commit-config.yaml, on the kit's entry by hand (`prek autoupdate` or `pre-commit autoupdate` moves every repository's `rev` in the file, the others' too)", and the step a flow script behind the project's release prints says the same of remote hooks, since `prek autoupdate` moves every repository's pin of the file.
+- The setup probe no longer judges the root `Makefile`'s `check` target: its `Makefile` item and the make imitation behind it are removed, how a project runs its checks being its own business; the wrapper scan over the Makefile's recipe lines stays.
+
+The `formal` plugin:
+
+- The `formal` probe's pins step names the kit's `rev` as edited by hand, in the same words as the `research` plugin's.
+
 ## v0.17.1 — 2026-12-14
 
 **Upgrading**: move the plugins and the hooks' `rev` as [Install](docs/install.md#following-the-releases) says and restart; nothing in a project changes.

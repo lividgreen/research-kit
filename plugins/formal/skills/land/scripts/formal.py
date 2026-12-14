@@ -4197,7 +4197,9 @@ def selftest_cases():
             r = kit_pins(root, ver, latest=lambda: ("v99.0.0", None))
             expect("pins at one tag behind the latest release move to it",
                    not r["ok"] and r["target"] == "v99.0.0" and "claude plugin update formal@research-kit --scope project" in r["commands"]
-                   and f"after v{ver} up to v99.0.0, in {kit_changelog('v99.0.0')}" in str(r["releases"]), r["detail"])
+                   and f"after v{ver} up to v99.0.0, in {kit_changelog('v99.0.0')}" in str(r["releases"])
+                   and "set the hooks' `rev` to v99.0.0 in .pre-commit-config.yaml, on the kit's entry by hand "
+                   "(`prek autoupdate` or `pre-commit autoupdate` moves every repository's `rev` in the file, the others' too)" in r["commands"], r["detail"])
             expect("kit_changelog names the changelog at a release tag, and at main only for what is no release tag",
                    kit_changelog("v0.9.1") == "https://raw.githubusercontent.com/lividgreen/research-kit/v0.9.1/CHANGELOG.md"
                    and kit_changelog("<tag>") == kit_changelog(None) == "https://raw.githubusercontent.com/lividgreen/research-kit/main/CHANGELOG.md")
@@ -4653,7 +4655,7 @@ def kit_pins(root, version, record=None, latest=None, dirty=None, main_tree=None
         steps += [f"claude plugin install {n} --scope project" for n in missing]
         moves = bool(steps)  # a plugin or the marketplace moves: the session is to restart
         if tags.get("the hooks' rev", T) != T:
-            steps.append(f"set the hooks' `rev` to {T} in .pre-commit-config.yaml (`prek autoupdate` or `pre-commit autoupdate` does it)")
+            steps.append(f"set the hooks' `rev` to {T} in .pre-commit-config.yaml, on the kit's entry by hand (`prek autoupdate` or `pre-commit autoupdate` moves every repository's `rev` in the file, the others' too)")
         if local:
             steps.append(f"replace the local hooks {', '.join(f'`{h}`' for h in local)} in .pre-commit-config.yaml with the kit's, pinned by `rev`: "
                          f"`repo: https://github.com/{KIT_REPO}`, `rev: {T}`, the kit's hooks (`flow-check`, `library-check`, `formal-check`, "

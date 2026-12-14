@@ -590,7 +590,7 @@ The targets of a bound form are the resolver's, so the flow reads no path out of
 
 `[kit] release` is a committed fact of the project, so a script on any machine reads the same answer.
 The flow's script reads its own release from the `SKILL.md` beside it, or from the package the remote hooks install; a copy of the script alone has none and refuses nothing on the marker.
-Where the marker is newer than the script, the project was migrated on another machine or checkout and this plugin, or this hook's pinned tag, is behind: every write (a transition, `flow init --force`, `flow doctor --fix`, `flow log add`, `flow index`) is refused and `flow check` reports the mismatch as a problem (exit 1), each naming both releases and the commands that move the plugin, `claude plugin marketplace update research-kit`, `claude plugin update research@research-kit --scope project` and a restart, or `prek autoupdate` for remote hooks; the reads answer, with a warning on the standard error first.
+Where the marker is newer than the script, the project was migrated on another machine or checkout and this plugin, or this hook's pinned tag, is behind: every write (a transition, `flow init --force`, `flow doctor --fix`, `flow log add`, `flow index`) is refused and `flow check` reports the mismatch as a problem (exit 1), each naming both releases and the commands that move the plugin, `claude plugin marketplace update research-kit`, `claude plugin update research@research-kit --scope project` and a restart, or, for remote hooks, the kit's `rev` set by hand (`prek autoupdate` or `pre-commit autoupdate` moves every repository's `rev` in the file); the reads answer, with a warning on the standard error first.
 The hooks' `rev` is committed, so a checkout gets the tag the migrating commit moved it to.
 Where the marker is older than the script, nothing refuses: `flow state` prints one line first, `the setup was last brought to vX; this is vY: run /research:research-init`, and `flow check` says nothing.
 A `flow.toml` without the line, written before v0.7.0, is a thing for `flow doctor`'s hand, never mechanical, since the machine does not know which release the project stood at.
@@ -704,13 +704,14 @@ A bound module keeps a short bold label that opens a paragraph with the sentence
 ## The hook that asks for the skill
 
 The skill's text is where the closing forms, the order of a transition and the commands' flags are in one place, and a session that never loads it learns them by being refused.
-Claude Code has no way for a skill to name a skill it needs, so the `research` plugin ships a hook, `hooks/hooks.json` over `hooks/flow_skill.py`, one Python file on the standard library, that asks for it:
+Claude Code has no way for a skill to name a skill it needs, so the `research` plugin ships a hook, `hooks/hooks.json` over `hooks/skill_hook.py`, one Python file on the standard library, that asks for it:
 
 - A Skill call that loads `research:flow` (or `flow`), and a typed `/research:flow`, write a marker file under the plugin's data directory, `${CLAUDE_PLUGIN_DATA}`, named from the session's id and, in a subagent, the agent's id as well.
 - A Bash call that runs the flow script (`python3 PATH/flow.py …`, with an environment assignment, `uv run`, `timeout` or an interpreter's option before it, the script run by its own name, a `bash -c` over one, or the `flow` console script) in a project whose `flow.toml` stands at or above the working directory, and that finds no marker, is denied once, with the reason "nothing of this command ran, the other commands chained with the flow command among them: load the `flow` skill (research:flow), then run it again", and the refusal is recorded.
 - The session's, or the subagent's, next flow command passes, loaded or not, so one refusal at most and a command taken for a flow command by mistake locks nobody out.
 A flow command that only asks for help, `-h` or `--help` among its arguments, is not refused, so `python3 PATH/flow.py evidence --help` runs before the skill is loaded.
 Nor are three reads an upgrade runs, `flow check`, `flow doctor` without `--fix` and `flow init --print-instructions`, each passing with no marker and spending no refusal; every other command, the other reads included, asks for the skill.
+The same file asks for the `library` skill in the same way, each tool's marker and refusal kept apart; [the library's page](library.md#the-hook-that-asks-for-the-skill) says how.
 The hook reads the command's text, so a script named through a shell variable is not seen; nothing is built for that case.
 A command that only names the script, in quotes (a commit message of several lines among them), in a comment or in a here-document, is not a flow command.
 Anything the hook cannot read, a missing data directory included, passes it with no output, and a pass prints nothing; markers older than a few days are removed when a new one is written.
