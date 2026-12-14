@@ -931,17 +931,15 @@ def ranks_text(ids):
 
 
 def parse_ranks(text):
-    """The ranked list read from the ranks file's text: the title and the one paragraph under it are passed, then each
-    line that is not blank is an item `- ID`, or is put down as a line that is no item (its number, from 1)."""
+    """The ranked list read from the ranks file's text: the kit's own title and paragraph (`RANKS_TITLE`, `RANKS_INTRO`) are passed
+    where they stand first, then each line that is not blank is an item `- ID`, or is put down as a line that is no item (its
+    number, from 1): any other line, one directly under the paragraph included, is a line the next write would drop."""
     lines = text.removeprefix("\ufeff").split("\n")
     ids, bad, i = [], [], 0
-    while i < len(lines) and not lines[i].strip():
-        i += 1
-    if i < len(lines) and lines[i].startswith("#"):
-        i += 1
+    for kit_line in (RANKS_TITLE, RANKS_INTRO):
         while i < len(lines) and not lines[i].strip():
             i += 1
-        while i < len(lines) and lines[i].strip() and not RANKS_ITEM.match(lines[i]):
+        if i < len(lines) and lines[i].strip() == kit_line:
             i += 1
     for n in range(i, len(lines)):
         if not lines[n].strip():
@@ -972,8 +970,18 @@ def ranks_of(cfg, recs):
     return held if held is not None else read_ranks(cfg)
 
 
+def refuse_bad_ranks(cfg, ranks):
+    """A write of the ranks file refused while the file holds a line that is no item: the kit rewrites the file from its items,
+    so the line would be dropped.  Each such line is named, one a line, the way V14 names it."""
+    if ranks.bad:
+        where = rel(cfg, cfg.ranks)
+        raise Refused("\n".join(f"{where}:{n} is no item (`{text.rstrip()}`): make it `- ID` or delete it, then run the command again" for n, text in ranks.bad))
+
+
 def write_ranks(cfg, ranks):
-    """The ranks file written once, journaled, where its text is not what it holds: a missing file is made."""
+    """The ranks file written once, journaled, where its text is not what it holds: a missing file is made.  Refused, nothing
+    written, where the file holds a line that is no item."""
+    refuse_bad_ranks(cfg, ranks)
     text = ranks_text(ranks.ids)
     old = cfg.ranks.read_text(encoding="utf-8") if cfg.ranks.is_file() else None
     if old == text:
@@ -4100,6 +4108,9 @@ SPLIT_OUT = ("references", "serves", "blocked_by")  # what the card holds that a
 WHOLE = "whole"  # in an `in` row's `to`: the link is about the whole and stays on the split card
 SPLIT_REASON = "split into its parts"
 SPLIT_PART_KEYS = ("part", "id", "title", "summary", "body", "tags", "value", "size")
+# The keys of each other row, as `--plan` writes them: an `out` row names an `item` where it is a block's, else an `id` and its `title`.
+SPLIT_ROW_KEYS = {"split": ("split", "kind", "title"), "evidence": ("evidence", "to"), "in": ("in", "id", "title", "state", "to"),
+                  "out": {True: ("out", "item", "to"), False: ("out", "id", "title", "to")}}
 # What the apply says of its run, for the line it prints and the keys of `--json`: the card, its parts, the links moved and kept.
 _SPLIT = {}
 
@@ -4184,6 +4195,13 @@ def split_read(cfg, recs, x, source, today):
             continue
         rows.append((n, which[0], row))
     unreadable = bool(problems)  # a row that does not read: what the plan holds and lacks is not judged on the rest
+    for n, k, row in rows:  # a key a row has not, as `--plan` writes the row: refused on its line, the row read as it stands
+        if k == "part":
+            continue
+        keys = SPLIT_ROW_KEYS[k] if k != "out" else SPLIT_ROW_KEYS["out"][row["out"] == "blocked_by"]
+        unknown = [key for key in row if key not in keys]
+        if unknown:
+            line(n, f"the {k} row has no key {', '.join(map(json.dumps, unknown))}; its keys are {', '.join(keys)}")
     heads = [(n, r) for n, k, r in rows if k == "split"]
     if not heads:
         raise Refused(f"the plan holds no header row, {{\"split\": \"{x.id}\", \"kind\": …, \"title\": …}}: run --plan again")
@@ -4238,6 +4256,11 @@ def split_read(cfg, recs, x, source, today):
                 else:
                     part["id"] = c.id
                     by_id[c.id] = label
+                    gain = [e for e in dict.fromkeys(c["evidence"] or []) if e not in (x["evidence"] or [])] if x.type == "finding" else []
+                    out_of = outside_forms(cfg, gain)
+                    if out_of and x["exception"] is None:  # the composite gains the part's items, and an item outside `forms` needs the exception
+                        line(n, f"part {label} is {c.id}, which holds {', '.join(f'`{e}`' for e in out_of)}, outside `forms`: "
+                                f"the composite {x.id} would gain it and holds no exception")
             continue
         try:
             for key in ("title", "summary", "body"):
@@ -4453,6 +4476,15 @@ def cmd_split(cfg, recs, a, today):
                 c.fm["exception"] = x["exception"]
                 c.fm = {**{k: c.fm[k] for k in SCHEMA["finding"] if k in c.fm}, **{k: v for k, v in c.fm.items() if k not in SCHEMA["finding"]}}
             clear_crosscheck(c, today, "evidence added: " + ", ".join(f"`{e}`" for e in new_items))
+    gained = {}  # a finding's composite gains each item a part that exists holds and it lacks: the parts in label order, each one's items in its order
+    if x.type == "finding":
+        for p in sorted((p for p in plan["parts"] if p["id"] is not None), key=lambda p: p["label"]):
+            more = [e for e in dict.fromkeys(recs[p["id"]]["evidence"] or []) if e not in (x["evidence"] or [])]
+            if more:
+                x.fm["evidence"] = list(x["evidence"] or []) + more
+                gained[p["id"]] = more
+        if gained:
+            clear_crosscheck(x, today, "evidence added: " + ", ".join(f"`{e}`" for more in gained.values() for e in more))
     for (field, rid), to in plan["in"].items():  # each link that names the card leaves it for the parts its row names
         r, keep, to_ids = touch(recs[rid]), WHOLE in to, [ids[l] for l in to if l != WHOLE]
         if field == "answered_by":
@@ -4482,6 +4514,8 @@ def cmd_split(cfg, recs, a, today):
                 took.append(f"its {field} {', '.join(got)}")
         if took:
             words.append(f"To {ids[l]}: {'; '.join(took)}.")
+    for pid, more in gained.items():  # a sentence a part that gave the composite any item
+        words.append(f"Gained from {pid}: {', '.join(f'`{e}`' for e in more)}.")
     stays = [(f, rid) for (f, rid), to in plan["in"].items() if WHOLE in to]
     if stays:
         words.append(f"Kept on {x.id}: " + "; ".join(f"the {f} of {', '.join(r for g, r in stays if g == f)}" for f in SPLIT_IN if any(g == f for g, _ in stays)) + ".")
@@ -7476,6 +7510,7 @@ def doctor(cfg, today):
                     write_whole(cfg.ranks, ranks_text(rank_plan))
                 fm.pop("rank", None)
             add(f"rank: {scalar(fm['rank'])}", now, "rank-file", fix_rank)
+            out[-1]["ranks_write"] = bool(rank_plan)  # the fix writes the ranks file, which a line that is no item refuses
     return out
 
 
@@ -7723,6 +7758,8 @@ def doctor_fix(cfg, items):
     Returns (the counts by class, the items left to the hand, the ids of the records changed, and for each class the records
     it was written on, a path for an edit that is no record's), an item whose move finds its destination taken among the
     items left."""
+    if any(it.get("ranks_write") for it in items if it["fix"] is not None):  # before the first edit: the ranks file is rewritten from its items
+        refuse_bad_ranks(cfg, read_ranks(cfg))
     fixed, left = Counter(), [it for it in items if it["fix"] is None]
     changed, written = set(), defaultdict(set)
     moves = defaultdict(list)
@@ -13290,6 +13327,36 @@ def _selftest(mint_body):
         expect("a missing ranks file reads as an empty list: nothing ranked, the check green, and the first ranking writes the file",
                runK(["find", "--ranked"])[1]["records"] == [] and runK(["check"])[0] == 0 and runK(["rank", td, "1"])[0] == 0 and cK.ranks.is_file()
                and listK() == [td])
+        # a line of the ranks file that is no item: every write of the file refuses and names it, and writes nothing
+        treeK = lambda: {str(x.relative_to(rK)): x.read_bytes() for x in sorted(rK.rglob("*")) if x.is_file()}
+        tk1 = runK(["task", "A task beside a stray line", "--summary", "s"])[1]["created"][0]
+        cK.ranks.write_text(cK.ranks.read_text(encoding="utf-8") + "- not an item\nwords of the hand\n", encoding="utf-8")
+        bad = parse_ranks(cK.ranks.read_text(encoding="utf-8")).bad
+        said = [f"{rel(cK, cK.ranks)}:{n} is no item (`{t}`): make it `- ID` or delete it, then run the command again" for n, t in bad]
+        was = treeK()
+        expect("the ranks file holds two lines that are no item", len(bad) == 2 and listK() == [td])
+        # a line anywhere but among the kit's own title and paragraph is no item, one directly under the paragraph (no blank line) included
+        plain = ranks_text(["a-1", "b-2"])
+        top, para, rest = plain.split("\n\n", 2)
+        expect("the kit's own file reads clean, and a line is no item wherever it is written: under the paragraph with or without a blank line, before the title, "
+               "in a title or paragraph that is not the kit's, between the items",
+               parse_ranks(plain).bad == [] and parse_ranks(ranks_text([])).bad == [] and parse_ranks("").bad == []
+               and parse_ranks(f"{top}\n\n{para}\nwords\n\n{rest}").bad == [(4, "words")] and parse_ranks(f"{top}\n\n{para}\n\nwords\n{rest}").bad == [(5, "words")]
+               and parse_ranks(f"{top}\n\n{para}\nwords\n{rest}").ids == ["a-1", "b-2"] and parse_ranks(f"words\n{plain}").bad[0] == (1, "words")
+               and [n for n, _ in parse_ranks(plain.replace("# Ranks", "# My ranks")).bad] == [1, 3] and [n for n, _ in parse_ranks(plain.replace("The ranked", "My ranked")).bad] == [3]
+               and parse_ranks(plain.replace("- a-1\n", "- a-1\nwords\n")).bad == [(6, "words")] and parse_ranks(plain.replace("\n", "\r\n")).bad == [])
+        for what, argv in (("a ranking by insert", ["rank", tk1, "1", "--insert"]), ("a ranking by place", ["rank", tk1, "2"]), ("rank --set", ["rank", "--set", tk1, td]),
+                           ("a clearing", ["rank", td, "--clear"]), ("a closing of a ranked card", ["remove", td, "--reason", "no longer needed"])):
+            rc, p = runK(argv)
+            expect(f"planted: {what} while the ranks file holds a line that is no item is refused, each line named, and the tree is as it was",
+                   rc == 1 and [x["msg"] for x in p["problems"]] == ["\n".join(said)] and was == treeK())
+        rc, p = runK(["remove", tk1, "--reason", "a card that is not ranked"])
+        expect("the closing of a card that is not on the list writes no ranks file, so the stray lines do not stop it", rc == 0)
+        cK.ranks.write_text(ranks_text([td]), encoding="utf-8")
+        tk2 = runK(["task", "A task beside no stray line", "--summary", "s"])[1]["created"][0]
+        rc1, p1 = runK(["rank", tk2, "1", "--insert"])
+        rc2, p2 = runK(["remove", td, "--reason", "no longer needed"])
+        expect("after the lines are deleted a ranking and a closing both pass", rc1 == 0 and rc2 == 0 and listK() == [tk2])
     # the doctor moves the ranks of a tree that holds them in its records into the file
     with tempfile.TemporaryDirectory() as tD:
         rD = Path(tD)
@@ -13316,6 +13383,14 @@ def _selftest(mint_body):
                len(rank_items) == 8 and pl["summary"].get("rank-file") == 8
                and {x["path"]: x["now"] for x in rank_items if "as its item" in x["now"]}
                == {rel(cD, load_all(cD)[i].path): f"moved into {rel(cD, cD.ranks)} as its item {n}, and the field deleted" for n, i in enumerate((d4, d1, d2, e1, e2), 1)})
+        treeD = lambda: {str(x.relative_to(rD)): x.read_bytes() for x in sorted(rD.rglob("*")) if x.is_file()}
+        cD.ranks.write_text(ranks_text([]) + "\nd4 first, then d1\n", encoding="utf-8")
+        was = treeD()
+        rc, pl = runD(["doctor", "--fix"])
+        expect("planted: `doctor --fix` that would write the ranks file refuses, naming a line that is no item, and writes nothing, the records' fields included",
+               rc == 1 and [x["msg"] for x in pl["problems"]] == [f"{rel(cD, cD.ranks)}:5 is no item (`d4 first, then d1`): make it `- ID` or delete it, then run the command again"]
+               and was == treeD())
+        cD.ranks.unlink()
         rc, pl = runD(["doctor", "--fix"])
         recs_ = load_all(cD)
         expect("doctor --fix writes the ranks file in that order, a closed card and an unranked one left out, deletes the field of all eight, and the check is clean",
@@ -13365,6 +13440,38 @@ def _selftest(mint_body):
             rc, wn = runG(["report", "whatsnext"])
             expect("whatsnext's Next by rank compares with a base that holds the ranks file: the Change column reads each place at that commit",
                    rc == 0 and change(wn) == {gc: "up from 3", gb: "down from 1", ga: "down from 2"} and [x["id"] for x in wn["next"]] == [gc, gb, ga])
+            # `flow touched` names the cards re-ranked only where they are twenty or fewer, and counts them where they are more
+            git_("add", "-A")
+            git_("commit", "-q", "--no-verify", "-m", "a new order")
+
+            def migrated(n):
+                """The tree raised to n cards, committed as the model before this one wrote it (`rank` in each card, no ranks file), then migrated by hand;
+                returns the commit before the migration."""
+                while len([r for r in load_all(cG).values() if r.type in CARDS]) < n:
+                    runG(["task", "A filler task", "--summary", "s"])
+                git_("add", "-A")
+                git_("commit", "-q", "--no-verify", "-m", f"{n} cards")
+                cards, order = [r for r in load_all(cG).values() if r.type in CARDS], parse_ranks(cG.ranks.read_text(encoding="utf-8")).ids
+                for r in cards:
+                    r.path.write_text(render(with_rank(r), r.body), encoding="utf-8")
+                cG.ranks.unlink()
+                git_("add", "-A")
+                git_("commit", "-q", "--no-verify", "-m", f"{n} cards, the ranks as fields")
+                before = git_("rev-parse", "HEAD")
+                cG.ranks.write_text(ranks_text(order), encoding="utf-8")
+                for r in cards:
+                    r.path.write_text(render(r.fm, r.body), encoding="utf-8")
+                runG(["index"])
+                return before
+            base = migrated(20)
+            rc, pl = runG(["touched", "--since", base])
+            expect("twenty cards re-ranked only are named, the ids on one line", rc == 0 and len(pl["reranked_only"]) == 20
+                   and f"re-ranked only: {', '.join(pl['reranked_only'])}\n" in text_of(cG, ["touched", "--since", base], day="2026-12-05"))
+            base = migrated(21)
+            rc, pl = runG(["touched", "--since", base])
+            said = text_of(cG, ["touched", "--since", base], day="2026-12-05")
+            expect("twenty-one cards re-ranked only are counted, and `--json` keeps every id",
+                   rc == 0 and len(pl["reranked_only"]) == 21 and "re-ranked only: 21 card(s), the ids under --json\n" in said and pl["reranked_only"][0] not in said)
     # the reports of whatsnext and freeze: the frame the script prints, a statuses computed against the base, a mark for the agent's lines
     with tempfile.TemporaryDirectory() as t13:
         r13 = Path(t13)
@@ -14220,6 +14327,17 @@ def _selftest(mint_body):
             rc, pl = js17(["split", q17, "--from", str(plan17(q17, lambda r, m=mut: m(fill()(r)), "one.jsonl"))])
             expect(f"planted: {what} is refused in one line, naming the row, with no refusal that follows from it (no `no part of the plan`, no `two parts or more`)",
                    rc == 1 and len(pl["problems"]) == 1 and pl["problems"][0]["msg"].startswith("line ") and "no part of the plan" not in pl["problems"][0]["msg"])
+        for row_name, ident, route, pick, keys in (
+                ("split", q17, None, lambda r: "split" in r, "split, kind, title"),
+                ("out", q17, None, lambda r: r.get("out") == "serves", "out, id, title, to"),
+                ("in", q17, None, lambda r: r.get("id") == f1 and "in" in r, "in, id, title, state, to"),
+                ("evidence", fa, {pr17: ["B"]}, lambda r: r.get("evidence") == rf17, "evidence, to")):
+            kp = plan17(ident, lambda r, f=fill(route), pick=pick: {**f(r), "bogus": 1} if pick(r) else f(r), f"key-{row_name}.jsonl")
+            at = next(i for i, l in enumerate(kp.read_text(encoding="utf-8").splitlines(), 1) if '"bogus"' in l)
+            was = tree17()
+            rc, pl = js17(["split", ident, "--from", str(kp)])
+            expect(f"planted: an unknown key in a `{row_name}` row is refused on its line, as the only refusal, the tree as it was",
+                   rc == 1 and [x["msg"] for x in pl["problems"]] == [f'line {at}: the {row_name} row has no key "bogus"; its keys are {keys}'] and was == tree17())
         refuse17(plan17(fa, fill({rf17: ["A"], st17: ["A"], pr17: ["A"], qa: ["A"]}), "fa1.jsonl"), fa, "part B takes no evidence item: a finding rests on evidence", "a part of a finding that takes no item")
         refuse17(plan17(fa, fill({st17: []}), "fa2.jsonl"), fa, f"{st17} goes to no part: a composite's evidence is its parts' evidence", "an evidence item that goes to no part")
         refuse17(plan17(fa, lambda r: None if r.get("evidence") == rf17 else fill()(r), "fa3.jsonl"), fa, "the card has an evidence item the plan does not hold", "a plan missing an evidence item")
@@ -14314,6 +14432,61 @@ def _selftest(mint_body):
                recs[pb_]["exception"] == recs[fa]["exception"] == "The person directed it on 2026-09-01." and recs[pa_]["exception"] is None)
         expect("the question the finding answered is answered by the part its row names", recs[qa]["answered_by"] == pb_ and recs[qa]["state"] == "answered" and pl["moved"] == 1 and pl["kept"] == 0)
         expect("the check is clean after a finding is split", clean17() == [])
+
+        # a finding split with a part that exists: the composite gains the items the part holds and it lacks, and an item outside `forms` needs its exception
+        ru, rv, rw = "reference:https://example.org/three", "reference:https://example.org/four", "peer-reviewed:jones2021"
+        rec17 = lambda ident: ld()[ident]
+        fu = mk17(["finding", "Three readings of the rate", "--evidence", rf17, st17])
+        js17(["crosscheck", fu, "--by", "a fresh reader", "--body", body17])
+        fx = mk17(["finding", "A fourth reading of the rate", "--evidence", rv, ru])
+        px = plan17(fu, lambda r: {**r, "to": ["A"]} if "evidence" in r else fill()(r), "union.jsonl")
+        rows = [json.loads(l) for l in px.read_text(encoding="utf-8").splitlines()]
+        rows = [r for r in rows if r.get("part") != "B"]
+        rows.insert(2, {"part": "B", "id": fx})
+        px.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+        rc, pl = js17(["split", fu, "--from", str(px)])
+        recs = ld()
+        ua = pl["created"][0]
+        expect("a split with a part that exists: the composite gains each item the part holds and it lacks, after its own, and the part keeps its own in its order",
+               rc == 0 and recs[fu]["evidence"] == [rf17, st17, rv, ru] and recs[fx]["evidence"] == [rv, ru] and recs[ua]["evidence"] == [rf17, st17]
+               and recs[fu]["references"] == [ua, fx])
+        expect("the composite's evidence equals the union of its parts' evidence after a part that exists is gained from",
+               set(recs[ua]["evidence"]) | set(recs[fx]["evidence"]) == set(recs[fu]["evidence"]))
+        expect("the note on the composite says what it gained from the part, after the sentences that say what moved, and its second read is cleared with the evidence added",
+               f"Gained from {fx}: `{rv}`, `{ru}`." in recs[fu].body and recs[fu]["crosscheck"] is None
+               and f"cleared: evidence added: `{rv}`, `{ru}`" in recs[fu].body and fu in [i for i, _ in _CLEARED])
+        expect("the check is clean after a finding is split with a part that exists", clean17() == [])
+        # two parts that exist, the one minted first labelled B: the composite gains from them in label order, not in the order of their ids or of the rows
+        r1, r2 = "reference:https://example.org/five", "reference:https://example.org/six"
+        fk = mk17(["finding", "An eighth reading of the rate", "--evidence", rf17])
+        p1, p2 = mk17(["finding", "A ninth reading of the rate", "--evidence", r1]), mk17(["finding", "A tenth reading of the rate", "--evidence", r2])
+        pk = plan17(fk, lambda r: {**r, "to": ["A"]} if "evidence" in r else fill()(r), "labels.jsonl")
+        rows = [json.loads(l) for l in pk.read_text(encoding="utf-8").splitlines() if json.loads(l).get("part") not in ("A", "B")]
+        rows[1:1] = [{"part": "B", "id": p1}, {"part": "A", "id": p2}]
+        pk.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+        rc, pl = js17(["split", fk, "--from", str(pk)])
+        recs = ld()
+        expect("the composite gains from the parts that exist in label order, and its note names them in that order",
+               rc == 0 and recs[fk]["evidence"] == [rf17, r2, r1] and f"Gained from {p2}: `{r2}`.\nGained from {p1}: `{r1}`." in recs[fk].body.replace(" Gained", "\nGained"))
+        # an item outside `forms` that the composite would gain: refused, naming the part's row, where the composite has no exception
+        fy = mk17(["finding", "A fifth reading of the rate", "--evidence", rf17])
+        fz = mk17(["finding", "A sixth reading of the rate", "--evidence", rw, "--exception", "The person directed it on 2026-09-01."])
+        pz = plan17(fy, lambda r: {**r, "to": ["A"]} if "evidence" in r else fill()(r), "outside.jsonl")
+        rows = [json.loads(l) for l in pz.read_text(encoding="utf-8").splitlines() if json.loads(l).get("part") != "B"]
+        rows.insert(2, {"part": "B", "id": fz})
+        pz.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+        refuse17(pz, fy, f"line 3: part B is {fz}, which holds `{rw}`, outside `forms`: the composite {fy} would gain it and holds no exception",
+                 "a part that exists holding an item outside `forms` that a composite with no exception would gain")
+        # where the composite has one, the item is gained and the exception stays as it is
+        fe = mk17(["finding", "A seventh reading of the rate", "--evidence", rf17, pr17, "--exception", "The person directed it on 2026-09-02."])
+        pe = plan17(fe, lambda r: {**r, "to": ["A"]} if "evidence" in r else fill()(r), "excepted.jsonl")
+        rows = [json.loads(l) for l in pe.read_text(encoding="utf-8").splitlines() if json.loads(l).get("part") != "B"]
+        rows.insert(2, {"part": "B", "id": fz})
+        pe.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+        rc, pl = js17(["split", fe, "--from", str(pe)])
+        recs = ld()
+        expect("where the composite holds an exception the items are gained and the exception stays as it is, the check clean",
+               rc == 0 and recs[fe]["evidence"] == [rf17, pr17, rw] and recs[fe]["exception"] == "The person directed it on 2026-09-02." and clean17() == [])
 
         # a task split while blocked on a date: the date is kept and the parts are added, an item a row moved goes to its part
         tq = mk17(["question", "A question the task waits on"])
@@ -16013,7 +16186,8 @@ def _dispatch(cfg, a, today, as_json, quiet):
                     emit(f"{x['id']} — {x['title']} ({x['type']}, {x['state']})" if x["type"] else f"{x['id']} — gone ({x['path']})")
                 emit(f"{len(rows)} record(s) changed {said}" + (", not named by a line the log gained since" if a.unnamed else ""))
                 if moved:
-                    emit(f"re-ranked only: {', '.join(moved)}")
+                    emit(f"re-ranked only: {', '.join(moved)}" if len(moved) <= SHOW_REFERRERS
+                         else f"re-ranked only: {len(moved)} card(s), the ids under --json")
         elif a.cmd == "about":
             if a.budget is None:
                 a.budget = cfg.read_budget

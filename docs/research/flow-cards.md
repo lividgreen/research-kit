@@ -90,6 +90,7 @@ The ranked list, first to last, one card a line, written by `flow rank` and by a
 - question-0002
 ```
 
+The title and the paragraph are the kit's own words, so a line written in their place or beside them, under the paragraph included, is a line that is no item.
 A card's rank is its place among the items, counted from 1; a card that is not in the file has none, and no record holds its rank.
 A missing file reads as an empty list and is written by the first command that ranks.
 `flow rank` writes the file, and so does each closing, which takes its card out of it, the cards below moving up a place.
@@ -312,7 +313,7 @@ A task's finding is minted after the task is made or aborted, referencing it, as
 A finding carries an optional `exception` where a person directed its evidence outside `[evidence] forms`: the exception is minted or set with the finding and removed, with a dated note, by the `evidence` command that leaves the finding with items of accepted forms alone.
 A finding carries an optional `crosscheck` where a second reader has checked its claim against its evidence: `flow crosscheck` writes it and a change of the title, the summary or the evidence clears it, leaving a dated line in the body, so a record that carries one was read as it now stands.
 A finding found false is removed and never reopened: what rested on it is reviewed by hand, a question it answered reopened, re-answered or left, and the finding that replaces it references it; a finding removed by mistake is restored from git.
-A split finding stands as the composite of its parts: it gains them in `references` and keeps its evidence as it was, each part holds the items the plan gave it and no reference to the finding, and a question it answered is answered by the part its plan row names ([Splitting a card](flow.md#splitting-a-card)).
+A split finding stands as the composite of its parts: it gains them in `references`, keeps its evidence and gains each item a part that exists holds and it lacks (an item outside `[evidence] forms` only where it holds an `exception`, else the split is refused), each part holds the items the plan gave it and no reference to the finding, and a question it answered is answered by the part its plan row names ([Splitting a card](flow.md#splitting-a-card)).
 
 ### A goal's
 
@@ -343,4 +344,5 @@ A minted task gets no place on the list by itself, whatever it references; the l
 A rank is a place among the items: `flow rank ID N` gives one card a free place, `--insert` takes a held place and moves the cards below it down by one, `flow rank --set ID…` writes the whole order at once and takes off the list every card it does not name, printing each card as `ranked ID (rank N) — Title` or `unranked ID (was N) — Title`, and `flow rank ID --clear` takes one off.
 A question given a place by `rank ID N` has its `checked` date refreshed, a judgment about that one card, and is the one record a ranking writes; `rank --set`, the cards an `--insert` moves and a clear only order the list and write no record, and `flow checked ID …` records a read of an open question.
 Every transition that takes a card off the list — `make`, `abort`, `remove`, `consume`, `wrong`, `impossible`, `answer`, `finding --answers`, a clear — moves the cards below it up a place, writes no record for them, and prints each as `re-ranked ID (N → M) — Title`, so the list has no gap without a hand on it; where more than three cards move by the same step it prints one line for them all, `re-ranked 29 cards, ranks 2…30, each up by 1`, and `--json` lists each under `reranked`.
+A command that would write the ranks file while a line of it is no item refuses and names the line, so a line written by hand is never dropped.
 A due date never moves a card on the list: the open tasks that have one are listed under `Due`, soonest first, apart from the ranked list.
