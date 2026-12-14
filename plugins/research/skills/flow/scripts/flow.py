@@ -101,8 +101,9 @@ Views: find, show, about, table (the hands, the decks and the piles as they lie)
 check; `pages` (the dashboard's page manifest); `--json` on every command.
 
   flow show ID [--all | --budget N]  a record's file, standing and links; where the print is over `[read] budget` (14000 where unset) the
-                                 older dated notes are left out for one line that counts them, the statement, the newest notes, the
-                                 links kept; --all prints the whole file, --budget N another bound, and --json is always whole
+                                 front matter, standing and links are kept, the statement is cut at a line's end where it does not
+                                 fit with them, and the dated notes that do not fit, newest first, are left out for one line that
+                                 counts them; --all prints the whole file, --budget N another bound, and --json is always whole
   flow forms [--drop FORM]... [--plan FILE]  a read, no record written: each evidence form with whether [evidence] forms and `offered` hold it and
                                  how many standing findings carry it; --drop FORM the findings that keep an item of another accepted form
                                  (each with the items that would go) and those left with none (each with the question it answers); --plan
@@ -2233,7 +2234,7 @@ def validate(cfg, recs, today):
                 bad("V15", r, f"blocked_by needs {where} with a date, what it waits on and a reason")
             elif isinstance(b, dict) and not isinstance(b.get("on"), list):
                 bad("V15", r, "blocked_by.on is one value: it is a list, one item for each thing waited on (`flow doctor --fix`)")
-        if t == "task" and r["state"] == "open" and r["due"] is not None and ISO.match(str(r["due"])) and str(r["due"]) <= today:
+        if t == "task" and r["state"] == "open" and r["due"] is not None and ISO.match(str(r["due"])) and str(r["due"]) < today:
             warnings.append(f"{r.id}: due {r['due']} has passed")
         if t in CARDS:  # the decks and the hands: `owner` is the deck, `drawn` the hand
             if r["state"] == "open":
@@ -5279,10 +5280,10 @@ BALANCE_TOP = 5  # the lines a heading of `flow balance` prints where --top is n
 INSTRUCTION_FILES = ("CLAUDE.md", ".claude/CLAUDE.md", "AGENTS.md", ".github/copilot-instructions.md", "GEMINI.md")  # the instruction files a session loads first, as setup.py keeps them
 
 
-def cmd_balance(cfg, recs, a):
-    """What may be out of balance in the records, read-only: the cards whose statement is over the read budget, the long histories, the
-    cards returned most, the records named most, each open goal and direction with what lies under it, the loose records, the tags and
-    what a session reads whole.  A signal, never a rule.  Returns (the print's sections [(heading or None, lines)], the JSON's keys)."""
+def cmd_balance(cfg, recs, a, today):
+    """What may be out of balance in the records, read-only: the cards whose statement, with the parts `flow show` always prints, is over
+    the read budget (so `flow show` cuts the statement), the cards whose history alone is cut by it, the cards returned most, the
+    records named most, each open goal and direction with what lies under it, the loose records, the tags and what a session reads whole.  A signal, never a rule.  Returns (the print's sections [(heading or None, lines)], the JSON's keys)."""
     if a.top is not None and a.top < 1:
         raise Refused(f"--top {a.top}: the lines a heading prints, 1 or more")
     top = BALANCE_TOP if a.top is None else a.top
@@ -5301,16 +5302,19 @@ def cmd_balance(cfg, recs, a):
 
     title = lambda r: r["title"]
     over, history, returned = [], [], []
+    incoming, where = backlink_index(recs), stated_index(cfg)  # read once for all the cards, `flow show`'s measure of each follows
     for r in live:
         statement, first = statement_of(r.body)
         rest = "\n".join(r.body.split("\n")[first:]).strip()
         notes = dated_notes(r.body)
-        if len(statement) > budget:
-            over.append((len(statement), r, f"{r.id} — statement {len(statement)} characters — {title(r)}"))
-        elif len(render(r.fm, r.body)) > budget:
-            day = notes[-1][:10] if notes else None
-            history.append((len(rest), r, f"{r.id} — statement {len(statement)} characters, history {len(rest)} characters in {len(notes)} dated note(s)"
-                            + (f", the newest of {day}" if day else "") + f" — {title(r)}"))
+        if len(show_whole(cfg, recs, r, today, incoming, where)) > budget:  # `flow show` cuts the print: the statement, or the notes alone
+            shows = show_parts(cfg, recs, r, today, incoming, where)
+            if show_sizes(shows)[1] > budget:
+                over.append((len(statement), r, f"{r.id} — statement {len(statement)} characters — {title(r)}"))
+            elif len(show_build(shows, None, len(notes))) > budget:
+                day = notes[-1][:10] if notes else None
+                history.append((len(rest), r, f"{r.id} — statement {len(statement)} characters, history {len(rest)} characters in {len(notes)} dated note(s)"
+                                + (f", the newest of {day}" if day else "") + f" — {title(r)}"))
         sent = sum(NOTE_START.sub("", n, count=1).startswith("returned:") for n in notes) if r.type in CARDS else 0
         if sent >= 2:
             returned.append((sent, r, f"{r.id} — returned {sent} time(s), started {r['started'] or r['created']}, {len(notes)} dated note(s) — {title(r)}"))
@@ -5423,9 +5427,31 @@ def standing_line(cfg, recs, r, today):
 SHOW_REFERRERS = 20  # the back-references `flow show` lists one by one within its budget; more are one line a field
 
 
-def show_tail(cfg, recs, r, today, count=False):
+def backlink_index(recs):
+    """The back-references of every record at once, `{id: {field: [ids]}}`, each as `backlinks` answers for one: what a read of many
+    cards (`flow balance`) takes in place of one pass over the records a card."""
+    out = defaultdict(lambda: defaultdict(list))
+    for r in sorted(recs.values(), key=lambda r: r.id):
+        for f, v in link_ids(r):
+            if v != r.id and r.id not in out[v][f]:
+                out[v][f].append(r.id)
+    return {i: dict(fs) for i, fs in out.items()}
+
+
+def stated_index(cfg):
+    """The parts of the scanned documents by the record their label names, `{id: [part]}`, each list as `stated_in` answers for one."""
+    out = defaultdict(list)
+    if cfg.doc_globs:
+        for d in read_documents(cfg, None):
+            for p in d["parts"]:
+                out[p["id"]].append(p)
+    return out
+
+
+def show_tail(cfg, recs, r, today, count=False, incoming=None, where=None):
     """The lines of `flow show` after the file's text: the standing, the exception, the crosscheck, the links, the back-references
-    (with `count`, and more than SHOW_REFERRERS of them, one line a field) and the parts of the documents that state the record."""
+    (with `count`, and more than SHOW_REFERRERS of them, one line a field) and the parts of the documents that state the record.
+    `incoming` (`backlink_index`) and `where` (`stated_index`), where given, are the back-references and the parts already read."""
     lines = []
     if standing_line(cfg, recs, r, today):
         lines += [standing_line(cfg, recs, r, today), ""]
@@ -5437,7 +5463,7 @@ def show_tail(cfg, recs, r, today, count=False):
     for f, vals in links(r, recs).items():
         for v in vals:
             lines.append(f"  {f}: {v} — {recs[v]['title'] if v in recs else 'MISSING'}")
-    bl = backlinks(recs, r.id)
+    bl = backlinks(recs, r.id) if incoming is None else incoming.get(r.id, {})
     if bl:
         lines.append("back-references:")
         for f, ids in bl.items():
@@ -5446,49 +5472,69 @@ def show_tail(cfg, recs, r, today, count=False):
                 continue
             for i in ids:
                 lines.append(f"  {f} ← {i} — {recs[i]['title']}")
-    stated = stated_in(cfg, r)
+    stated = stated_in(cfg, r) if where is None else where.get(r.id, []) if r.type in ("finding", "question") else []
     if stated:
         lines.append("stated in:")
         lines += [f"  {p['path']}:{p['line']} — {p['text']}" for p in stated]
     return lines
 
 
+def show_whole(cfg, recs, r, today, incoming=None, where=None):
+    """`flow show --all`: the path, the whole file, the standing and the links, every back-reference one by one."""
+    return "\n".join([rel(cfg, r.path), render(with_rank(r), r.body).rstrip("\n"), "",
+                      *show_tail(cfg, recs, r, today, incoming=incoming, where=where)])
+
+
+def show_parts(cfg, recs, r, today, incoming=None, where=None):
+    """What `flow show` is made of within a budget: the path, the front matter, the standing and the links (the back-references
+    counted a field where they are many), which are always printed; the statement; and the dated notes, the oldest first."""
+    statement, _ = statement_of(r.body)
+    return {"id": r.id, "path": rel(cfg, r.path), "front": render(with_rank(r), "").rstrip("\n"), "statement": statement,
+            "notes": [n.strip("\n") for n in dated_notes(r.body)], "tail": show_tail(cfg, recs, r, today, count=True, incoming=incoming, where=where)}
+
+
+def show_build(p, upto=None, shown=0):
+    """The print of `show_parts` with the first `upto` lines of the statement (all where None; none where 0) and the newest `shown`
+    dated notes; where the statement is cut one line says how much goes on, and where notes are left out one line counts them."""
+    lines = p["statement"].split("\n")
+    upto = len(lines) if upto is None else upto
+    text = "\n".join(lines[:upto]).rstrip("\n") if p["statement"] else ""
+    if 0 < upto < len(lines):
+        text += ("\n\n" if text else "") + f"[the statement goes on, {len(p['statement']) - len(text)} more character(s): flow show {p['id']} --all]"
+    out = [p["path"], p["front"]] + (["", text] if text else [])
+    notes = p["notes"]
+    left = notes[:len(notes) - shown]
+    if left:
+        out += ["", f"[{len(left)} {'earlier' if shown else 'dated'} note(s), {left[0][:10]} to {left[-1][:10]}, not shown: flow show {p['id']} --all]"]
+    if shown:
+        out += ["", "\n\n".join(notes[len(notes) - shown:])]
+    return "\n".join(out + ["", *p["tail"]])
+
+
+def show_sizes(p):
+    """The two sizes `flow show` and `flow balance` read a card by: the parts always printed (with the line that counts the notes
+    where it has any), and the statement whole with them; the statement is cut where the second is over the budget."""
+    return len(show_build(p, 0)), len(show_build(p))
+
+
 def show_text(cfg, recs, r, today, budget=None):
     """What `flow show` prints: the path, the file, the standing and the links.  Within `budget` characters (None: no bound) it is
-    whole; over it, the file's order is kept and the history is cut: the statement, the newest dated notes that fit and, in place
-    of the others, one line that counts them, then the standing and the links, the back-references one line a field where
-    they are many.  A statement over the budget alone is cut at a line's end."""
-    path = rel(cfg, r.path)
-    whole = "\n".join([path, render(with_rank(r), r.body).rstrip("\n"), "", *show_tail(cfg, recs, r, today)])
+    whole where it fits; else the path, the front matter, the standing and the links are printed, the back-references one line a
+    field where they are many, then the statement, whole where it fits with them and else cut at a line's end, then the dated
+    notes, newest first, as many as the room left holds, and one line that counts the others.  The one case the print stands over
+    the budget is where those always printed, with the first line of the statement, are over it alone."""
+    whole = show_whole(cfg, recs, r, today)
     if budget is None or len(whole) <= budget:
         return whole
-    statement, first = statement_of(r.body)
-    notes = [n.strip("\n") for n in dated_notes(r.body)]
-    front = render(with_rank(r), "").rstrip("\n")
-    tail = show_tail(cfg, recs, r, today, count=True)
-    lines = statement.split("\n")
-    cut = len(statement) > budget  # a statement over the budget alone is cut at a line's end
-
-    def build(shown, upto=len(lines)):
-        """The text with the first `upto` lines of the statement, the newest `shown` notes and one line for the rest."""
-        text = "\n".join(lines[:upto]).rstrip("\n")
-        if upto < len(lines):
-            text += f"\n\n[the statement goes on, {len(statement) - len(text)} more character(s): flow show {r.id} --all]"
-        out = [path, front] + (["", text] if text else [])
-        left = notes[:len(notes) - shown]
-        if left:
-            out += ["", f"[{len(left)} earlier note(s), {left[0][:10]} to {left[-1][:10]}, not shown: flow show {r.id} --all]"]
-        if shown:
-            out += ["", "\n\n".join(notes[len(notes) - shown:])]
-        return "\n".join(out + ["", *tail])
-
-    shown = 1 if notes else 0  # the newest note is always printed
-    upto = len(lines)
-    if cut:  # as many lines of the statement as leave room for the rest that is always printed: the newest note, the standing, the links
-        upto = next((k for k in range(len(lines) - 1, 0, -1) if len(build(shown, k)) <= budget), 1)
-    while shown < len(notes) and len(build(shown + 1, upto)) <= budget:
+    p = show_parts(cfg, recs, r, today)
+    upto = None
+    if show_sizes(p)[1] > budget:  # the statement does not fit with the parts always printed: as many lines as do
+        n = len(p["statement"].split("\n"))
+        upto = next((k for k in range(n - 1, 0, -1) if len(show_build(p, k)) <= budget), 1)
+    shown = 0
+    while shown < len(p["notes"]) and len(show_build(p, upto, shown + 1)) <= budget:
         shown += 1
-    return build(shown, upto)
+    return show_build(p, upto, shown)
 
 
 GRAPH_DEPTH = 2  # the links `flow graph --from ID` follows from ID where --depth is not given
@@ -5551,7 +5597,7 @@ def passed_dates(cfg, recs, today):
     still waits on where it holds on the rest."""
     out = []
     for r in sorted(recs.values(), key=lambda r: r.id):
-        if r.type == "task" and r["state"] == "open" and r["due"] is not None and str(r["due"]) <= today:
+        if r.type == "task" and r["state"] == "open" and r["due"] is not None and str(r["due"]) < today:
             out.append(f"{rel(cfg, cfg.index)}: due {r['due']} has passed: {r.id} — {r['title']}")
         b = r["blocked_by"] if r.type in ("question", "task") and r["state"] == "open" else None
         holds = blocked_now(cfg, recs, r, today)
@@ -8012,12 +8058,14 @@ SOURCE = Path(__file__).read_text(encoding="utf-8")
 
 def selftest():
     """The selftest, under the linter's stand-in, which is left off however the run ends."""
+    shows = show_text
     try:
         with tempfile.TemporaryDirectory() as bodies:  # the file a case's mint takes as its body where the case gives none, outside every tree
             (Path(bodies) / "mint-body.md").write_text("A body, written first.\n", encoding="utf-8")
             return _selftest(str(Path(bodies) / "mint-body.md"))
     finally:
         _MDLINT_STANDIN[0] = False
+        globals()["show_text"] = shows
 
 
 def _selftest(mint_body):
@@ -8040,6 +8088,17 @@ def _selftest(mint_body):
     def dispatched(c, argv, **kw):
         """`dispatch` with a mint given the summary it is refused without (`minted`)."""
         return dispatch(c, minted(argv), **kw)
+
+    shown_prints = []  # every `flow show` print the selftest makes under a budget: (id, its length, the budget, whether the parts always printed with the statement's first line are over it)
+    real_show = show_text
+
+    def recording_show(cfg, recs, r, today, budget=None):
+        text = real_show(cfg, recs, r, today, budget)
+        if budget is not None:
+            shown_prints.append((r.id, len(text), budget, len(show_build(show_parts(cfg, recs, r, today), 1, 0)) > budget))
+        return text
+
+    globals()["show_text"] = recording_show
 
     def text_of(c, argv, day=None):
         """What a command prints to a person (not the JSON page), as a string, on `day` where one is given."""
@@ -9302,6 +9361,15 @@ def _selftest(mint_body):
         _, warnings, _ = validate(cfg, load_all(cfg), today)
         expect("a due date that has passed is warned of, a block's date that has passed is not",
                any(f"{wt}: due 2026-09-01 has passed" in w for w in warnings) and not any(q4 in w for w in warnings))
+        yesterday = (dt.date.fromisoformat(today) - dt.timedelta(days=1)).isoformat()
+        said_due = {}
+        for day in (today, yesterday):
+            raw_edit(load_all(cfg), wt, lambda fm: fm.update(due=day))
+            said_due[day] = (any(f"{wt}: due {day} has passed" in w for w in validate(cfg, load_all(cfg), today)[1]),
+                             any(f"due {day} has passed: {wt}" in l for l in passed_dates(cfg, load_all(cfg), today)))
+        raw_edit(load_all(cfg), wt, lambda fm: fm.update(due="2026-09-01"))
+        expect("a task due today is neither warned of by flow check nor named by flow state, one due yesterday is, both: a due date has passed from the day after it",
+               said_due[today] == (False, False) and said_due[yesterday] == (True, True))
         was = {k: load_all(cfg)[wt][k] for k in ("state", "references")}
         raw_edit(load_all(cfg), wt, lambda fm: fm.update(state="done", references=[q4]))
         parked_q4, checked_q4 = load_all(cfg)[q4]["parked"], load_all(cfg)[q4]["checked"]  # a parked question draws no such warning, so the tests below read it unparked
@@ -10472,6 +10540,13 @@ def _selftest(mint_body):
             cfg.log.write_text(fixed_log, encoding="utf-8")
             rc, pl = dispatched(cfg, ["doctor", "--fix"], today=today, as_json=True, quiet=True)
             expect("a run that writes nothing adds no entry", pl["fixed"] == {} and pl.get("log") is None and cfg.log.read_text(encoding="utf-8") == fixed_log)
+            pth = load_all(cfg)[wide[0]].path
+            pth.write_text(pth.read_text(encoding="utf-8").replace("consumed_by: []", "consumed_by: null"), encoding="utf-8")
+            said = [l for l in text_of(cfg, ["doctor", "--fix"], day=today).split("\n") if l.startswith("log entry added at the top of ")]
+            cfg.log.write_text(fixed_log, encoding="utf-8")
+            expect("flow doctor --fix says, where it adds its entry, that the entry is the session's own of that day, to be extended with its `**Decided alone.**` paragraph and the model line",
+                   said == [f"log entry added at the top of {rel(cfg, cfg.log)}: the classes written and the records, so the freeze check reads them as named; "
+                            "the session's entry of today is this one, extended with its `**Decided alone.**` paragraph and the model line"])
             expect("id_runs names three consecutive ids as one range and two as two ids, by prefix and digit width",
                    id_runs(["task-0007", "task-0008", "task-0009", "task-0011", "task-0012", "idea-0001", "idea-0002", "idea-0003", "idea-0004",
                             "task-9999", "task-10000", "INBOX.md"])
@@ -14480,8 +14555,9 @@ def _selftest(mint_body):
                all(f"Note #{n:02d} " in whole18 for n in range(1, 31)) and "earlier note(s)" not in whole18 and whole18.index("Note #01") < whole18.index("Note #31")
                and len(text_of(c18, ["show", q30, "--budget", "6000"], day=d18)) > len(cut18) and text_of(c18, ["show", q30, "--budget", "100000"], day=d18) == whole18)
         tiny18 = text_of(c18, ["show", q30, "--budget", "50"], day=d18)
-        expect("under a budget nothing fits the newest note is still printed, and the statement and the links stay",
-               "Note #31 the newest." in tiny18 and "30 earlier note(s), 2026-06-01 to 2026-06-30" in tiny18 and "links:" in tiny18 and "The second line." in tiny18)
+        expect("under a budget the parts always printed fill alone, the statement is cut to its first line, no note is printed and the links stay: the one print that stands over the budget",
+               "Note #31 the newest." not in tiny18 and "[31 dated note(s), 2026-06-01 to 2026-07-01, not shown: flow show " + q30 + " --all]" in tiny18 and "links:" in tiny18
+               and "\nWhat counts as an answer.\n" in tiny18 and "The second line." not in tiny18 and "[the statement goes on, " in tiny18 and len(tiny18) > 50)
         rc, pl = js18(["show", q30])
         expect("flow show --json is whole whatever the budget: the body with every note", rc == 0 and pl["body"] == ld18()[q30].body and pl["body"].count(" — note:") == 31
                and pl["links"]["references"][0]["id"] == qa)
@@ -14497,10 +14573,11 @@ def _selftest(mint_body):
         more = re.search(r"^\[the statement goes on, (\d+) more character\(s\): flow show " + qs + r" --all\]$", cut, re.M)
         lines18 = long18.rstrip("\n").split("\n")
         k = sum(1 for l in cut.split("\n") if l.startswith("Line ") and " of a statement" in l)
-        expect("a statement that alone is over the budget is cut at a line's end, the characters left counted, and the newest note is printed after it",
+        expect("a statement that alone is over the budget is cut at a line's end, the characters left counted, and the notes the room left does not hold are counted",
                more is not None and 0 < k < 60 and int(more.group(1)) == len(long18.rstrip("\n")) - len("\n".join(lines18[:k]))
-               and f"Line {k:02d} of" in cut and f"Line {k + 1:02d} of" not in cut and "Third note," in cut and "First note," not in cut and "2 earlier note(s), 2026-06-01 to 2026-06-02" in cut and len(cut) <= 2000
-               and cut.index(more.group(0)) < cut.index("Third note,") and "Line 60 of" in text_of(c18, ["show", qs, "--all"], day=d18))
+               and f"Line {k:02d} of" in cut and f"Line {k + 1:02d} of" not in cut and "Third note," not in cut and "First note," not in cut
+               and "[3 dated note(s), 2026-06-01 to 2026-06-03, not shown: flow show " + qs + " --all]" in cut and len(cut) <= 2000
+               and cut.index(more.group(0)) < cut.index("3 dated note(s)") and "Line 60 of" in text_of(c18, ["show", qs, "--all"], day=d18))
         # back-references: whole where twenty or fewer, one line a field beyond
         for count, name in ((20, "twenty"), (21, "twenty-one")):
             hub = mk18(["question", f"A question named by {name}", "--body", stmt18])
@@ -14685,8 +14762,75 @@ def _selftest(mint_body):
         pg21 = next((x for x in pages_manifest(c21)["routes"] if x["path"] == "/flow/balance"), None)
         expect("flow pages gives the dashboard a page for the balance, the markdown view of what `balance` answers in `text`, and the navigation names it",
                pg21 == {"path": "/flow/balance", "view": "markdown", "run": ["balance"], "field": "text", "title": "Balance"} and {"label": "Balance", "path": "/flow/balance"} in pages_manifest(c21)["nav"])
+    # `flow show` within the budget, and `flow balance` by the same measure
+    with tempfile.TemporaryDirectory() as t23:
+        r23 = Path(t23)
+        do_init(r23, build_parser().parse_args(["init", "--log", "WORKLOG.md"]))
+        (r23 / "flow.toml").write_text((r23 / "flow.toml").read_text(encoding="utf-8").replace("budget = 14000", "budget = 2000"), encoding="utf-8")
+        c23 = Config(r23)
+        d23 = "2026-09-25"
+        js23 = lambda argv, day=d23: dispatched(c23, argv, today=day, as_json=True, quiet=True)
+        mk23 = lambda argv, day=d23: js23(argv, day)[1]["created"][0]
+        put23 = lambda name, text: [(r23 / name).write_text(text, encoding="utf-8"), str(r23 / name)][1]
+        shown23 = lambda i, *more: text_of(c23, ["show", i, *more], day=d23)
+        parts23 = lambda i: show_parts(c23, load_all(c23), load_all(c23)[i], d23)
+        stmt = lambda n, w: "".join(f"Line {k:02d} of {w}, set out at some length to take room.\n" for k in range(1, n + 1))
+        # a statement that fits alone, one note, and links that push the whole over
+        refs23 = [mk23(["idea", f"A linked idea {k:02d}, whose title runs on to fill the line at some length for the card to name", "--body", put23(f"i{k}.md", "An idea.\n")])
+                  for k in range(3)]
+        shape = mk23(["question", "A statement that fits alone", "--body", put23("shape.md", stmt(18, "a statement") + "\n2026-09-01 — note:\n\nThe one note, " + "set out at some length, " * 8 + "to take room.\n"),
+                      *[x for i in refs23 for x in ("--ref", i)]])
+        p = parts23(shape)
+        out = shown23(shape)
+        expect("a card whose statement fits alone and not with the links is printed within the budget: the statement cut, the links whole, the one note counted and not printed",
+               len(p["statement"]) <= 2000 < show_sizes(p)[1] and show_sizes(p)[0] <= 2000 and len(out) <= 2000 and "[the statement goes on, " in out
+               and out.count("\n  references: idea-") == 3 and "links:" in out and "The one note," not in out
+               and "[1 dated note(s), 2026-09-01 to 2026-09-01, not shown: flow show " + shape + " --all]" in out and "Line 01 of a statement" in out and "Line 18 of a statement" not in out
+               and "Line 18 of a statement" in shown23(shape, "--all") and "The one note," in shown23(shape, "--all"))
+        # a newest note that does not fit after the statement is counted and printed no more than the older ones are
+        big = mk23(["question", "A card whose newest note is large", "--body", put23("big.md", stmt(3, "a short statement") + "\n2026-09-01 — note:\n\nThe older note.\n"
+                                                                              + "\n2026-09-02 — note:\n\nThe newest note, " + "set out at some length, " * 120 + "to take room.\n")])
+        out = shown23(big)
+        expect("a large newest note that does not fit after the statement is counted and not printed, the older note with it, the statement whole",
+               len(out) <= 2000 and "Line 03 of a short statement" in out and "The newest note," not in out and "The older note." not in out
+               and "[2 dated note(s), 2026-09-01 to 2026-09-02, not shown: flow show " + big + " --all]" in out and "[the statement goes on" not in out)
+        # a card that fits whole is whole
+        small = mk23(["question", "A small card", "--body", put23("small.md", stmt(2, "a small card") + "\n2026-09-01 — note:\n\nA short note.\n")])
+        expect("a card whose whole print fits the budget is printed whole, with no bracketed line", shown23(small) == shown23(small, "--all") and "[" not in shown23(small).split("---\n", 2)[2]
+               and "A short note." in shown23(small))
+        # many short notes: as many as the room holds, newest first, the others counted
+        many = mk23(["question", "A card with many notes", "--body", put23("many.md", stmt(2, "a short statement") + "".join(f"\n2026-08-{k:02d} — note:\n\nNote #{k:02d} " + "word " * 20 + "\n" for k in range(1, 21)))])
+        out = shown23(many)
+        gone = re.search(r"^\[(\d+) earlier note\(s\), 2026-08-01 to 2026-08-(\d+), not shown: flow show " + many + r" --all\]$", out, re.M)
+        n_shown = len(re.findall(r"^2026-08-\d+ — note:", out, re.M))
+        expect("a card with many notes prints the newest that fit, the earlier ones counted with their days",
+               len(out) <= 2000 and gone is not None and int(gone.group(1)) + n_shown == 20 and 0 < n_shown < 20 and "Note #20 " in out and f"Note #{20 - n_shown + 1:02d} " in out
+               and f"Note #{20 - n_shown:02d} " not in out and int(gone.group(2)) == 20 - n_shown)
+        # a statement over the budget alone
+        over = mk23(["question", "A statement over the budget", "--body", put23("over.md", stmt(40, "a long statement"))])
+        expect("a statement over the budget alone is cut within it", len(shown23(over)) <= 2000 and "[the statement goes on, " in shown23(over))
+        # the balance reads the same measure
+        rc, pl = js23(["balance", "--top", "20"])
+        ids_over, ids_history = [x["id"] for x in pl["statement_over"]], [x["id"] for x in pl["long_history"]]
+        expect("flow balance lists under `Statement over the budget` the cards whose statement with the parts `flow show` always prints is over it, the card whose statement fits alone among them, "
+               "and under `Long history` the cards `flow show` cuts the notes of alone",
+               rc == 0 and shape in ids_over and over in ids_over and big in ids_history and many in ids_history
+               and not {shape, over} & set(ids_history) and not {big, many} & set(ids_over) and small not in ids_over + ids_history
+               and [x["statement"] for x in pl["statement_over"] if x["id"] == shape] == [len(p["statement"])])
+        lines23 = text_of(c23, ["balance"], day=d23).splitlines()
+        expect("the balance's lines keep their forms: the statement's own length under the first heading, the history's under the second",
+               f"{shape} — statement {len(p['statement'])} characters — A statement that fits alone" in lines23
+               and any(l.startswith(f"{many} — statement ") and ", history " in l and " in 20 dated note(s), the newest of 2026-08-20 — " in l for l in lines23))
+        # a budget no print can keep: the parts always printed, with the first line of the statement, stand over it
+        out = text_of(c23, ["show", shape, "--budget", "300"], day=d23)
+        expect("where the parts always printed are over the budget alone the statement is cut to its first line and the print stands over, the one case",
+               len(out) > 300 and "Line 01 of a statement" in out and "Line 02 of a statement" not in out and "links:" in out
+               and "[1 dated note(s), 2026-09-01 to 2026-09-01, not shown: flow show " + shape + " --all]" in out)
     staged_selftest(expect)
     _MDLINT_STANDIN[0] = False
+    over_prints = [x for x in shown_prints if x[1] > x[2]]
+    expect("every `flow show` print of the selftest's trees is within its budget but for the floor case, where the parts always printed with the statement's first line are over it",
+           len(shown_prints) > 20 and bool(over_prints) and all(x[3] for x in over_prints))
     print(f"flow selftest: markdownlint started {_MDLINT_STATS[0]} time(s), {_MDLINT_STATS[1]:.1f} s spent in it")
     print(f"flow selftest: {'OK' if not failures else str(len(failures)) + ' FAILED: ' + '; '.join(failures)}")
     return 0 if not failures else 1
@@ -14865,7 +15009,7 @@ def build_parser():
     p.add_argument("--top", type=int, default=5, help="the cards a deck shows, from its top (five where not given)")
     p = sp.add_parser("show"); p.add_argument("id")
     p.add_argument("--all", action="store_true", help="the whole file, every dated note, whatever the budget")
-    p.add_argument("--budget", type=int, metavar="N", help="the characters printed before the older notes are cut (`[read] budget` where not given, 14000 where that is unset); under --json the record is always whole")
+    p.add_argument("--budget", type=int, metavar="N", help="the characters printed before the statement and the dated notes are cut (`[read] budget` where not given, 14000 where that is unset); under --json the record is always whole")
     p = sp.add_parser("graph"); p.add_argument("--from", dest="frm", metavar="ID"); p.add_argument("--dot", action="store_true")
     p.add_argument("--depth", type=int, metavar="N", help="with --from: the records within N links of ID, either direction (2 where not given); 0 the whole connected part")
     p = sp.add_parser("index"); p.add_argument("--check", action="store_true"); p.add_argument("--print", action="store_true", dest="print_")
@@ -15757,7 +15901,8 @@ def _dispatch(cfg, a, today, as_json, quiet):
                             raise Refused("no log is bound (`[paths] log`)")
                         insert_entry(cfg, bound_log(cfg), doctor_entry(fixed, changed, written, today, top_state(bound_log(cfg)), state in ("absent", "lacks")), today)
                         out["log"] = rel(cfg, cfg.log)
-                        emit(f"log entry added at the top of {rel(cfg, cfg.log)}: the classes written and the records, so the freeze check reads them as named")
+                        emit(f"log entry added at the top of {rel(cfg, cfg.log)}: the classes written and the records, so the freeze check reads them as named; "
+                             "the session's entry of today is this one, extended with its `**Decided alone.**` paragraph and the model line")
                     except Refused as e:  # the records are written: the session names them in its own entry
                         emit(f"no log entry added ({e}): name the records in the session's own entry")
             else:
@@ -15877,7 +16022,7 @@ def _dispatch(cfg, a, today, as_json, quiet):
             if not quiet and not as_json:
                 print("\n".join(lines))  # the blank lines between the sections are printed, which `emit` leaves out
         elif a.cmd == "balance":
-            sections, keys = cmd_balance(cfg, recs, a)
+            sections, keys = cmd_balance(cfg, recs, a, today)
             out.update(keys)
             out["text"] = "\n".join(balance_text(sections, markdown=True)) + "\n"  # the dashboard's page: each line a list item
             if not quiet and not as_json:
