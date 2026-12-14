@@ -4,6 +4,15 @@ Each release is a tag; the version is read from the tag and the version fields `
 
 ## Unreleased
 
+**Upgrading**: move the plugins and the hooks' `rev` as [Install](docs/install.md#following-the-releases) says and restart; nothing in a project changes.
+
+The `research` plugin:
+
+- The setup's log entry is the doctor's where the records step's `flow doctor --fix` added one: `research-init` step 9 takes that entry as the setup's, its heading becoming the setup's, its sentence and its list of classes going under `**Setup.**`, and the paragraphs it lacks added by hand, so the log no longer holds two entries of one day; `flow doctor --fix` says, where it adds its entry, that the entry is the session's own of that day, to be extended with its `**Decided alone.**` paragraph and the model line, and the `flow` skill's `project.md` and the page say so.
+- A task due today is not past due: `flow check` warns of a due date and `flow state` names it from the day after it, where both did on the day itself; a block that waits on a date still ends on its day.
+- `flow show ID` keeps to the budget where the statement fits alone and the print does not: the path, the front matter, the standing and the links are always printed, then the statement, whole where it fits with them and else cut at a line's end, then the dated notes the room left holds, newest first, none printed that does not fit, the newest one included, and one line counts the others, `[N dated note(s), DAY to DAY, not shown: flow show ID --all]` where none is shown; the one print that stands over the budget is where the parts always printed with the statement's first line are over it by themselves.
+- `flow balance` reads a card by the measure `flow show` prints by: `Statement over the budget` lists the cards whose statement with the parts `flow show` always prints is over the budget, so `flow show` cuts the statement, and `Long history` those whose statement fits with them and whose notes `flow show` cuts alone; the headings, the line forms and the `--json` keys stay, and a line's statement length is the statement's own.
+
 ## v0.17.0 — 2026-12-14
 
 **Upgrading**: this release moves each card's place on the ranked list out of the records into one file.
