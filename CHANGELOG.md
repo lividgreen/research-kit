@@ -2,7 +2,7 @@
 
 Each release is a tag; the version is read from the tag and the version fields `docs/development.md` names, and each release's section is headed by its tag and date; a change not yet released goes under an `## Unreleased` heading above them, which becomes the tag and the date at the release.
 
-## Unreleased
+## v0.17.2 — 2026-12-14
 
 **Upgrading**: move the plugins and the hooks' `rev` as [Install](docs/install.md#following-the-releases) says and restart; nothing in a project changes, and a project at v0.17.0 moves straight to this release, v0.17.1's paragraph asking nothing more.
 Under Claude Code a session's first library command is now refused once where the `library` skill is not loaded, as a flow command is where the `flow` skill is not loaded; `library check` and `library init --print-instructions` pass.
