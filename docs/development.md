@@ -59,6 +59,7 @@ runs each script's `--selftest` (one planted defect per rule; `formal`'s over a 
 - [The flow](research/flow.md), [The library](research/library.md) and [The formal setup](formal/formal-init.md) show the bindings files as each `init` writes them, the first two name every code their checks can report, and [Flow cards](research/flow-cards.md) and [Library cards](research/library-cards.md) list the fields as the tools write them.
 
 It also runs `markdownlint` over the repository's Markdown with `.markdownlint.jsonc` where it is on PATH, and `claude plugin validate --strict` where the Claude CLI is on PATH.
+The five selftests run at once, as many as the machine has processors, so on five processors or more the longest sets their time.
 Nothing the tests run asks the network: they set `RESEARCH_KIT_OFFLINE=1`, which keeps the two setup probes from asking GitHub for the latest release, and the probes' selftests answer that request with stand-ins.
 The flow's selftest runs under a stand-in linter that starts no process and reports no violation; the real `markdownlint`, under the built-in configuration, runs only in the cases that test linting, which print a line saying they are skipped where `markdownlint` is not on PATH (the cases that need it fail without it in CI, `CI` set, where the workflows install it).
 It ends by printing how many times it started the linter and the seconds spent there.

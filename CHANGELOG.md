@@ -4,6 +4,12 @@ Each release is a tag; the version is read from the tag and the version fields `
 
 ## Unreleased
 
+The repository:
+
+- `flow.py` and `library.py` build their command line once a process, where each command run in a process built it again: the flow's selftest, which runs thousands of commands in one process, spent much of its time there.
+- `tests/run.py` runs the five selftests at once, as many as the machine has processors and five at most, prints their lines in the order it did, and fails one still running after 600 s by its name and last line, where it stopped with a traceback.
+- The dashboard's selftest keeps its scratch plugins a directory of their own, so two runs on one machine no longer mount each other's: a dashboard reads the plugins beside its own, and beside the first run's stood the second's.
+
 ## v0.17.2 — 2026-12-14
 
 **Upgrading**: move the plugins and the hooks' `rev` as [Install](docs/install.md#following-the-releases) says and restart; nothing in a project changes, and a project at v0.17.0 moves straight to this release, v0.17.1's paragraph asking nothing more.
