@@ -2,7 +2,7 @@
 
 Each release is a tag; the version is read from the tag and the version fields `docs/development.md` names, and each release's section is headed by its tag and date; a change not yet released goes under an `## Unreleased` heading above them, which becomes the tag and the date at the release.
 
-## Unreleased
+## v0.17.4 — 2026-12-23
 
 **Upgrading**: move the plugins and the hooks' `rev` as [Install](docs/install.md#following-the-releases) says and restart; no record changes, and two checks read what they passed over before.
 `formal cite` reads a name with `?`, `!`, a part in «…» or a letter past ASCII: a document that cites a dotted one no declaration has now fails, and so does a `formal handback` that removes a cited one, which v0.17.3 let pass; correct the name, or bind it in `[documents]` where it is upstream's or a target still open.
