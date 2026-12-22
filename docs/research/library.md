@@ -43,6 +43,10 @@ The [skill](../../plugins/research/skills/library/SKILL.md) names every flag, an
 - The index, `INDEX.md` beside them, written by `library index` and never by hand, one line per card.
   It is generated, not prose, and a card's line may run past a hundred characters: a project's line-length checks leave it out, as the flow's index is left out of the reflow.
 - The store, ignored by version control, holding the copies that can be fetched again with the address each came from and the derived full-text index and the kept text, which follows the project's bound text command (below); and the kept directory, tracked, holding the copies nothing can fetch again, which `library keep` writes only with `--redistributable`, since a copy there is redistributed with the repository.
+  Where no kept directory is bound, a copy obtained by hand goes to the store; `library check` counts such copies on its first line, and `--json` holds their keys, `coverage.copies_by_hand`.
+  A web page is kept as its text: it is converted whole to Markdown or to plain text, and that file is kept with `library keep KEY FILE --version "converted from the page, DATE"`, with `--redistributable` where a kept directory is bound, the card's `url` holding the address.
+  It is kept with no `--from`, the address answering the page and not these bytes, unless a kept directory is bound and the page may not be redistributed: `--from URL` then keeps the file in the store, and a lost store loses it.
+  A converted table is read against the page before it is quoted, and lines retyped or picked out of a page are no copy: they are quoted with `--unanchored "why"`.
 - The watches file and the candidates file, written by `library watch` and `library candidates`: what each watch has already seen, and the works surfaced that nobody has registered.
 - The documents the project binds are read and never written: each entry of their `## References` section is tied to exactly one card at every check.
 

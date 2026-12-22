@@ -23,7 +23,7 @@ This file holds the rules `library check` holds a card and a document to, and a 
 
 `library check` ends with six coverage lines, so a green says what it did not look at, and that it asked no resolver:
 
-1. the cards by grade, the cards set aside, the copies verified, the copies recorded but not on disk, the copies with no text and the copies obtained by hand, each by its key, the store, the kept directory, and the files citing sites are computed from;
+1. the cards by grade, the cards set aside, the copies verified, the copies recorded but not on disk, the copies with no text and the count of the copies obtained by hand, their keys under `--json`, the store, the kept directory, and the files citing sites are computed from;
 2. the cards written by a resolver and the cards typed by hand, how many carry a verify stamp and the oldest stamp's date;
 3. the internal documents and the directories held to them;
 4. the extracts, how many a kept copy bears out and how many are unanchored for which reason;

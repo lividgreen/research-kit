@@ -92,6 +92,10 @@ The head line is the id in bold — lowercase letters, digits and hyphens, once 
 An extract says something: it carries a `Quote:` or a `Restated:` line, and the other labels are optional; a line opening with no label continues the field above it.
 It is written by `library extract`, which refuses a block that does not read back as written, and refuses an extract on a card graded `unread` that names no `via`.
 Where the card's copy is kept and has text, every quotation must stand in that text and a numbered locator — a theorem, a proposition, an equation, a section — must occur in it, unless the extract says under `Unanchored:` why the copy cannot bear it out; an extract with no copy, no text or another edition is counted unanchored with the reason and never passes silently.
+A quotation is compared by its words and whole: an ellipsis, and what stands in square brackets, which is the quoter's own, are left out, and every stretch between them must stand in the text, however short; a bracket before a `(` is a Markdown link's text and is compared.
+So a figure, a price, a word in bold and a word in a code span are compared like any other word, and a Markdown link stands in the text with its address or without it, but not with another one.
+A formula that a PDF's or a page's text prints otherwise is put in brackets in the quotation, `[$x^2 \le 4$]`, or left out by an ellipsis, so the quotation itself shows what was not compared.
+A TeX source is the one exception: there a quotation is cut at its mathematics and its code spans too, the source's own mathematics being dropped before the comparison, its own macros of no argument are put back and its commands dropped, and its numbers are not looked for, being the typesetter's.
 In a TeX source an escaped dollar sign `\$` is the figure's own text.
 A PDF's line-end hyphen is read both ways, each place by itself, as one word and as two.
 A quotation's word also matches a word of the text that is it followed by digits alone, as `inputs48` is for `inputs`; this is a heuristic, made for the reference numbers a text command prints fused to the word before them.
@@ -102,4 +106,7 @@ A copy is one file per card, `<key>/copy.<ext>`, recorded on the card with the h
 A copy with an address — fetched by `library fetch`, or taken in by `library keep --from URL` — lives in the store, which version control ignores, since it can be fetched again; `library restore` fetches every recorded copy the store has lost and checks it against its hash.
 A copy with no address lives in the kept directory, which is tracked and travels with the repository, so `library keep` writes there only with `--redistributable`, the project's word that it may redistribute the file.
 A recorded copy that is not on disk is counted by the check and never fails it; one that is on disk must match its hash.
+The copies obtained by hand are counted on the check's first line, and their keys stand under `--json`, `coverage.copies_by_hand`.
+A web page is no copy as it is: it is converted whole to Markdown or to plain text and that file is kept, `--version` saying what it was converted from and the day, the card's `url` holding the address.
+A copy is the work's own text as it was served; lines retyped or picked out of it, or taken from a search service's answer, are none, and are quoted with `--unanchored "why"`.
 An internal document's copy is its tracked file: nothing is fetched, kept or hashed, and `library page` and `library find --text` read it as they read a kept copy.
