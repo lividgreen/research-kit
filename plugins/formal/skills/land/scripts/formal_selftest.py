@@ -58,6 +58,10 @@ uses Lib.A Lib.A.kb_le Lib.B.Cond
 """
 
 
+# names Lean writes with `?`, `!`, «…» or a letter past ASCII, beside the plain ones an older reading cut them to
+ODD_ROWS = "".join(f"Lib.Odd Lib.A.{n}\n" for n in ("lookup?", "get!", "«x.y»", "«x.y».aux_thm", "«a b»", "primrec₂_kc", "φ_map", "lookup", "plain_one"))
+
+
 def _raises(f):
     try:
         f()
@@ -222,6 +226,33 @@ def handback_scenarios(root, expect):
     code, out = run()
     case("a name scoped by a namespace the landing emptied is still read, over the base's names, and fails",
          code == 1 and "papers/a.md:1: `Gone.thm (REMOVED)`" in out and "NOT READ AS CITATIONS" not in out, out[-500:])
+    cited = ("Lib.A.lookup?", "A.get!", "Lib.A.«x.y»", "Lib.A.«a b»", "primrec₂_kc", "φ_map")
+    odd = base_manifest + ODD_ROWS.replace("Lib.Odd ", "Lib.A ")
+    (root / "papers" / "a.md").write_text("".join(f"Cited `{t}`.\n" for t in cited) + "Notation `η_chance` and `n_t!`.\n", encoding="utf-8")
+    regenerate(odd)
+    sh("add", "-A")
+    sh("commit", "-qm", "odd", "--no-verify")
+    code, out = run()
+    case("cited names with `?`, `!`, «…» and letters past ASCII, still declared, are no failure", code == 0 and "FAIL" not in out, out[-700:])
+    regenerate(base_manifest + "Lib.A Lib.A.lookup\nLib.A Lib.A.plain_one\n")
+    code, out = run()
+    for n, t in enumerate(cited, 1):
+        case(f"`{t}` removed fails", code == 1 and f"papers/a.md:{n}: `{t} (REMOVED)`" in out, out[-700:])
+    case("a document's notation of the same shape, which ends no name, is not failed", "η_chance" not in out and "n_t!" not in out, out[-700:])
+    (root / "papers" / "a.md").write_text("No citation.\n", encoding="utf-8")
+    regenerate(base_manifest + "Lib.A Lib.A.lookup\nLib.A Lib.A.plain_one\n")
+    sh("add", "-A")
+    sh("commit", "-qm", "plain", "--no-verify")
+    regenerate(base_manifest + "Lib.A Lib.A.lookup\nLib.A Lib.A.plain_one\nLib.A Lib.A.lookup?_eq\nLib.A Lib.A.«a b»\n")
+    draft.write_text("Prove theorem lookup?_eq and def «odd one» and theorem Lib.A.plain_one.\nA lemma « whose quotes\nclose a line lower » is prose.\n", encoding="utf-8")
+    code, out = run(str(draft))
+    case("a draft with no Commissioned line: a name with `?`, one in «…» and one before a full stop are each sorted under its own name",
+         "  landed (1): lookup?_eq\n" in out and "  at HEAD already (1): Lib.A.plain_one\n" in out
+         and "whatever the report says: «odd one»\n" in out, out[-700:])
+    draft.write_text("Commissioned: `Lib.A.«a b»` and `Lib.A.«no such»`.\n", encoding="utf-8")
+    code, out = run(str(draft))
+    case("a Commissioned line keeps a «…» name with a space whole",
+         "(2 name(s)" in out and "  landed (1): Lib.A.«a b»\n" in out and "whatever the report says: Lib.A.«no such»\n" in out, out[-700:])
     return ok
 
 
@@ -349,12 +380,40 @@ def cite_scenarios(root, expect):
     code, out = quiet(do_cite, Config(root))
     expect("cite: no document in the scan fails as inventory rot", code == 1 and "rotted" in out, out[-200:])
     (root / "scripts" / "decls.txt").write_text(FIXTURE_MANIFEST, encoding="utf-8")
+    # names as Lean writes them
+    toml.write_text(saved, encoding="utf-8")
+    manifest.write_text(FIXTURE_MANIFEST + "module Lib.Odd 10\n" + ODD_ROWS + "Lib.Odd Lib.A.naïve\n", encoding="utf-8")
+    odd_text = ("\nFull `Lib.A.lookup?` and `A.get!`, quoted `Lib.A.«x.y»`, `Lib.A.«a b»` and `«x.y».aux_thm`, by module `Odd.«x.y»`, "
+                "bare `primrec₂_kc` and `φ_map`, notation `η_chance` and `n_t!`, a word `lookup?`, a declared `naïve`.\n")
+    code, res = cite_doc(odd_text)
+    for tok, name in (("Lib.A.lookup?", "lookup?"), ("A.get!", "get!"), ("Lib.A.«x.y»", "«x.y»"), ("Lib.A.«a b»", "«a b»"),
+                      ("«x.y».aux_thm", "«x.y».aux_thm"), ("Odd.«x.y»", "«x.y»"), ("primrec₂_kc", "primrec₂_kc"), ("φ_map", "φ_map")):
+        expect(f"cite: `{tok}` resolves", (reads(res, tok) or (None, None))[1] == ["Lib.A." + name], str(res)[-500:])
+    expect("cite: a document's notation that ends no name, and a bare word with `?` or past ASCII and no underscore or hump, are neither resolved nor drift",
+           code == 0 and not res.get("drift") and not any(reads(res, t) for t in ("η_chance", "n_t!", "lookup?", "naïve")), str(res)[-500:])
+    manifest.write_text(FIXTURE_MANIFEST + "module Lib.Odd 1\nLib.Odd Lib.A.plain_one\n", encoding="utf-8")
+    code, res = cite_doc(odd_text)
+    gone = [d["msg"].split("`")[1] for d in res.get("drift", [])]
+    expect("cite: a dotted odd name that no declaration answers drifts, a bare one past ASCII does not",
+           code == 1 and gone == ["Lib.A.lookup?", "A.get!", "Lib.A.«x.y»", "Lib.A.«a b»", "Odd.«x.y»"], str(res)[-500:])
+    manifest.write_text(FIXTURE_MANIFEST + "module Lib.Odd 2\nLib.Odd Lib.B.Host\nLib.Odd Host.own_thing\n", encoding="utf-8")
+    toml.write_text(saved.replace("ambiguous_namespaces = []", 'ambiguous_namespaces = ["Host"]'), encoding="utf-8")
+    code, res = cite_doc("\nDeclared `Host.own_thing`.\n")
+    expect("cite: a name whose first part is in ambiguous_namespaces and is a declaration's last part resolves where it is declared",
+           code == 0 and reads(res, "Host.own_thing") == ("decl-scoped", ["Host.own_thing"]), str(res)[-300:])
+    code, res = cite_doc("\nUndeclared `Host.no_thing`.\n")
+    expect("cite: such a name that is declared nowhere drifts", code == 1 and "Host.no_thing" in str(res.get("drift")), str(res)[-300:])
+    toml.write_text(saved, encoding="utf-8")
+    manifest.write_text(FIXTURE_MANIFEST, encoding="utf-8")
+    code, res = cite_doc("\nThe mark `«`,`Lib.A.byarms` and `a«b`.\n")
+    expect("cite: a « that nothing closes takes no token after it", code == 0 and reads(res, "Lib.A.byarms") is not None, str(res)[-300:])
     # the handback's reading of a citation is `formal cite`'s: each token of the documents above, one to a line, under each binding
     tokens = sorted({t for text in written for t in TOKEN_BT.findall(text) if not t.endswith(".lean")})
     tokens = sorted({*tokens, "deep_mod", "myNs"})  # a module's and a namespace's own word, which an allowlist does not take from `formal cite`
     (root / "scripts" / "decls.txt").write_text(FIXTURE_MANIFEST + "module Lib.Code 1\nmodule Lib.Deep.Inner 0\nLib.B Lib.Host.lemma\n"
                                                 "module Lib.Deep.deep_mod 0\nLib.B myNs.other\n"
-                                                "Lib.Code Lib.Host.thing\nprivate Lib.Code Lib.Host.hidden\nprivate Lib.B Lib.B.helper_lemma\n",
+                                                "Lib.Code Lib.Host.thing\nprivate Lib.Code Lib.Host.hidden\nprivate Lib.B Lib.B.helper_lemma\n"
+                                                "module Lib.Odd 9\n" + ODD_ROWS,
                                                 encoding="utf-8")
     doc.write_text("".join(f"`{t}`\n" for t in tokens), encoding="utf-8")
     bindings = [saved] + [saved.replace(f"{key} = []", f"{key} = {value}") for key, value in (
@@ -422,6 +481,83 @@ def cite_scenarios(root, expect):
     expect("hypotheses: a manifest with no hypothesis row is INERT, never a pass", code == 0 and "INERT" in out and "not a pass" in out)
     (root / "scripts" / "decls.txt").write_text(FIXTURE_MANIFEST, encoding="utf-8")
     bl.unlink()
+
+
+def files_scenarios(root, expect):
+    """`formal cite` over dotted tokens that name a file of the project, in a git repository and in a tree that is none."""
+    (root / "formal.toml").write_text('[documents]\nscan = ["papers/*.md"]\n', encoding="utf-8")
+    (root / "scripts").mkdir()
+    manifest = root / "scripts" / "decls.txt"
+    rows_text = "module Lib.Host 1\nLib.Host Lib.Host.thing\nmodule Lib.A 1\nLib.A Lib.A.lookup\n"
+    manifest.write_text(rows_text, encoding="utf-8")
+    for d in ("papers", "notes", "build", "node_modules"):
+        (root / d).mkdir()
+    doc = root / "papers" / "a.md"
+    (root / ".gitignore").write_text("build/\nnode_modules/\n", encoding="utf-8")
+
+    def run():
+        code, out = quiet(do_cite, Config(root), True)
+        res = json.loads(out)
+        return code, res.get("files"), [(d["msg"].split("`") + [""])[1] for d in res.get("drift", [])]
+
+    def git_(*args):
+        return subprocess.run(["git", *args], cwd=root, capture_output=True, text=True).returncode == 0
+
+    (root / "notes" / "Host.md").write_text("x\n", encoding="utf-8")
+    (root / "build" / "Host.log").write_text("x\n", encoding="utf-8")
+    (root / "node_modules" / "Host.js").write_text("x\n", encoding="utf-8")
+    doc.write_text("The files `Host.md`, `lookup.py`, `Host.log` and `Host.txt`.\n", encoding="utf-8")
+    if shutil.which("git") and git_("init", "-q") and git_("add", "notes", ".gitignore"):
+        (root / "notes" / "lookup.py").write_text("x\n", encoding="utf-8")  # untracked
+        code, files, drift = run()
+        expect("cite: a tracked and an untracked file of the project are files, no citation and no drift", files == ["Host.md", "lookup.py"], str(files))
+        expect("cite: an ignored file and no file drift", code == 1 and drift == ["Host.log", "Host.txt"], str(drift))
+        code, out = quiet(do_cite, Config(root))
+        expect("cite: the text lists the files of the project", "\nfiles of the project, not read as names (2): Host.md, lookup.py\n" in out, out[-500:])
+        # a workspace that is a repository of its own, asked from a hook, where GIT_DIR names the outer one
+        (root / "formal").mkdir()
+        (root / "formal" / "Host.toml").write_text("x\n", encoding="utf-8")
+        nested = subprocess.run(["git", "init", "-q"], cwd=root / "formal", capture_output=True).returncode == 0
+        (root / ".git" / "info").mkdir(exist_ok=True)
+        (root / ".git" / "info" / "exclude").write_text("Host.toml\n", encoding="utf-8")  # the outer repository's list cannot name it
+        doc.write_text("`Host.toml`.\n", encoding="utf-8")
+        held_env = os.environ.get("GIT_DIR")
+        os.environ["GIT_DIR"] = str(root / ".git")
+        try:
+            code, files, drift = run()
+        finally:
+            os.environ.pop("GIT_DIR") if held_env is None else os.environ.update(GIT_DIR=held_env)
+        expect("cite: a file of a workspace that is its own repository is a file of the project", nested and files == ["Host.toml"], f"{files} {drift}")
+        shutil.rmtree(root / "formal")
+        doc.write_text("The files `Host.md`, `lookup.py`, `Host.log` and `Host.txt`.\n", encoding="utf-8")
+        shutil.rmtree(root / ".git")
+    (root / "notes" / "lookup.py").write_text("x\n", encoding="utf-8")
+    code, files, drift = run()
+    expect("cite: with no git the tree's files are read, a build's directory left out",
+           files == ["Host.md", "lookup.py"] and drift == ["Host.log", "Host.txt"], f"{files} {drift}")
+    manifest.write_text(rows_text + "Lib.Host Lib.Host.md\n", encoding="utf-8")
+    code, files, drift = run()
+    expect("cite: a declaration and a file of one name: the declaration wins", "Host.md" not in files and "Host.md" not in drift, f"{files} {drift}")
+    listed, real = [], project_files
+    globals()["project_files"] = lambda cfg: listed.append(1) or real(cfg)
+    try:
+        doc.write_text("The bound `Host.thing`.\n", encoding="utf-8")
+        run()
+        unasked = len(listed)
+        doc.write_text("`Host.md_` and `Host.log`, `Host.txt`.\n", encoding="utf-8")
+        run()
+    finally:
+        globals()["project_files"] = real
+    expect("cite: the project's files are listed only where a dotted token is about to drift, and once", unasked == 0 and len(listed) == 1, f"{unasked} {len(listed)}")
+    doc.write_text("Nothing cited.\n", encoding="utf-8")
+    code, out = quiet(do_cite, Config(root))
+    expect("cite: with no file taken for a name the text lists none", code == 0 and "files of the project" not in out, out[-300:])
+    doc.unlink()
+    code, files, drift = run()
+    expect("cite --json: with no document the answer has `files`, empty", code == 1 and files == [], str(files))
+    manifest.unlink()
+    code, files, drift = run()
+    expect("cite --json: with no manifest the answer has `files`, empty", code == 2 and files == [], str(files))
 
 
 def structure_scenarios(root, expect):
@@ -1495,6 +1631,8 @@ def selftest_cases():
         root = Path(tmp)
         expect("--help: the grammar names the `axiom` row", "axiom <module> <name>" in __doc__)
         expect("handback: the landing scenarios", handback_scenarios(root, expect))
+    with tempfile.TemporaryDirectory() as tmp:
+        files_scenarios(Path(tmp), expect)
     with tempfile.TemporaryDirectory() as tmp:
         package_scenarios(Path(tmp), expect)
     with tempfile.TemporaryDirectory() as tmp:

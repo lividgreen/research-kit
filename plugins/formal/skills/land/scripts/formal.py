@@ -353,6 +353,22 @@ def module_path(cfg, module):
     return d / (module.replace(".", "/") + ".lean")
 
 
+def name_parts(name):
+    """The parts of a declaration's name; a dot inside «…» is the part's own."""
+    return re.findall(r"(?:«[^»]*»|[^.«])+", name) if "«" in name else name.split(".")
+
+
+def by_ending(names):
+    """{each ending of a name on a part's boundary, the whole name among them: the names that end so}: a document's tokens are
+    looked up in it, where `matches_in` holds one token against every name."""
+    out = defaultdict(set)
+    for n in names:
+        parts = name_parts(n)
+        for k in range(len(parts)):
+            out[".".join(parts[k:])].add(n)
+    return out
+
+
 def matches_in(tok, pool):
     """Every manifest name in `pool` a bare citation `tok` could denote."""
     return {n for n in pool if n == tok or n.endswith("." + tok) or n.split(".")[-1] == tok}
@@ -364,8 +380,9 @@ def module_qualified(tok, by_module):
     `Root.Code.BitGates` too.  The one rule `formal cite`, `formal resolve` and the read-back share."""
     if "." not in tok:
         return set()
-    mod, base = tok.rsplit(".", 1)
-    return {n for m, names in by_module.items() if m == mod or m.endswith("." + mod) for n in names if n.split(".")[-1] == base}
+    *mod, base = name_parts(tok)
+    mod = ".".join(mod)
+    return {n for m, names in by_module.items() if m == mod or m.endswith("." + mod) for n in names if n == base or n.endswith("." + base)}
 
 
 def private_only(tok, pool, private):
@@ -785,7 +802,8 @@ BUNDLE_PASTE = ("Bundle shape: sink-first — sink <name>, predecessors <names> 
                 "or `Bundle shape: sequential — <why not sink-first>`)")
 COMMISSION_LINE = re.compile(r"^\s*(?:\*\*)?Commissioned:(?:\*\*)?(.*?)(?:\n\s*\n|\Z)", re.M | re.S)
 COMMISSION_NONE = re.compile(r"^\s*none\b", re.IGNORECASE)
-COMMISSION_NAME = re.compile(r"`([^`\s]+)`")
+# a backticked token: a «…» part whole, with any spaces inside it; a « that nothing closes is a character like another
+TOKEN_BT = re.compile(r"`((?:«[^»`]*»|[^`\s«]|«(?![^»`]*»))+)`")
 COMMISSION_PASTE = ("Commissioned: `<every declaration the prompt commissions, witnesses included>` — or "
                     "`Commissioned: none — <review/refactor/bump>`")
 
@@ -798,7 +816,7 @@ def commissioned_names(text):
     rest = m.group(1).strip()
     if COMMISSION_NONE.match(rest):
         return []
-    return list(dict.fromkeys(COMMISSION_NAME.findall(rest)))
+    return list(dict.fromkeys(TOKEN_BT.findall(rest)))
 
 
 def line_of(text, pos):
@@ -902,11 +920,12 @@ def check_handoff(text, cfg):
 
 WITNESS_SUFFIX = "_nonvacuous"
 MIN_CONDITIONS = 2
-TOKEN_BT = re.compile(r"`([^`\s]+)`")
 BOUNDARY = re.compile(r"^\s*\*\*Boundar")
 STATEMENT = re.compile(r"^\*\*(Proposition|Theorem|Lemma|Corollary|Definition|Remark) ([\d.]+[a-z]?)")
 BOUNDARY_REACH = 40
-SIGNATURE = re.compile(r"\b(?:theorem|lemma|def|abbrev|structure|class|inductive|instance)\s+([A-Za-z_][\w.']*)")
+# One part of a Lean name, as Lean reads it: a letter or `_`, then letters, digits, subscripts, `'`, `!` and `?`; or any text of one line in «…».
+NAME_PART = r"(?:«[^»\n]*»|[^\W\d][\w'!?]*)"
+SIGNATURE = re.compile(rf"\b(?:theorem|lemma|def|abbrev|structure|class|inductive|instance)\s+({NAME_PART}(?:\.{NAME_PART})*)")
 WITNESS = re.compile(r"`([^`\s]+_nonvacuous)`")
 
 
@@ -1178,7 +1197,7 @@ def do_handback(cfg, base, handoff):
     sites, private_hits, moved, loose = [], [], [], defaultdict(list)
     all_modules = set(h_mod) | set(b_mod)
     reads, named = cite_reader(cfg, h_all | h_fld | b_all | b_fld, all_modules, h_all | h_fld), file_reader(cfg, all_modules)
-    was_public = b_pub | b_fld
+    was_public, touched_endings = b_pub | b_fld, by_ending(touched_names)
     for path in expand_globs(cfg, cfg.scan):
         rel = path.relative_to(cfg.root)
         lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
@@ -1186,7 +1205,7 @@ def do_handback(cfg, base, handoff):
             cited = False
             for m in TOKEN_BT.finditer(line):
                 tok = m.group(1)
-                hits = matches_in(tok, touched_names)
+                hits = touched_endings.get(tok, set())
                 read = bool(hits) and reads(tok)
                 if not hits or not read and not hits & (citable | was_public):  # a private name's last word: no document could cite it
                     continue
@@ -1733,26 +1752,46 @@ def do_readback(cfg, names, out, depth):
 # --- the documents' citations ---------------------------------------------------------------
 
 CITE_IDENT = re.compile(r"^[A-Za-z][A-Za-z0-9_']*$")
-CITE_QUALIFIED = re.compile(r"^([A-Za-z][\w']*)\.([\w.']+)$")
+CITE_PART = re.compile(rf"^{NAME_PART}$")
+CITE_QUALIFIED = re.compile(rf"^({NAME_PART})\.((?:«[^»]*»|[\w.'!?])+)$")
 CITE_FILE = re.compile(r"`((?:[\w.-]+/)*[\w.-]+)\.lean`")
 HYPOTHESIS_NAME = re.compile(r"^h(?:[A-Z]|[a-z]{1,4}$)")
 
 
-def cite_candidate(tok):
-    """A bare token shaped like a declaration name: four characters or more with an underscore or a
-    case hump, and not a hypothesis binder's `h`-name."""
-    return (bool(CITE_IDENT.match(tok)) and len(tok) >= 4 and not HYPOTHESIS_NAME.match(tok)
-            and ("_" in tok or re.search(r"[a-z][A-Z]", tok) is not None))
+def cite_candidate(tok, endings):
+    """A bare token shaped like a declaration name: four characters or more with an underscore or a case hump, and not a
+    hypothesis binder's `h`-name.  One with a letter or a sign that is not ASCII's, `!`, `?` or «…» is a name only where one
+    ends in it (`endings`, of `by_ending`), a document's own notation having that shape too (`η_chance`, `n_t!`)."""
+    shaped = len(tok) >= 4 and not HYPOTHESIS_NAME.match(tok) and ("_" in tok or re.search(r"[a-z][A-Z]", tok) is not None)
+    return shaped and bool(CITE_IDENT.match(tok) or CITE_PART.match(tok) and tok in endings)
+
+
+def project_files(cfg):
+    """The names of the files the project holds: git's list, the untracked ones git does not ignore among them, or the tree's where
+    git answers nothing, a build's and a dependency's directories left out.  A workspace that is a repository of its own, a
+    submodule or a clone, is asked too, since the project's list names none of its files."""
+    ask = ["ls-files", "-z", "--cached", "--others", "--exclude-standard"]
+    r = git(cfg, *ask) if shutil.which("git") else None
+    if r is None or r.returncode != 0:
+        return {f.name for f in expand_globs(cfg, ["**/*"])}
+    listed = r.stdout
+    if cfg.workspace != cfg.root and (cfg.workspace / ".git").exists():
+        # without the variables a hook runs under, which would name the outer repository
+        env = {k: v for k, v in os.environ.items() if k not in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE")}
+        listed += subprocess.run(["git", *ask], cwd=cfg.workspace, env=env, capture_output=True, encoding="utf-8", errors="replace").stdout
+    return {f.rsplit("/", 1)[-1] for f in listed.split("\0") if f}
 
 
 def cite_reader(cfg, names, modules, held):
     """`reads(tok)`: whether `formal cite` takes the backticked `tok` for a citation of the project's library, over the declarations and
     fields `names` and the modules: not a file name, not a name an allowlist of [documents] takes, a dotted name by its first component,
-    a bare one by its shape (`cite_candidate`)."""
-    segments = {c for n in names for c in n.split(".")[:-1]} - cfg.ambiguous
-    bases, module_bases = {n.split(".")[-1] for n in names}, {m.split(".")[-1] for m in modules}
+    a bare one by its shape (`cite_candidate`).  It does not look for a file of the project: the handback asks it only of a token a
+    declaration ends in, at the base or now."""
+    endings, held_endings, module_endings = by_ending(names), by_ending(held), by_ending(modules)
+    segments = {c for n in names for c in name_parts(n)[:-1]} - cfg.ambiguous
+    bases, module_bases = {name_parts(n)[-1] for n in names}, {m.split(".")[-1] for m in modules}
     allowed = set(cfg.retired) | set(cfg.open_targets) | set(cfg.notation) | set(cfg.upstream)
-    bare_refs = module_bases | ({n.split(".")[0] for n in held if "." in n} - cfg.ambiguous)  # a module's or a namespace's own word
+    bare_refs = module_bases | ({name_parts(n)[0] for n in held if len(name_parts(n)) > 1} - cfg.ambiguous)  # a module's or a namespace's own word
 
     def reads(tok):
         if tok.endswith(".lean"):
@@ -1760,12 +1799,12 @@ def cite_reader(cfg, names, modules, held):
         qm = CITE_QUALIFIED.match(tok)
         if not qm:
             # `formal cite` resolves a module or a namespace before it asks an allowlist
-            return cite_candidate(tok) and (tok not in allowed or tok in bare_refs or bool(matches_in(tok, held)))
+            return cite_candidate(tok, endings) and (tok not in allowed or tok in bare_refs or tok in held_endings)
         first = qm.group(1)
         if tok in allowed and tok not in held:
             return False
         return ((first in segments or first in module_bases) and first not in cfg.ambiguous or first in bases
-                or any(m == tok or m.endswith("." + tok) for m in modules))  # a module path written from below the root
+                or tok in module_endings)  # a module path written from below the root
     return reads
 
 
@@ -1808,12 +1847,12 @@ def expand_globs(cfg, globs):
 def do_cite(cfg, as_json=False):
     """The citations of the documents against the manifests; `as_json` prints one JSON document in the text's place (what
     resolved and to which declarations, what the allowlists took, the dotted tokens left unread because their namespace is in
-    `[documents] ambiguous_namespaces`, the drift, `ok`), with the text mode's exit code."""
+    `[documents] ambiguous_namespaces`, the tokens read as files of the project, the drift, `ok`), with the text mode's exit code."""
     try:
         all_rows = list(rows(cfg))
     except ManifestError as e:
         if as_json:
-            print(json.dumps({"resolved": [], "allowed": {}, "unread": [], "drift": [{"where": "manifests", "msg": f"COULD NOT CHECK: {e}"}], "ok": False}, indent=2))
+            print(json.dumps({"resolved": [], "allowed": {}, "unread": [], "files": [], "drift": [{"where": "manifests", "msg": f"COULD NOT CHECK: {e}"}], "ok": False}, indent=2))
         else:
             print(f"COULD NOT CHECK: {e}")
         return 2
@@ -1830,19 +1869,25 @@ def do_cite(cfg, as_json=False):
                 private.add(r.name)
     private -= public  # a name public somewhere has a public reading
     modules = set(mod_pool)
-    namespaces = {n.split(".")[0] for n in decls if "." in n} - cfg.ambiguous
-    all_segments = {c for n in decls for c in n.split(".")[:-1]}  # a namespace segment at any depth of a name
+    namespaces = {name_parts(n)[0] for n in decls if len(name_parts(n)) > 1} - cfg.ambiguous
+    all_segments = {c for n in decls for c in name_parts(n)[:-1]}  # a namespace segment at any depth of a name
     segments = all_segments - cfg.ambiguous
-    bases = {n.split(".")[-1] for n in decls | fields}
-    suffixes = defaultdict(set)
-    for n in decls | fields:
-        parts = n.split(".")
-        for k in range(1, len(parts)):
-            suffixes[".".join(parts[k:])].add(n)
+    bases = {name_parts(n)[-1] for n in decls | fields}
+    endings, module_endings = by_ending(decls | fields), by_ending(modules)
+    ending = lambda tok, pool: endings.get(tok, set()) & pool  # `matches_in`, looked up
     module_bases = {m.split(".")[-1] for m in modules}
     named = file_reader(cfg, modules)
     docs_rx = re.compile(cfg.docs_url) if cfg.docs_url else None
     ok, seen, drift, resolved, unread = defaultdict(int), defaultdict(set), [], [], []
+    held, named_files = None, set()  # the project's file names, listed at the first dotted token that names no declaration
+
+    def names_file(tok):  # `Host.md` beside a namespace `Host` is the file, where the project holds one of that name
+        nonlocal held
+        held = project_files(cfg) if held is None else held
+        if tok in held:
+            named_files.add(tok)
+        return tok in held
+
     for name in sorted(cfg.retired):
         if matches_in(name, decls):
             drift.append(("formal.toml", f"`{name}` is bound as retired but is in the manifests — drop it from [documents] retired"))
@@ -1850,7 +1895,7 @@ def do_cite(cfg, as_json=False):
     if not files:
         msg = f"no document matches [documents] scan ({', '.join(cfg.scan)}), so the inventory the bindings name has rotted"
         if as_json:
-            print(json.dumps({"resolved": [], "allowed": {}, "unread": [], "drift": [{"where": "formal.toml", "msg": msg}], "ok": False}, indent=2))
+            print(json.dumps({"resolved": [], "allowed": {}, "unread": [], "files": [], "drift": [{"where": "formal.toml", "msg": msg}], "ok": False}, indent=2))
         else:
             print(f"formal cite: FAIL — {msg}")
         return 1
@@ -1859,10 +1904,6 @@ def do_cite(cfg, as_json=False):
 
     def got(kind, tok, names):  # a citation that resolved, for `--json`: the document and line being read, the kind, the names
         resolved.append({"doc": rel, "line": lineno, "token": tok, "kind": kind, "declarations": sorted(names)})
-
-    def visible(tok, pool, where):
-        if private_only(tok, pool, private):
-            drift.append((where, f"`{tok}` resolves only to a private declaration, which a document cannot cite; cite a public one, or make it public"))
 
     def visible_hits(tok, hits, where):
         if hits <= private:
@@ -1900,13 +1941,13 @@ def do_cite(cfg, as_json=False):
                     continue
                 # a dotted token scoped by a namespace segment of any depth, by a module's last component (`Module.name`), or a
                 # module path written from below the root; a first component that is none of these is an upstream name, unread
-                mods = {m for m in modules if m == tok or m.endswith("." + tok)} if qm else set()
+                mods = module_endings.get(tok, set()) if qm else set()
                 first = qm.group(1) if qm else None
                 if qm and ((first in segments or first in module_bases) and first not in cfg.ambiguous or mods):
                     if tok in decls:
                         ok["qualified"] += 1
                         got("qualified", tok, [tok])
-                        visible(tok, decls, where)
+                        visible_hits(tok, ending(tok, decls), where)
                     elif tok in fields:
                         ok["field"] += 1
                         got("field", tok, [tok])
@@ -1916,21 +1957,21 @@ def do_cite(cfg, as_json=False):
                     elif mods:
                         ok["module-ref"] += 1
                         got("module-ref", tok, mods)
-                    elif hits := suffixes.get(tok, set()) | module_qualified(tok, mod_pool):
-                        kind = "module-qualified" if tok not in suffixes else "decl-scoped" if first in bases else "namespaced"
+                    elif hits := endings.get(tok, set()) | module_qualified(tok, {m: mod_pool[m] for m in module_endings.get(".".join(name_parts(tok)[:-1]), ())}):
+                        kind = "module-qualified" if tok not in endings else "decl-scoped" if first in bases else "namespaced"
                         ok[kind] += 1
                         got(kind, tok, hits)
                         visible_hits(tok, hits, where)
-                    else:
+                    elif not names_file(tok):
                         drift.append((where, f"`{tok}` is scoped under `{first}`, a namespace or module of the manifests, but no declaration's name ends in it "
                                              "and no module of that name has such a declaration (an upstream name goes in [documents] upstream)"))
                     continue
                 if qm and qm.group(1) in bases and tok not in cfg.upstream:
-                    if tok in suffixes:
+                    if tok in endings:
                         ok["decl-scoped"] += 1
-                        got("decl-scoped", tok, suffixes[tok])
-                        visible(tok, suffixes[tok], where)
-                    else:
+                        got("decl-scoped", tok, endings[tok])
+                        visible_hits(tok, endings[tok], where)
+                    elif not names_file(tok):
                         drift.append((where, f"`{tok}` is scoped under `{qm.group(1)}`, a declaration of the manifests, but no name ends in it "
                                              "(an upstream name goes in [documents] upstream)"))
                     continue
@@ -1938,17 +1979,17 @@ def do_cite(cfg, as_json=False):
                     # scoped by a namespace or a module name the library shares with upstream: not read, and listed for `--json`
                     unread.append({"doc": rel, "line": lineno, "token": tok, "namespace": first})
                     continue
-                if not cite_candidate(tok):
+                if not cite_candidate(tok, endings):
                     continue
-                if pool and (hit := matches_in(tok, pool)):
+                if pool and (hit := ending(tok, pool)):
                     ok["module-scoped"] += 1
                     got("module-scoped", tok, hit)
-                    visible(tok, pool, where)
-                elif hit := matches_in(tok, decls):
+                    visible_hits(tok, hit, where)
+                elif hit := ending(tok, decls):
                     ok["global"] += 1
                     got("global", tok, hit)
-                    visible(tok, decls, where)
-                elif hit := matches_in(tok, fields):
+                    visible_hits(tok, hit, where)
+                elif hit := ending(tok, fields):
                     ok["field"] += 1
                     got("field", tok, hit)
                 elif tok in module_bases or tok in namespaces:
@@ -1966,7 +2007,7 @@ def do_cite(cfg, as_json=False):
                     drift.append((where, f"`{tok}` is shaped like a declaration but resolves nowhere (the manifests, the modules, the allowlists of [documents])"))
     if as_json:
         print(json.dumps({"resolved": resolved, "allowed": {k: sorted(v) for k, v in sorted(seen.items())},
-                          "unread": unread, "drift": [{"where": w, "msg": m} for w, m in drift], "ok": not drift}, indent=2))
+                          "unread": unread, "files": sorted(named_files), "drift": [{"where": w, "msg": m} for w, m in drift], "ok": not drift}, indent=2))
         return 1 if drift else 0
     print(f"formal cite: {len(files)} document(s) from {', '.join(cfg.scan)}; manifests: {len(decls)} declarations, {len(fields)} fields, "
           f"{len(modules)} modules, {len(private)} private only, namespaces {len(namespaces)}"
@@ -1975,6 +2016,8 @@ def do_cite(cfg, as_json=False):
     print(f"resolved ({sum(ok.values())}): " + ", ".join(f"{k} {ok[k]}" for k in kinds))
     for k, toks in sorted(seen.items()):
         print(f"allowlisted, {k} ({len(toks)}): {', '.join(sorted(toks))}")
+    if named_files:
+        print(f"files of the project, not read as names ({len(named_files)}): {', '.join(sorted(named_files))}")
     if drift:
         print(f"\nDRIFT ({len(drift)}):")
         for where, msg in drift:
