@@ -2,7 +2,7 @@
 
 Each release is a tag; the version is read from the tag and the version fields `docs/development.md` names, and each release's section is headed by its tag and date; a change not yet released goes under an `## Unreleased` heading above them, which becomes the tag and the date at the release.
 
-## Unreleased
+## v0.17.3 — 2026-12-23
 
 **Upgrading**: move the plugins and the hooks' `rev` as [Install](docs/install.md#following-the-releases) says and restart; no record changes.
 Then run `flow index` once and stage the index with the commit that moves the pins: its `waits:` lines now say `since` before the day, and `flow check` calls the old index stale until it has run.
