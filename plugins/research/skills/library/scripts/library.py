@@ -1697,6 +1697,12 @@ MD_LINK = re.compile(r"(\[[^\]]*\])\((?:<[^>]*>|[^()\s]*(?:\([^()\s]*\)[^()\s]*)
 # Brackets may hold one nested pair, `[$f([0,1])$]`.  Where they do not close so, a formula between dollar signs is left
 # out whole, `[$x \in [0,1)$]`; it is tried second, so that two bracketed prices are not read as the ends of one.
 QUOTE_CUT = re.compile(r"…|\.\.\.|\[(?:[^\[\]]|\[[^\[\]]*\])*\](?!\()|\[\s*\$[^$]*\$\s*\](?!\()")
+# The same for a TeX source, where code spans and mathematics are left out too, all of them read in one pass from the left.
+# Inside brackets a formula or a code span is one unit, so that a bracket in it closes none around it; there it opens with
+# no space and no `]`, and closes after neither a space nor `[`, so that the sign in `[US$]` pairs with none beyond.
+_UNIT = r"\$\$(?!\])[^$]+(?<!\[)\$\$|\$(?![\s\]$])[^$]*(?<![\s\[])\$|`(?!\])[^`]*(?<!\[)`"
+_HELD = r"(?:%s|[^\[\]$`]|(?!%s)[$`])" % (_UNIT, _UNIT)
+TEX_CUT = re.compile(r"\[(?:%s|\[%s*\])*\]|`[^`]*`|\$\$[^$]+\$\$|\$[^$]*\$|…|\.\.\.|\[[^\]]*\]" % (_HELD, _HELD))
 
 
 def quote_pieces(q, tex):
@@ -1705,7 +1711,7 @@ def quote_pieces(q, tex):
     q = q.strip().strip('"“”')
     if tex:
         q = re.sub(r"[{}]", "", re.sub(r"\\[a-zA-Z]+\*?", "", q.replace("\\$", " ")))
-        parts = re.split(r"`[^`]*`|\$[^$]*\$|…|\.\.\.|\[[^\]]*\]", q)
+        parts = TEX_CUT.split(q)
     else:
         parts = QUOTE_CUT.split(q)
     return [x for x in (" ".join(re.findall(r"[^\W_]+", fold(p))) for p in parts) if x]
@@ -1758,8 +1764,9 @@ def copy_words(cfg, c):
 
 def anchor(cfg, c, e, held=None):
     """Whether the kept copy bears an extract out: ("anchored", how), ("unanchored", why), or
-    ("fail", what is missing).  Every quotation must stand in the kept text, and a numbered locator must
-    occur in it; a TeX source carries no numbers of its own, so there the quotation alone is checked."""
+    ("fail", what is missing).  Every quotation must hold a word to compare and stand in the kept text, and a
+    numbered locator must occur in it; a TeX source carries no numbers of its own, so there the quotation alone
+    is checked.  What leaves nothing to compare is unanchored, never anchored."""
     why = ex_get(e, "Unanchored")
     if why:
         return "unanchored", "declared: " + why[0].split("\n")[0]
@@ -1772,6 +1779,10 @@ def anchor(cfg, c, e, held=None):
     words = next(readings())
     for q in ex_get(e, "Quote"):
         pieces = quote_pieces(q, tex)
+        if not pieces:
+            said = ", all of it being in brackets" + (", in mathematics" if tex else "") + " or left out"
+            return "fail", ("the quotation holds no word to compare" + (said if re.search(r"[^\W_]", q) else "")  # signs alone are neither
+                            + ": quote words of the text, or say why the copy cannot bear it out with `--unanchored`")
         lacks = None
         for w in readings():
             missing = [x for x in pieces if not in_words(w, x)]
@@ -1795,8 +1806,11 @@ def anchor(cfg, c, e, held=None):
             num_w = " ".join(num.split("."))
             if not any(in_words(words, f"{n} {num_w}") for n in names) and not (kind in ("eq", "equation") and in_words(words, num_w)):
                 return "fail", f"the locator names {kind} {num}, which is not in the kept text"
-    return "anchored", "the quotation" + ("" if not unchecked else "; a numbered locator cannot be checked in a TeX source") \
-        if ex_get(e, "Quote") else ("the locator alone, nothing being quoted" if LOC_NUM.search(e["at"]) and not unchecked else "nothing to check: restated, and no number the copy can show")
+    if ex_get(e, "Quote"):
+        return "anchored", "the quotation" + ("" if not unchecked else "; a numbered locator cannot be checked in a TeX source")
+    if LOC_NUM.search(e["at"]) and not unchecked:
+        return "anchored", "the locator alone, nothing being quoted"
+    return "unanchored", "nothing in it to compare: restated, and no number the copy can show"
 
 
 def cmd_extract(cfg, cards, a, today):

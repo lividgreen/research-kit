@@ -80,6 +80,53 @@ def quotation_selftest(expect):
         expect("planted: a link's text that holds a bracket is still compared, and a bracket left open leaves nothing out → L15",
                {"link-bracket", "open-bracket"} <= set(got))
 
+        tex = root / "paper.tex"
+        tex.write_text("\\documentclass{article}\n\\begin{document}\n\n"
+                       "The bound $f([0,1]) \\le 4$ holds for every column of the table and for each row in turn.\n\n\\end{document}\n")
+        run("register", "A source", "--kind", "article", "--key", "src", "--read", "full")
+        run("keep", "src", str(tex))
+        for i, q in (("dollars", "The bound [$f([0,1]) \\le 4$] holds for every column"), ("bare", "The bound [f([0,1]) ≤ 4] holds for every column"),
+                     ("interval", "The bound [$x \\in (0,1] \\cup A$] holds for every column"), ("open", "The bound [x in [0,1)] holds for every column"),
+                     ("after", "The bound [$f([0,1]) \\le 4$] holds for no column"), ("formula", "$f([0,1]) \\le 4$")):
+            run("extract", "src", i, "--at", "page 1", "--quote", q)
+        run("extract", "lim", "left-out", "--at", "the page", "--quote", "[the whole of it] … [and more]")
+        got = failing()
+        expect("a bracketed formula that holds a bracket itself stands in a TeX source, between dollar signs or not, and one closing a half-open interval",
+               not {"dollars", "bare", "interval", "open"} & set(got))
+        expect("planted: a wrong word after such a bracket in a TeX source → L15, the failure naming the words after it",
+               "“holds for no column”" in got.get("after", ""))
+        expect("planted: a quotation all in brackets and ellipses holds no word to compare → L15",
+               "no word to compare, all of it being in brackets or left out" in got.get("left-out", ""))
+        expect("planted: a quotation all mathematics in a TeX source holds no word to compare → L15",
+               "all of it being in brackets, in mathematics or left out" in got.get("formula", ""))
+
+        tex.write_text("\\documentclass{article}\n\\begin{document}\n\nIt is $$E = m c^2$$ in each case, at \\$20 a month and \\$30 a year.\n\n\\end{document}\n")
+        run("register", "Prices", "--kind", "article", "--key", "sums", "--read", "full")
+        run("keep", "sums", str(tex))
+        for i, q in (("display", "It is $$E = m c^2$$ in each case"), ("display-alone", "$$case$$"), ("unit", "at [US$] 20 a month and $30 a year"),
+                     ("unit-wrong", "at [US$] 99 a month and $30 a year"), ("signs", "at [$]20 a month and [$]30 a year"), ("signs-wrong", "at [$]99 a month and [$]30 a year"),
+                     ("units-wrong", "at [US$] 99 a month and [US$] 30 a year")):
+            run("extract", "sums", i, "--at", "page 1", "--quote", q)
+        run("extract", "lim", "symbols", "--at", "the page", "--quote", "§ → ±")
+        got = failing()
+        expect("display mathematics in a quotation from a TeX source is left out whole, one of it alone holding no word to compare",
+               "display" not in got and "no word to compare" in got.get("display-alone", ""))
+        expect("planted: a dollar sign in brackets pairs with none outside them, so a wrong figure after it in a TeX source → L15",
+               not {"unit", "signs"} & set(got) and all("99 a month" in got.get(i, "") for i in ("unit-wrong", "signs-wrong", "units-wrong")))
+        expect("planted: a quotation of signs alone → L15, the failure not saying it is bracketed or left out",
+               "no word to compare: quote words" in got.get("symbols", ""))
+
+        run("register", "Restated", "--kind", "article", "--key", "said", "--read", "full")
+        pdf.write_bytes(b"%PDF\nTheorem 4 bounds every column\f")
+        run("keep", "said", str(pdf))
+        run("extract", "said", "numbered", "--at", "Theorem 4", "--says", "Columns are bounded.")
+        run("extract", "said", "paged", "--at", "page 1", "--says", "Columns are bounded.")
+        cards, broken = load_all(cfg)
+        problems, cov = validate(cfg, {"said": cards["said"]}, broken, today)
+        expect("a restatement with no number the copy can show is counted unanchored and fails nothing, one at a numbered place of a PDF borne out by its locator",
+               not any(pr["code"] == "L15" for pr in problems) and cov["extracts_anchored"] == 1
+               and cov["extracts_unanchored"] == {"nothing in it to compare": 1})
+
         run("register", "Three quotations", "--kind", "web", "--key", "three", "--read", "full")
         run("keep", "three", str(md))
         for n, q in enumerate(("The plan costs $20 a month", "for every model", "for the limits of each plan")):
@@ -405,8 +452,8 @@ def selftest_run():
         cards, broken = load_all(cfg)
         problems, cov = validate(cfg, cards, broken, today)
         expect("another edition, a copy with no text and a copy not on disk are counted unanchored with their reasons; in a TeX source a quotation is looked for and a number is not",
-               [(pr["code"], "wrong" in pr["msg"]) for pr in problems] == [("L15", True)] and cov["extracts_anchored"] == 10
-               and cov["extracts_unanchored"] == {"declared": 1, "the copy has no text in it": 1, "the copy is not on disk": 1})
+               [(pr["code"], "wrong" in pr["msg"]) for pr in problems] == [("L15", True)] and cov["extracts_anchored"] == 6
+               and cov["extracts_unanchored"] == {"declared": 1, "nothing in it to compare": 4, "the copy has no text in it": 1, "the copy is not on disk": 1})
         run(["extract", s3, "wrong", "--at", "§2", "--says", "The second section.", "--replace"])
         rc, pl = dispatch(cfg, ["keys"], today=today, as_json=True, quiet=True)
         expect("keys answers a consumer with each card's extract ids", sorted(pl["cards"][s3]["extracts"]) == sorted(["main", "none", "dollar", "maths", "bslash", "display", "after", "wrong"]))

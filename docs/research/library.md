@@ -142,7 +142,7 @@ The hooks' entry is `library check --staged`, because the runner sets aside the 
 | L12 | a reference entry of a bound document that no card agrees with, that two cards agree with, or that names an internal document |
 | L13 | a work a bound document cites is graded unread and names no `via` |
 | L14 | the watch file or the candidates file cannot be read |
-| L15 | an extract the kept copy does not bear out: its quotation is not in the kept text, or its locator names a section, page or statement that is not |
+| L15 | an extract the kept copy does not bear out: its quotation holds no word to compare or is not in the kept text, or its locator names a section, page or statement that is not |
 | L16 | an extract is malformed — its id, locator, words, caveat, rule or date — or its `checked` date is not a date or is in the future, or an unread card with no `via` carries an extract |
 | L17 | a card naming a project file whose file is not in the tree or whose kind is not internal, an internal document recording another copy, or a card of an internal kind naming no file |
 
