@@ -23,7 +23,7 @@ Documentation = "https://research-kit.livid.work"
 Repository = "https://github.com/lividgreen/research-kit"
 
 # The four console scripts are the skills' own scripts, carried into one package at build time;
-# the scripts stay one self-contained file each inside their skill directories.
+# the scripts stay one self-contained file each inside their skill directories, the selftest beside each left out of the package.
 [project.scripts]
 flow = "research_kit.flow:main"
 library = "research_kit.library:main"

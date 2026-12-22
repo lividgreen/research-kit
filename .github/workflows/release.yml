@@ -34,7 +34,7 @@ jobs:
         with:
           python-version: "3.15"
       - name: markdownlint, which the flow's selftest needs in CI and the tests run over the Markdown
-        run: npm install --global markdownlint-cli@0.50.0
+        run: npm install --global markdownlint-cli@0.50.1
       - name: The kit's tests (selftests, manifests, skills, the README's commands)
         run: python3 tests/run.py
 

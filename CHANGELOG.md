@@ -4,6 +4,15 @@ Each release is a tag; the version is read from the tag and the version fields `
 
 ## Unreleased
 
+The `research` plugin:
+
+- A `flow` command starts in about half the time: the selftests are files of their own beside the scripts, `flow_selftest.py` for `flow.py`, so no other command compiles them; the package the hooks install carries none, and `--selftest` there says so and exits 2.
+
+The repository:
+
+- The tests take less time: the flow's selftest runs in three shares (`flow.py --selftest K/N`), and the selftests run beside the other checks, as does each subcommand's `--help` beside the next.
+- `markdownlint-cli` in the workflows is 0.50.1, and a push to a pull request ends the tests of the commit before it.
+
 ## v0.17.3 — 2026-12-23
 
 **Upgrading**: move the plugins and the hooks' `rev` as [Install](docs/install.md#following-the-releases) says and restart; no record changes.

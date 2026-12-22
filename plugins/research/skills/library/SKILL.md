@@ -14,7 +14,7 @@ The library is the registry of everything a project refers to: one card per work
 It is a component of its own, with its own directory, tool, check and lifecycle.
 A card is read alone: nothing on it names a record of any other system, and the library knows no other system's kinds.
 The connection runs one way: whoever cites a work writes the cite prefix and the card's key, and asks the library whether the key exists and how the work was read.
-`scripts/library.py` beside this file is the CLI, the check, the index generator and the selftest; it uses the standard library alone; `library …` below is that script run by its path from the project root (`python3 ${CLAUDE_PLUGIN_ROOT}/skills/library/scripts/library.py …` under Claude Code), never a `library` found on PATH, which may be another version.
+`scripts/library.py` beside this file is the CLI, the check and the index generator, the selftest in `library_selftest.py` beside it; it uses the standard library alone; `library …` below is that script run by its path from the project root (`python3 ${CLAUDE_PLUGIN_ROOT}/skills/library/scripts/library.py …` under Claude Code), never a `library` found on PATH, which may be another version.
 `library.toml` at the project root binds the paths, the kinds of work, the cite prefix and the files citing sites are computed from; `library init` writes one with the bindings filled in and the optional ones commented, and the directories beside it.
 `library --help` lists every command and needs no bindings file.
 

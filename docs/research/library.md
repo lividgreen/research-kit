@@ -2,7 +2,7 @@
 
 The library is the registry of everything a project refers to: one card per work — a paper, a book, a preprint, a dataset, a piece of software, a report of the project's own — recording how far it was actually read, what may be claimed from it and at which page, and what the project noted about it.
 It is a component of its own, with its own directory, tool, check and lifecycle: a card names no record of any other system, and whoever cites a work writes the cite prefix and the card's key (`lib:jen1990`) and asks the library whether the key exists and how the work was read.
-The tool is `scripts/library.py` of the [`library`](../../plugins/research/skills/library/SKILL.md) skill (`/research:library` in Claude Code), one Python 3.11 file with no dependencies: the CLI, the check, the index generator and the selftest; this page is the tool — its commands, the files it keeps, its bindings, its check and its words — and [Library cards](library-cards.md) is the specification of a card.
+The tool is `scripts/library.py` of the [`library`](../../plugins/research/skills/library/SKILL.md) skill (`/research:library` in Claude Code), one Python 3.11 file with no dependencies: the CLI, the check and the index generator, the selftest in a file beside it; this page is the tool — its commands, the files it keeps, its bindings, its check and its words — and [Library cards](library-cards.md) is the specification of a card.
 
 ## What it does
 
