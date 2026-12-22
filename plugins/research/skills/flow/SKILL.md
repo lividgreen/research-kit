@@ -90,6 +90,7 @@ A closed card is in no deck and no hand, and in a pile read from its state, no f
 
 A session is dedicated to its hand: it works the held cards that are its own work one by one until each is closed or walled, then freezes, reports what was done and stops; with four such cards in the hand it processes four cards.
 A card handed to another session stays held and is not worked here.
+A subagent is part of the agent that started it and no other session: a card it works is worked by this session, held in the same hand and counted against the same limit, since one hand a session is what keeps the session's context in bounds.
 Every card minted on the way goes to a deck and not to the hand, a task a question spawns in the common deck unless it is minted `--for` an owner, and ranked by no mint.
 A question may be answered with no task at all.
 A task it spawns may be a side story, off the list (`flow rank T --clear`); it blocks the question (`flow block Q --on T`) only where the question cannot move without it.
@@ -113,7 +114,7 @@ Parking stays for a card set down by decision, and for nothing waited on: a date
 Deviations are the person's to rule and the agent's to propose: drawing a card in the middle of a session, taking another after one that took little effort, or drawing a task straight from the deck for a prover that runs in parallel while the session works on something else.
 A task drawn into the slot of the question that is blocked on it is no deviation, one card standing for the other.
 A card drawn by a deviation counts against the hand's limit, one number and no second class of held card; a deviation that finds the hand full is the person's to settle with the ruling, a card returned or the limit raised.
-A project's instructions may carry the person's standing ruling for one.
+The person's instructions, for a project or for one session, may set another way, such as drawing the next ranked card as one lands; the session then follows them and asks no leave card by card.
 A session commits at its freeze, or when the person asks; a transition or a ranking commits nothing by itself.
 In what the agent writes to the person, a record's first mention in a message carries its title, as `task-0012 (the title)`; later mentions in the same message are the id alone, however long the message; a few records are named each and never as a range of ids.
 
@@ -150,7 +151,7 @@ The `whatsnext` skill reviews the agent's hand, reads the inbox, proposes what t
 
 Transitions go through `flow`.
 A body is edited freely, by hand or with `flow note ID --body FILE`, which appends the file's text under today's date and needs no file name.
-A body is a statement and a history: the statement, the text before the first dated note, says what the card is, what counts as its answer or as done, and where it stands now, and it is kept current with `flow restate ID --body FILE` (`--note "why"` adds the reason), which files what it read as a dated note; the dated notes are the history, which `flow show` prints as far as the project's budget, `[read] budget`, allows (`flow show ID --budget N` takes another bound) and `flow show ID --all` prints whole.
+A body is a statement and a history: the statement, the text before the first dated note, says what the card is, what counts as its answer or as done, and where it stands now, and it is kept current with `flow restate ID --body FILE` (`--note "why"` adds the reason), which files what it read as a dated note, its headings as bold lines, so that the new statement may keep them; the dated notes are the history, which `flow show` prints as far as the project's budget, `[read] budget`, allows (`flow show ID --budget N` takes another bound) and `flow show ID --all` prints whole.
 Every field of the front matter is written by its command — `flow set`, `flow tag`, `flow ref`, `flow serves` and the transitions — and `tags` alone also by hand.
 The one record written by hand is one imported from before the flow: its whole file, with `origin: legacy`, which lets an answered question name no finding; no transition writes that value.
 A body is one sentence per line, and a write that adds a markdownlint violation is reverted where markdownlint is on PATH (with the project's configuration where `flow.toml` binds one or the root keeps one, else a built-in one under which a record's `title:` is the document's title).
@@ -170,6 +171,7 @@ Run `flow check` before committing; the project's hook runs `flow check --staged
 `--freeze` adds the freeze's mark, the paragraph `**Freeze.** TODAY.` with today's date, at the entry's end where FILE holds none; an entry extended by hand takes the paragraph by hand, and what else it holds is the agent's.
 It refuses an entry that does not open with its `## YYYY-MM-DD — headline` and its State paragraph, labelled `**State.**` or `**State (…).**` with a parenthesis of the project's, one dated after today or before the top entry, and a file holding two entries.
 An entry and a note are dated the day they are written: a session that crosses midnight dates its entry by the day of its freeze, and where the work was the day before, the State paragraph or the note's first sentence says so.
+A session that lands one thing after another adds an entry at each landing, several on one day, and rewrites none: the newest entry's State paragraph and headline are the present ones, and the checks read the records' names from every line the log gained.
 A session's entry says in one sentence what its own approach to a card was, formed before it read what earlier work left, and which approach it took, as the `method` skill's "The problem before the plan" has it.
 Every entry carries a paragraph labelled `**Decided alone.**` of what the agent decided without the person, `nothing` where it decided nothing, so that a reversal costs the person one word.
 Every entry names, in one line, the model and the plugin's version the session ran on, the version being at the end of `flow state`'s first line.

@@ -100,7 +100,7 @@ to it, which may need a follow-up; it refuses nothing for them.
 Views: find, show, about, table (the hands, the decks and the piles as they lie), graph, state (the cold-start bundle), directions, tags, artifacts, parts, forms, index [--check | --print],
 check; `pages` (the dashboard's page manifest); `--json` on every command.
 
-  flow show ID [--all | --budget N]  a record's file, standing and links; where the print is over `[read] budget` (14000 where unset) the
+  flow show ID... [--all | --budget N]  each record's file, standing and links; where its print is over `[read] budget` (14000 where unset) the
                                  front matter, standing and links are kept, the statement is cut at a line's end where it does not
                                  fit with them, and the dated notes that do not fit, newest first, are left out for one line that
                                  counts them; --all prints the whole file, --budget N another bound, and --json is always whole
@@ -1286,6 +1286,7 @@ def write_record(cfg, rec, reflow=True):
 
 # The fix for the two rules a body fails most, one line each, added to the refusal where that rule is the one that failed.
 MDLINT_FIXES = {"MD032": "MD032: a list needs a blank line before it and after it, also under a sentence line.",
+                "MD024": "MD024: another heading of the file reads the same, perhaps in a dated note above or below: name yours otherwise.",
                 "MD033": "MD033: angle brackets in prose are read as HTML: put the text between backticks, as `<id>`."}
 
 
@@ -1962,11 +1963,11 @@ def waits(cfg, recs, r):
     out = []
     p = r["parked"] if "parked" in r.fm else None
     if isinstance(p, dict):
-        out.append(f"parked {p.get('date')} — {str(p.get('reason', '')).split('. ')[0]}")
+        out.append(f"parked since {p.get('date')} — {str(p.get('reason', '')).split('. ')[0]}")
     left = index_waits_on(cfg, recs, r)
     if left:
         b = r["blocked_by"]
-        out.append(f"blocked on {', '.join(left)} {b.get('date')} — {str(b.get('reason', '')).split('. ')[0]}")
+        out.append(f"blocked on {', '.join(left)}, since {b.get('date')} — {str(b.get('reason', '')).split('. ')[0]}")
     return out
 
 
@@ -4016,6 +4017,35 @@ def cmd_note(cfg, recs, a, today):
     return [], [r]
 
 
+HEADING = re.compile(r"^ {0,3}#{1,6}(?=[ \t]|$)(.*?)(?:[ \t]+#+)?[ \t]*$")  # an ATX heading: a `#` run closes it only after a space
+# A code span or an escaped character, both kept as they stand, or else a mark of emphasis: a run of asterisks, or the two underscores
+# that open or close bold, those inside a word left alone.
+OWN_EMPHASIS = re.compile(r"(?<!`)(`+)(?!`).+?(?<!`)\1(?!`)|\\.|(\*+|(?<!\w)__(?=[^\s_])|(?<=[^\s_])__(?!\w))")
+
+
+def strong_mark(text):
+    """The mark of the first bold in `text` outside code, `**` where it holds none: markdownlint holds a file to one (MD050)."""
+    fence = None
+    for line in text.split("\n"):
+        was, fence = fence, fence_after(fence, line)
+        for m in () if was or fence else OWN_EMPHASIS.finditer(line):
+            if len(m.group(2) or "") > 1:
+                return m.group(2)[:2]
+    return "**"
+
+
+def filed(text, mark="**"):
+    """A statement as its dated note keeps it: each heading outside a code fence as a bold line, closed by a full stop where it ends with
+    no punctuation (markdownlint reads a bold line without one as a heading, MD036), so that it is no heading of the record."""
+    out, fence = [], None
+    for line in text.split("\n"):
+        was, fence = fence, fence_after(fence, line)
+        m = None if was or fence else HEADING.match(line)
+        words = OWN_EMPHASIS.sub(lambda x: "" if x.group(2) else x.group(0), m.group(1)).strip() if m else ""
+        out.append(line if not m else f"{mark}{words}{'' if words[-1] in '.,;:!?' else '.'}{mark}" if words else "")
+    return "\n".join(out)
+
+
 def cmd_restate(cfg, recs, a, today):
     """`flow restate ID --body FILE [--note WHY]`: the statement of a live record, the body before its first dated note, replaced by
     FILE's text through the record's own write, and one dated note appended that holds what the statement read, so the history is kept."""
@@ -4038,7 +4068,7 @@ def cmd_restate(cfg, recs, a, today):
         raise Refused("nothing to change: the statement reads so already")
     history = "\n".join(r.body.split("\n")[first:]).strip("\n")
     r.body = new + ("\n\n" + history if history else "") + "\n"
-    append_note(r, today, "restated" + (f"; {why}" if why else "") + ("; it read:" if old else "; it had no statement"), old)
+    append_note(r, today, "restated" + (f"; {why}" if why else "") + ("; it read:" if old else "; it had no statement"), filed(old, strong_mark(f"{r.body}\n{old}")))
     if r.type == "question":
         r.fm["checked"] = today  # a restate is a judgment about the record, a read of it
     save(cfg, r)
@@ -5317,8 +5347,10 @@ INSTRUCTION_FILES = ("CLAUDE.md", ".claude/CLAUDE.md", "AGENTS.md", ".github/cop
 
 def cmd_balance(cfg, recs, a, today):
     """What may be out of balance in the records, read-only: the cards whose statement, with the parts `flow show` always prints, is over
-    the read budget (so `flow show` cuts the statement), the cards whose history alone is cut by it, the cards returned most, the
-    records named most, each open goal and direction with what lies under it, the loose records, the tags and what a session reads whole.  A signal, never a rule.  Returns (the print's sections [(heading or None, lines)], the JSON's keys)."""
+    the read budget (so `flow show` cuts the statement), the cards where a note written since the statement is past what `flow show`
+    prints, the cards returned most, the records named most, each open goal and direction with what lies under it, the loose records, the
+    tags and what a session reads whole.  A signal, never a rule.  Returns (the print's sections [(heading or None, lines)], the JSON's
+    keys)."""
     if a.top is not None and a.top < 1:
         raise Refused(f"--top {a.top}: the lines a heading prints, 1 or more")
     top = BALANCE_TOP if a.top is None else a.top
@@ -5346,7 +5378,7 @@ def cmd_balance(cfg, recs, a, today):
             shows = show_parts(cfg, recs, r, today, incoming, where)
             if show_sizes(shows)[1] > budget:
                 over.append((len(statement), r, f"{r.id} — statement {len(statement)} characters — {title(r)}"))
-            elif len(show_build(shows, None, len(notes))) > budget:
+            elif notes_past(shows, budget):
                 day = notes[-1][:10] if notes else None
                 history.append((len(rest), r, f"{r.id} — statement {len(statement)} characters, history {len(rest)} characters in {len(notes)} dated note(s)"
                                 + (f", the newest of {day}" if day else "") + f" — {title(r)}"))
@@ -5459,6 +5491,7 @@ def standing_line(cfg, recs, r, today):
     return f"pile: {pile_of(r)} (a card {r['state']} is in no deck and no hand)"
 
 
+SHOW_RULE = "\n" + "=" * 72 + "\n"  # between two records of one `flow show`
 SHOW_REFERRERS = 20  # the back-references `flow show` lists one by one within its budget; more are one line a field
 
 
@@ -5562,6 +5595,11 @@ def show_text(cfg, recs, r, today, budget=None):
     if budget is None or len(whole) <= budget:
         return whole
     p = show_parts(cfg, recs, r, today)
+    return show_build(p, *show_cut(p, budget))
+
+
+def show_cut(p, budget):
+    """(the lines of the statement, None for all; the newest dated notes) a print of `show_parts` holds within `budget`."""
     upto = None
     if show_sizes(p)[1] > budget:  # the statement does not fit with the parts always printed: as many lines as do
         n = len(p["statement"].split("\n"))
@@ -5569,7 +5607,14 @@ def show_text(cfg, recs, r, today, budget=None):
     shown = 0
     while shown < len(p["notes"]) and len(show_build(p, upto, shown + 1)) <= budget:
         shown += 1
-    return show_build(p, upto, shown)
+    return upto, shown
+
+
+def notes_past(p, budget):
+    """How many dated notes written since the statement, the last restatement's note and those above it left out, `flow show` does not
+    print within `budget`: where there is one, the statement may no longer say where the card stands."""
+    last = next((n for n in range(len(p["notes"]), 0, -1) if re.match(r"restated(?:;|$)", NOTE_START.sub("", p["notes"][n - 1], count=1).split("\n")[0])), 0)
+    return max(0, len(p["notes"]) - last - show_cut(p, budget)[1])
 
 
 GRAPH_DEPTH = 2  # the links `flow graph --from ID` follows from ID where --depth is not given
@@ -8589,7 +8634,7 @@ def _selftest(mint_body):
         run(["index"])
         idx = cfg.index.read_text(encoding="utf-8")
         expect("the index marks the waits on the ranked list and lists the waiting question apart, with no why-now, first move or rider",
-               f"   waits: parked {today} — waiting" in idx and f"   waits: blocked on {q3} {today} — needs its answer" in idx
+               f"   waits: parked since {today} — waiting" in idx and f"   waits: blocked on {q3}, since {today} — needs its answer" in idx
                and "## Parked or blocked questions" in idx and "why now" not in idx and "first move" not in idx and "Rider" not in idx)
         p = run(["check"])
         expect("check green on the happy path", not p["problems"])
@@ -14709,6 +14754,77 @@ def _selftest(mint_body):
         rc, pl = js18(["restate", bare18, "--body", new18], day="2026-10-12")
         expect("a card with no body is restated, the note saying it had no statement", rc == 0 and ld18()[bare18].body == "The restated statement.\nIt holds two sentences.\n\n2026-10-12 — restated; it had no statement\n")
 
+        # a restatement files the old statement's headings as bold lines, so that the new statement may keep them
+        expect("a heading is filed as a bold line, a full stop added where no punctuation ends it, its own asterisks dropped and those of a code span kept",
+               filed("## Context\n### Why now?\n# The `a*b` case, *again*\n## Closed ##\n## C#\n##")
+               == "**Context.**\n**Why now?**\n**The `a*b` case, again.**\n**Closed.**\n**C#.**\n")
+        expect("a card whose bold is in underscores files its headings so too, a heading's own underscores of bold dropped and those inside a word kept",
+               strong_mark("A `**` mark, then __bold__ and **more**.") == "__" and strong_mark("A snake__case word.") == "**"
+               and filed("## A __bold__ snake__case", "__") == "__A bold snake__case.__")
+        kept18 = "```\n## in a fence\n```\n\n~~~~\n```\n## in a longer fence\n~~~~\n\n##no heading\n\n    ## indented code"
+        expect("a `##` line inside a code fence or an indented block stays as it is, and so does a line that is no heading", filed(kept18) == kept18)
+        if shutil.which("markdownlint"):
+            _MDLINT_STANDIN[0] = False  # the cases that test linting run the real linter
+            headed = lambda n, line: put18(f"headed{n}.md", f"## Context\n\n{line}\n\n## Why now?\n\n```text\n## in a fence\n```\n")
+            qhd = mk18(["question", "A question with headings", "--body", headed(0, "First.")])
+            rc1 = js18(["restate", qhd, "--body", headed(1, "Second.")], day="2026-10-13")[0]
+            rc2 = js18(["restate", qhd, "--body", headed(2, "Third.")], day="2026-10-14")[0]
+            body18 = ld18()[qhd].body
+            expect("a card is restated twice under one set of headings, which markdownlint takes: the filed text holds them as bold lines and keeps the fence's `##`",
+                   rc1 == 0 and rc2 == 0 and body18.count("\n**Context.**\n") == 2 and body18.count("\n**Why now?**\n") == 2
+                   and body18.count("\n## in a fence\n") == 3 and body18.count("\n## Context\n") + body18.startswith("## Context\n") == 1)
+            rc, pl = js18(["restate", qhd, "--body", put18("twice.md", "## Aim\n\nOne.\n\n## Aim\n\nTwo.\n")], day="2026-10-15")
+            expect("planted: two equal headings in one new statement are refused with the MD024 line", rc == 1 and MDLINT_FIXES["MD024"] in msg18(pl))
+            qu = mk18(["question", "A question in underscores", "--body", put18("under.md", "## Context\n\nA __bold__ word.\n")])
+            rc = js18(["restate", qu, "--body", put18("under2.md", "## Context\n\nThe __next__ one.\n")], day="2026-10-15")[0]
+            expect("a card whose bold is in underscores is restated, which markdownlint takes", rc == 0 and "\n__Context.__\n" in ld18()[qu].body)
+            qold = mk18(["question", "A question restated before", "--body", put18("plain.md", "Plain.\n")])
+            rold = ld18()[qold]
+            rold.path.write_text(render(rold.fm, "## Now\n\nThe statement.\n\n2026-10-01 — restated; it read:\n\n## Context\n\nAn older one.\n"), encoding="utf-8")
+            rc, pl = js18(["restate", qold, "--body", put18("again.md", "## Now\n\nThe next one.\n")], day="2026-10-16")
+            rc2, pl2 = js18(["restate", qold, "--body", put18("clash.md", "## Context\n\nA third one.\n")], day="2026-10-17")
+            expect("a card restated before headings were filed as bold lines keeps its old note's heading: its own statement's may be kept, the old one is refused with the MD024 line",
+                   rc == 0 and "\n## Context\n" in ld18()[qold].body and rc2 == 1 and MDLINT_FIXES["MD024"] in msg18(pl2))
+            _MDLINT_STANDIN[0] = True
+        elif os.environ.get("CI"):
+            expect("markdownlint is on PATH in CI, where the restatement's lint is tested", False)
+        else:
+            print("  --  the restatement's lint not tested: no markdownlint on PATH")
+
+        # `flow show` takes several ids, each printed within its own budget
+        long18 = put18("long.md", "".join(f"Line {k:02d}, set out at some length to take room.\n" for k in range(60)))
+        sa, sb = mk18(["question", "The first long one", "--body", long18]), mk18(["question", "The second long one", "--body", long18])
+        one, two = text_of(c18, ["show", sa]), text_of(c18, ["show", sb])
+        expect("flow show of two ids prints each in turn within its own budget, a rule of 72 equals signs between blank lines, an id given twice printed once",
+               "[the statement goes on, " in one and "[the statement goes on, " in two and text_of(c18, ["show", sa, sb, sa]) == one + "\n" + "=" * 72 + "\n\n" + two)
+        rc, pl = js18(["show", sa, "idea-0099"])
+        expect("planted: an unknown id among several prints nothing and exits 1", rc == 1 and "idea-0099 does not exist" in msg18(pl) and text_of(c18, ["show", sa, "idea-0099"]) == "")
+        own = ("body", "links", "backlinks", "stated_in")
+        single, pair = js18(["show", sa, sa])[1], js18(["show", sa, sb])[1]
+        expect("under --json one id answers as it did, several give each record under `records` with its own body, links, back-references and parts",
+               all(k in single for k in own) and not any(k in single["records"][0] for k in own) and not any(k in pair for k in own)
+               and [x["id"] for x in pair["records"]] == [sa, sb] and all(set(own) <= set(x) for x in pair["records"]) and pair["records"][0]["body"] == single["body"])
+
+        # `flow note` says where a note written since the statement is past what `flow show` prints
+        note18 = lambda name, words: put18(name, "word " * words + "\n")
+        qp = mk18(["question", "A card that grows", "--body", put18("grows.md", "Where it stands.\n")])
+        line18 = (f"  1 dated note(s) written since its statement are not in what `flow show {qp}` prints: "
+                  f"where the statement no longer says where it stands, `flow restate {qp} --body FILE`")
+        long_history = lambda: [x["id"] for x in js18(["balance", "--top", "999"])[1]["long_history"]]
+        first = text_of(c18, ["note", qp, "--body", note18("g1.md", 150)])
+        second = text_of(c18, ["note", qp, "--body", note18("g2.md", 250)])
+        expect("flow note prints a line when a note written since the statement is past what `flow show` prints, and none before",
+               "written since" not in first and line18 in second.splitlines() and second.splitlines().index(line18) == 1 and qp in long_history())
+        js18(["restate", qp, "--body", put18("grown.md", "Where it stands now.\n")])
+        gone = qp not in long_history()
+        rc, pl = js18(["note", qp, "--body", note18("g3.md", 10)])
+        expect("a restated card leaves `Long history`, and a further note prints nothing, the older cut notes being behind the statement",
+               gone and rc == 0 and pl["notes_past"] == 0 and qp not in long_history())
+        rc, pl = js18(["note", qp, "--body", note18("g4.md", 370)])
+        expect("notes since the restatement that are cut are counted again, under --json too", rc == 0 and pl["notes_past"] == 2 and qp in long_history())
+        js18(["remove", qp, "--reason", "only for the line"])
+        expect("a closed card's note names no `flow restate`, which would refuse it", "written since" not in text_of(c18, ["note", qp, "--body", note18("g5.md", 370)]))
+
         # flow show within the budget: the statement, the history as far as it fits, the links whole
         days18 = [f"2026-06-{n:02d}" for n in range(1, 31)]
         body30 = "What counts as an answer.\nThe second line.\n\n" + "\n\n".join(
@@ -15182,7 +15298,7 @@ def build_parser():
     p.add_argument("--top", type=int, metavar="N", help="with --words: the rows printed (20 where not given)")
     p = sp.add_parser("table", help="the table as it lies: each owner's hand and deck, the common deck, the two piles")
     p.add_argument("--top", type=int, default=5, help="the cards a deck shows, from its top (five where not given)")
-    p = sp.add_parser("show"); p.add_argument("id")
+    p = sp.add_parser("show"); p.add_argument("ids", nargs="+", metavar="ID", help="one or more, each printed in turn within its own budget")
     p.add_argument("--all", action="store_true", help="the whole file, every dated note, whatever the budget")
     p.add_argument("--budget", type=int, metavar="N", help="the characters printed before the statement and the dated notes are cut (`[read] budget` where not given, 14000 where that is unset); under --json the record is always whole")
     p = sp.add_parser("graph"); p.add_argument("--from", dest="frm", metavar="ID"); p.add_argument("--dot", action="store_true")
@@ -15513,7 +15629,8 @@ def project_lock(cfg, directory, tool):
 @contextlib.contextmanager
 def staged_tree(root):
     """The git index as a directory, for `check --staged`: `git checkout-index -a --prefix=TMP/` from the repository's top
-    level; yields the project's counterpart in it and a function that puts the real paths back into a text, and removes
+    level; yields the project's counterpart in it, a function that puts the real paths back into a text and the paths under
+    the project's root marked with `git add -N`, which no commit holds and which are taken out of TMP, and removes
     TMP however the block ends.  A tracked path is read from the index only; a path git ignores (a kept copy, a build's
     output an evidence line names) is in no index, so it is linked in from the working tree where TMP has none."""
     exe = shutil.which("git")
@@ -15542,8 +15659,23 @@ def staged_tree(root):
                 pass
         tmp = Path(tempfile.mkdtemp(prefix="staged-")).resolve()
         made = git("checkout-index", "-a", f"--prefix={tmp}/", cwd=top)
+        # `git add -N` leaves an empty entry in the index and none in a commit: the paths the index lists against the empty tree with
+        # such entries shown, less those it lists with them hidden, whether or not the working tree still holds the file
+        empty = git("hash-object", "-t", "tree", "/dev/null", cwd=top).stdout.decode(errors="replace").strip()
+        both = [git("diff-index", "--cached", "--name-only", "--no-renames", "-z", ita, empty, cwd=top)  # plumbing: no `diff.*` setting
+                for ita in ("--ita-visible-in-index", "--ita-invisible-in-index")]
+        marked = []
+        if all(p.returncode == 0 for p in both):
+            every, held = ([os.fsdecode(n) for n in p.stdout.split(b"\0") if n] for p in both)
+            marked = sorted(set(every) - set(held))
         if made.returncode != 0:
-            raise Refused(f"--staged: git checkout-index of the index failed: {made.stderr.decode(errors='replace').strip()}")
+            # checkout-index fails on a marked symlink, which it cannot make with an empty target, and writes every other path
+            said = made.stderr.decode(errors="replace").strip()
+            if not marked or not all(any(f"{tmp}/{n}:" in line for n in marked) for line in said.splitlines()):
+                raise Refused(f"--staged: git checkout-index of the index failed: {said}")
+        for name in marked:
+            (tmp / name).unlink(missing_ok=True)
+        left = [(top / n).relative_to(root).as_posix() for n in marked if (top / n).is_relative_to(root)]
         ignored = git("ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z", cwd=top)
         for name in ignored.stdout.decode(errors="replace").split("\0") if ignored.returncode == 0 else []:
             src, dst = top / name.rstrip("/"), tmp / name.rstrip("/")
@@ -15561,7 +15693,7 @@ def staged_tree(root):
             for a, b in pairs:
                 text = text.replace(a, b)
             return text
-        yield here, shown
+        yield here, shown, left
     finally:
         if tmp:
             shutil.rmtree(tmp, ignore_errors=True)  # a link is unlinked, never followed
@@ -15575,7 +15707,7 @@ def check_staged(root, argv, as_json, bindings):
     stashed half of."""
     out, err, shown = io.StringIO(), io.StringIO(), str
     try:
-        with staged_tree(root) as (here, shown):
+        with staged_tree(root) as (here, shown, left):
             if not (here / bindings).is_file():
                 raise Refused(f"{bindings} is not in the git index, so there is nothing staged to check: `git add` it, or leave `--staged` out")
             cfg = Config(here)
@@ -15586,6 +15718,9 @@ def check_staged(root, argv, as_json, bindings):
         return 2
     sys.stdout.write(shown(out.getvalue()))
     sys.stderr.write(shown(err.getvalue()))
+    if left:  # on the standard error, so that --json stays one object
+        print(f"not checked: {len(left)} path(s) marked with `git add -N`, which no commit holds until they are added: "
+              + ", ".join(left[:3]) + (f" and {len(left) - 3} more" if len(left) > 3 else ""), file=sys.stderr)
     return rc
 
 
@@ -15703,6 +15838,62 @@ def staged_selftest(expect):
         (repo / "build" / "out.csv").write_text("a,b\n", encoding="utf-8")
         ok("`check --staged` leaves the ignored file where it was, and no checkout behind",
            (repo / "build" / "out.csv").read_text(encoding="utf-8") == "a,b\n" and not list(scratch.glob("staged-*")), [p.name for p in scratch.glob("staged-*")])
+        # (e) a path marked with `git add -N` is in the index and in no commit: left out, and named on the standard error
+        (repo / "kept.csv").write_text("a,b\n", encoding="utf-8")  # (d) deleted it, and a finding names it
+        g("add", "-A")
+        g("commit", "-q", "-m", "the loose end")
+        counted = f("check").stdout.splitlines()[-1]
+        f("task", "marked", "--summary", "the marked task")
+        card = next((repo / "records" / "tasks").glob("*-marked.md"))
+        name = card.relative_to(repo).as_posix()
+        g("add", "-N", name)
+        said = f"not checked: 1 path(s) marked with `git add -N`, which no commit holds until they are added: {name}\n"
+        staged = f("check", "--staged")
+        ok("`check --staged` leaves out a card marked with `git add -N`, counts the committed ones alone and names it on the standard error, exit 0",
+           staged.returncode == 0 and staged.stdout.splitlines()[-1] == counted and staged.stderr == said, staged.stdout + staged.stderr)
+        staged = f("check", "--staged", "--json")
+        ok("under --json the answer is one object, the line on the standard error", staged.returncode == 0 and json.loads(staged.stdout)["ok"] and staged.stderr == said,
+           staged.stdout + staged.stderr)
+        card.unlink()
+        staged = f("check", "--staged")
+        ok("a marked card that was then deleted from the working tree is left out and named too",
+           staged.returncode == 0 and staged.stdout.splitlines()[-1] == counted and staged.stderr == said, staged.stdout + staged.stderr)
+        g("reset", "-q")
+        empty = repo / "records" / "tasks" / "task-0099-empty.md"
+        empty.write_text("", encoding="utf-8")
+        g("add", "records/tasks/task-0099-empty.md")
+        staged = f("check", "--staged")
+        ok("planted: a file staged empty is read and fails", staged.returncode == 1 and "task-0099-empty.md" in staged.stdout and "not checked" not in staged.stderr,
+           staged.stdout + staged.stderr)
+        g("rm", "-q", "--cached", "records/tasks/task-0099-empty.md")
+        empty.unlink()
+        (repo / "link").symlink_to("kept.csv")
+        g("add", "-N", "link")
+        staged = f("check", "--staged")
+        ok("a marked symlink, which the checkout cannot make, is left out and named too",
+           staged.returncode == 0 and staged.stderr.endswith("until they are added: link\n"), staged.stdout + staged.stderr)
+        g("reset", "-q")
+        (repo / "link").unlink()
+        # (f) the project in a folder of the repository: a marked path is named from the project's root, one outside it not at all
+        outer = Path(tmp).resolve() / "outer"
+        (outer / "project").mkdir(parents=True)
+        og = lambda *argv: subprocess.run(gitc + list(argv), cwd=outer, capture_output=True, text=True)
+        of = lambda *argv: subprocess.run([sys.executable, __file__, *argv], cwd=outer / "project", capture_output=True, text=True, env=dict(os.environ, TMPDIR=str(scratch)))
+        og("init", "-q")
+        of("init")
+        og("add", "-A")
+        og("commit", "-q", "-m", "a project")
+        (outer / "beside.txt").write_text("words\n", encoding="utf-8")
+        og("add", "-N", "beside.txt")
+        staged = of("check", "--staged")
+        ok("a marked path outside the project's root is not named", staged.returncode == 0 and staged.stderr == "", staged.stdout + staged.stderr)
+        for n in range(4):
+            (outer / "project" / f"m{n}.txt").write_text("words\n", encoding="utf-8")
+            og("add", "-N", f"project/m{n}.txt")
+        staged = of("check", "--staged")
+        ok("marked paths are named from the project's root, three at most and the rest counted",
+           staged.returncode == 0 and staged.stderr == "not checked: 4 path(s) marked with `git add -N`, which no commit holds until they are added: m0.txt, m1.txt, m2.txt and 1 more\n",
+           staged.stdout + staged.stderr)
         with tempfile.TemporaryDirectory() as bare:
             r = subprocess.run([sys.executable, __file__, "--root", bare, "check", "--staged"], capture_output=True, text=True)
             ok("outside a git repository `--staged` is refused, said clearly, exit 2", r.returncode == 2, r.stdout + r.stderr)
@@ -15966,6 +16157,14 @@ def _dispatch(cfg, a, today, as_json, quiet):
                 out["after"] = changed[0]["after"]
                 emit(f"after {with_title(recs, changed[0].id)}")  # the instruction is free text, so it is a line of its own
                 emit(f"  {changed[0]['after']}")
+            if a.cmd == "note" and changed[0].type in CARDS + ("finding",):
+                r = recs[changed[0].id]
+                whole = len(show_whole(cfg, recs, r, today)) <= cfg.read_budget  # `flow show` prints every note of it
+                out["notes_past"] = 0 if whole else notes_past(show_parts(cfg, recs, r, today), cfg.read_budget)
+                # a closed record's statement is its history, which `flow restate` refuses to replace
+                if out["notes_past"] and r["state"] == ("standing" if r.type == "finding" else "open"):
+                    emit(f"  {out['notes_past']} dated note(s) written since its statement are not in what `flow show {r.id}` prints: "
+                         f"where the statement no longer says where it stands, `flow restate {r.id} --body FILE`")
             emit(f"index refreshed: {rel(cfg, cfg.index)}")
             for n in out.get("notes") or []:
                 emit(f"note: {n['ref']} references {n['question']} ({n['title']}), which this finding does not: "
@@ -16011,17 +16210,23 @@ def _dispatch(cfg, a, today, as_json, quiet):
             for ln in table_text(out["zones"]):
                 emit(ln)
         elif a.cmd == "show":
-            r = get(recs, a.id)
-            out["records"] = [summary_of(cfg, r, recs, today)]
-            out["body"] = r.body
-            out["links"] = {f: refs(recs, ids) for f, ids in links(r, recs).items()}
-            out["backlinks"] = {f: refs(recs, ids) for f, ids in backlinks(recs, r.id).items()}
-            out["stated_in"] = [{k: p[k] for k in ("path", "line", "text")} for p in stated_in(cfg, r)]
             if a.all and a.budget is not None:
                 raise Refused("--all prints the whole file: it takes no --budget")
             if a.budget is not None and a.budget < 1:
                 raise Refused(f"--budget {a.budget}: the characters printed, 1 or more")
-            emit(show_text(cfg, recs, r, today, None if a.all else cfg.read_budget if a.budget is None else a.budget))
+            shown = [get(recs, i) for i in dict.fromkeys(a.ids)]  # every id read before the first is printed
+            whole = lambda r: {"body": r.body, "links": {f: refs(recs, ids) for f, ids in links(r, recs).items()},
+                               "backlinks": {f: refs(recs, ids) for f, ids in backlinks(recs, r.id).items()},
+                               "stated_in": [{k: p[k] for k in ("path", "line", "text")} for p in stated_in(cfg, r)]}
+            out["records"] = [summary_of(cfg, r, recs, today) for r in shown]
+            if len(shown) == 1:
+                out.update(whole(shown[0]))
+            else:  # several: each record carries its own
+                out["records"] = [dict(x, **whole(r)) for x, r in zip(out["records"], shown)]
+            for n, r in enumerate(shown):
+                if n:
+                    emit(SHOW_RULE)
+                emit(show_text(cfg, recs, r, today, None if a.all else cfg.read_budget if a.budget is None else a.budget))
         elif a.cmd == "state" and a.check:
             problems, checked, undecided = close_check(cfg, recs, today)
             out["problems"], out["checked"], out["undecided"] = problems, checked, undecided

@@ -164,6 +164,7 @@ The front matter is the subset the tool writes: a field name in lowercase letter
 Notes say what we think and extracts say what the work says at a place, with the rule on what may be claimed of it; a quotation is never written as a note, and the history of a verdict — what a document said and how it was corrected — is a note.
 Run `library check` before committing; the project's hook runs `library check --staged` as well, the same check on a temporary checkout of the git index, which is what the commit holds, not the working tree a hook runner has stashed half of.
 A path git ignores, a kept copy among them, is read from the working tree, since the index holds none, and `--staged` is refused outside a git repository.
+A path marked with `git add -N` is in the index and in no commit, so `--staged` leaves it out and names it on the standard error; it is checked once it is added.
 
 ## What the project binds
 

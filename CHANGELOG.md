@@ -4,12 +4,27 @@ Each release is a tag; the version is read from the tag and the version fields `
 
 ## Unreleased
 
+**Upgrading**: move the plugins and the hooks' `rev` as [Install](docs/install.md#following-the-releases) says and restart; no record changes.
+Then run `flow index` once and stage the index with the commit that moves the pins: its `waits:` lines now say `since` before the day, and `flow check` calls the old index stale until it has run.
+Then run `library check`: a quotation from any copy but a TeX source is now compared whole, where a figure between two dollar signs, in bold or in a code span was dropped from it and never compared, so an extract that passed with a wrong figure fails L15; read the place again and write the extract again with `library extract KEY ID … --replace`.
+A stretch of one or two words between two ellipses is now compared too, in a TeX source as well.
+A quotation from a PDF or a page that holds a formula the copy's text prints otherwise fails too: put the formula in brackets, or an ellipsis in its place.
+The first line of `library check` counts the copies obtained by hand and no longer lists them; a script that reads their keys takes them from `--json`, `coverage.copies_by_hand`.
+
 The `research` plugin:
 
 - A quotation is compared whole, outside a TeX source: a green check did not cover a figure between two dollar signs, in bold or in a code span, since it was dropped from the quotation, as was a short stretch such as a number alone between two ellipses; now only ellipses and square brackets that no `(` follows are left out, a Markdown link stands with its address or without it, and a formula a PDF's or a page's text prints otherwise fails L15 until it is bracketed or elided; in a TeX source too a short stretch is now compared.
 - `library check` makes the words of a kept copy once a card and no longer once an extract.
 - The first line of `library check` counts the copies obtained by hand and no longer lists their keys, which stay under `--json`, `coverage.copies_by_hand`.
 - `library keep` refuses an HTML page with the way on: convert the page whole to Markdown or to plain text and keep that file; the skill says that lines retyped or picked out of a work are no copy of it.
+- `flow check --staged` and `library check --staged` leave out a path marked with `git add -N`, which no commit holds, where they read it as an empty file and failed it; the paths left out under the project's root are named on the standard error, three at most and the others counted, and the exit code is the check's.
+- The index's `waits:` lines say since when: `blocked on X, Y, since DATE — …` and `parked since DATE — …`; `flow check` calls the old index stale until `flow index` runs.
+- `flow restate` files each heading of the old statement, outside code fences, as a bold line, so that a card is restated again under the same headings; a refusal for MD024 says that the other heading may stand in a dated note.
+- `flow show` takes several ids and prints each record in turn, each within its own budget; under `--json`, each of several records under `records` has its own `body`, `links`, `backlinks` and `stated_in`.
+- `flow note` says when a note written since the statement no longer fits in what `flow show` prints, and gives the count as `notes_past` under `--json`; `flow balance` lists a card under `Long history` only for such notes, so a restated card leaves that heading.
+- `references/fields.md` gives the recipe for a second path taken only where a first one fails: blocked on a review task that is itself blocked on a date.
+- The `flow` skill: a session that lands one thing after another adds a log entry at each landing and rewrites none.
+- The `flow` skill: a subagent is part of the agent that started it, so its card is held in the same hand; the person's instructions, for a project or for one session, may set another way of taking cards, such as drawing the next ranked one as a card lands.
 
 The `formal` plugin:
 

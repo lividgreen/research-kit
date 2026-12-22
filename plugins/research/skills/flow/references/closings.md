@@ -26,6 +26,7 @@ A task closes one of three ways: made (state `done`), held or not, aborted when 
 A closed task moves to the archive at its closing transition, so the record directories show the live front of work.
 A hook runner sets aside the unstaged changes to tracked files and leaves untracked files in place, a tree that never existed, so the project's hook is `flow check --staged`: the same check on a temporary checkout of the git index, which is what the commit holds, with the paths shown as the project's own and the temporary directory removed at the end.
 A transition's move that is not staged, or a card minted and ranked first and not yet added, is no part of that commit and fails nothing; a path git ignores (a kept copy, a build's output an evidence line names) is read from the working tree, since the index holds none, and a tracked path from the index only.
+A path marked with `git add -N` is in the index and in no commit, so `--staged` leaves it out and names it on the standard error; it is checked once it is added.
 `--staged` is refused outside a git repository, and a plain `flow check` reads the working tree.
 A commit made after a transition stages the records directory whole (`git add -A` on it), and a batch of transitions is committed at once.
 A session that shares a working tree with another and commits only its own paths commits from a work tree of its own, since a commit there takes the records alone and none of the files the other session has staged.
