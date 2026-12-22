@@ -17,6 +17,7 @@ import sys
 import tempfile
 import time
 import tomllib
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -33,6 +34,7 @@ PINS = ("KIT_REPO", "KIT_LATEST", "KIT_FOLLOW", "skill_version", "hooks_pin", "i
 # the probes ask GitHub for the kit's latest release; nothing these tests run asks the network
 os.environ["RESEARCH_KIT_OFFLINE"] = "1"
 failures = []
+SELFTEST_LIMIT = 600  # seconds, for each script's selftest
 
 
 def check(name, cond, detail=""):
@@ -52,11 +54,24 @@ def source_of(path, names):
     return out
 
 
+def selftest(path):
+    """One script's selftest, as (whether it passed, the last line it wrote).  A run over the limit is stopped and fails;
+    the child is unbuffered (`-u`), so that what it had written by then is still there to read."""
+    text = lambda out: out.decode(errors="replace") if isinstance(out, bytes) else out or ""  # bytes where a run timed out
+    last = lambda out, err: ((text(out) + text(err)).strip().splitlines() or [""])[-1]
+    try:
+        r = subprocess.run([sys.executable, "-u", str(path), "--selftest"], capture_output=True, text=True, timeout=SELFTEST_LIMIT)
+    except subprocess.TimeoutExpired as e:
+        return False, f"stopped at the limit of {SELFTEST_LIMIT} s; last line: {last(e.stdout, e.stderr)}"
+    return r.returncode == 0, last(r.stdout, r.stderr)
+
+
 def main():
     print("selftests" if "--no-selftests" not in sys.argv else "selftests skipped (--no-selftests)")
-    for name, path in SCRIPTS.items() if "--no-selftests" not in sys.argv else ():
-        r = subprocess.run([sys.executable, str(path), "--selftest"], capture_output=True, text=True, timeout=600)
-        check(f"{name} --selftest", r.returncode == 0, (r.stdout + r.stderr).strip().splitlines()[-1] if (r.stdout + r.stderr).strip() else "")
+    if "--no-selftests" not in sys.argv:  # at once, each a process with a temporary tree of its own: the longest sets the time
+        with ThreadPoolExecutor(max_workers=min(len(SCRIPTS), os.cpu_count() or 1)) as pool:
+            for name, (passed, last) in zip(SCRIPTS, pool.map(selftest, SCRIPTS.values())):
+                check(f"{name} --selftest", passed, last)
 
     print("duplicated helpers")
     a, b = source_of(SCRIPTS["flow"], SHARED), source_of(SCRIPTS["library"], SHARED)

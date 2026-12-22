@@ -1771,7 +1771,7 @@ def selftest():
             failures.append(name)
 
     with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
+        root = Path(tmp) / "plugin"  # one level down: a dashboard reads the plugins beside its own, and beside `tmp` stand other runs' trees
         skills = root / "skills"
         (skills / "stub").mkdir(parents=True)
         (skills / "stub" / "stub.py").write_text(STUB)
@@ -2595,7 +2595,7 @@ file = "build/doc.json"
         h = psite.home()
         expect("the components' page names the bad entries under the first pages component", h.count("is page 1&#x27;s too") == 1 and "no `title`" in h and h.count('class="bad small"') == 8)
         # the pages come after every component of the kit's own: `/` opens the kit's workspace, not `Project`
-        sk = Path(away) / "skills"
+        sk = Path(away) / "plugin" / "skills"
         (sk / "stub").mkdir(parents=True)
         (sk / "stub" / "stub.py").write_text(STUB)
         (sk / "stub" / "component.toml").write_text('command = ["python3", "stub.py"]\nbindings = "stub.toml"\n')
@@ -2606,7 +2606,7 @@ file = "build/doc.json"
         # a command is run at a request alone, never at the start or by `--list`, and its children go with it at the limit
         mark = proj / "marker"
         (proj / "tools" / "mark.py").write_text(f'open({str(mark)!r}, "a").write("x")\nprint("{{}}")\n')
-        (proj / "tools" / "kid.py").write_text(f'import subprocess, time\nsubprocess.Popen(["sleep", "31"])\nopen({str(proj / "kid.pid")!r}, "w").write("1")\ntime.sleep(30)\n')
+        (proj / "tools" / "kid.py").write_text(f'import subprocess, time\nsubprocess.Popen(["sleep", "31.{os.getpid()}"])\nopen({str(proj / "kid.pid")!r}, "w").write("1")\ntime.sleep(30)\n')
         (proj / "dashboard.toml").write_text(f'[[page]]\ntitle = "M"\npath = "m"\nview = "markdown"\nrun = [{py}, "tools/mark.py"]\n'
                                              f'[[page]]\ntitle = "K"\npath = "k"\nview = "markdown"\nrun = [{py}, "tools/kid.py"]\n')
         subprocess.run([sys.executable, str(Path(__file__).resolve()), "--root", str(proj), "--list"], capture_output=True, text=True)
@@ -2617,7 +2617,7 @@ file = "build/doc.json"
         t0 = time.monotonic()
         kid = page_answer(proj, "k", timeout=1)
         took = time.monotonic() - t0
-        left = subprocess.run(["pgrep", "-x", "-f", "sleep 31"], capture_output=True, text=True).stdout.split() if shutil.which("pgrep") else []
+        left = subprocess.run(["pgrep", "-x", "-f", f"sleep 31.{os.getpid()}"], capture_output=True, text=True).stdout.split() if shutil.which("pgrep") else []
         expect("a command stopped at the limit leaves no child of its own running, and does not wait for it", kid["ok"] is False and not left and took < 10)
         (proj / "dashboard.toml").write_text('[[page]]\ntitle = "Only bad"\npath = "x"\nview = "gizmo"\nrun = ["x"]\n')
         only = [c.load() for c in discover(proj, skills=proj / "nowhere")]

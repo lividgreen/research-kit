@@ -149,6 +149,7 @@ import contextlib
 import copy
 import datetime as dt
 import difflib
+import functools
 import hashlib
 import html
 import importlib.util
@@ -15022,6 +15023,7 @@ class SubParser(argparse.ArgumentParser):
         return ns, extras
 
 
+@functools.cache  # built once a process: a selftest runs thousands of commands, and a build asks gettext for every option
 def build_parser():
     ap = argparse.ArgumentParser(prog="flow", description=__doc__.splitlines()[0])
     ap.add_argument("--json", action="store_true")
