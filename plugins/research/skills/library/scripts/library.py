@@ -4663,7 +4663,8 @@ def summary_of(cfg, c):
 @contextlib.contextmanager
 def staged_tree(root):
     """The git index as a directory, for `check --staged`: `git checkout-index -a --prefix=TMP/` from the repository's top
-    level; yields the project's counterpart in it and a function that puts the real paths back into a text, and removes
+    level; yields the project's counterpart in it, a function that puts the real paths back into a text and the paths under
+    the project's root marked with `git add -N`, which no commit holds and which are taken out of TMP, and removes
     TMP however the block ends.  A tracked path is read from the index only; a path git ignores (a kept copy, a build's
     output an evidence line names) is in no index, so it is linked in from the working tree where TMP has none."""
     exe = shutil.which("git")
@@ -4692,8 +4693,23 @@ def staged_tree(root):
                 pass
         tmp = Path(tempfile.mkdtemp(prefix="staged-")).resolve()
         made = git("checkout-index", "-a", f"--prefix={tmp}/", cwd=top)
+        # `git add -N` leaves an empty entry in the index and none in a commit: the paths the index lists against the empty tree with
+        # such entries shown, less those it lists with them hidden, whether or not the working tree still holds the file
+        empty = git("hash-object", "-t", "tree", "/dev/null", cwd=top).stdout.decode(errors="replace").strip()
+        both = [git("diff-index", "--cached", "--name-only", "--no-renames", "-z", ita, empty, cwd=top)  # plumbing: no `diff.*` setting
+                for ita in ("--ita-visible-in-index", "--ita-invisible-in-index")]
+        marked = []
+        if all(p.returncode == 0 for p in both):
+            every, held = ([os.fsdecode(n) for n in p.stdout.split(b"\0") if n] for p in both)
+            marked = sorted(set(every) - set(held))
         if made.returncode != 0:
-            raise Refused(f"--staged: git checkout-index of the index failed: {made.stderr.decode(errors='replace').strip()}")
+            # checkout-index fails on a marked symlink, which it cannot make with an empty target, and writes every other path
+            said = made.stderr.decode(errors="replace").strip()
+            if not marked or not all(any(f"{tmp}/{n}:" in line for n in marked) for line in said.splitlines()):
+                raise Refused(f"--staged: git checkout-index of the index failed: {said}")
+        for name in marked:
+            (tmp / name).unlink(missing_ok=True)
+        left = [(top / n).relative_to(root).as_posix() for n in marked if (top / n).is_relative_to(root)]
         ignored = git("ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z", cwd=top)
         for name in ignored.stdout.decode(errors="replace").split("\0") if ignored.returncode == 0 else []:
             src, dst = top / name.rstrip("/"), tmp / name.rstrip("/")
@@ -4711,7 +4727,7 @@ def staged_tree(root):
             for a, b in pairs:
                 text = text.replace(a, b)
             return text
-        yield here, shown
+        yield here, shown, left
     finally:
         if tmp:
             shutil.rmtree(tmp, ignore_errors=True)  # a link is unlinked, never followed
@@ -4725,7 +4741,7 @@ def check_staged(root, argv, as_json, bindings):
     stashed half of."""
     out, err, shown = io.StringIO(), io.StringIO(), str
     try:
-        with staged_tree(root) as (here, shown):
+        with staged_tree(root) as (here, shown, left):
             if not (here / bindings).is_file():
                 raise Refused(f"{bindings} is not in the git index, so there is nothing staged to check: `git add` it, or leave `--staged` out")
             cfg = Config(here)
@@ -4736,6 +4752,9 @@ def check_staged(root, argv, as_json, bindings):
         return 2
     sys.stdout.write(shown(out.getvalue()))
     sys.stderr.write(shown(err.getvalue()))
+    if left:  # on the standard error, so that --json stays one object
+        print(f"not checked: {len(left)} path(s) marked with `git add -N`, which no commit holds until they are added: "
+              + ", ".join(left[:3]) + (f" and {len(left) - 3} more" if len(left) > 3 else ""), file=sys.stderr)
     return rc
 
 
@@ -4785,6 +4804,36 @@ def staged_selftest(expect):
            staged.returncode == 1 and "library/cards/jen1990.md" in staged.stdout and str(scratch) not in staged.stdout
            and not list(scratch.glob("staged-*")), staged.stdout + staged.stderr)
         ok("a failure says to reproduce it with `library check --staged`", "to reproduce: `library check --staged` at the project root" in staged.stdout, staged.stdout)
+        # a path marked with `git add -N` is in the index and in no commit: left out, and named on the standard error
+        g("add", "-A")
+        g("commit", "-q", "-m", "the second")
+        lib("register", "A third paper", "--kind", "article", "--author", "Ng, B.", "--year", "1992")
+        third = repo / "library" / "cards" / "ng1992.md"
+        g("add", "-N", "library/cards/ng1992.md")
+        said = "not checked: 1 path(s) marked with `git add -N`, which no commit holds until they are added: library/cards/ng1992.md\n"
+        staged = lib("check", "--staged")
+        ok("`check --staged` leaves out a card marked with `git add -N`, counts the committed ones alone and names it on the standard error, exit 0",
+           staged.returncode == 0 and "library check: 2 card(s); 0 problem(s)" in staged.stdout and staged.stderr == said, staged.stdout + staged.stderr)
+        staged = lib("check", "--staged", "--json")
+        ok("under --json the answer is one object, the line on the standard error", staged.returncode == 0 and json.loads(staged.stdout)["ok"] and staged.stderr == said,
+           staged.stdout + staged.stderr)
+        third.unlink()
+        staged = lib("check", "--staged")
+        ok("a marked card that was then deleted from the working tree is left out and named too",
+           staged.returncode == 0 and "library check: 2 card(s); 0 problem(s)" in staged.stdout and staged.stderr == said, staged.stdout + staged.stderr)
+        g("reset", "-q")
+        (repo / "library" / "cards" / "empty.md").write_text("", encoding="utf-8")
+        g("add", "library/cards/empty.md")
+        staged = lib("check", "--staged")
+        ok("planted: a file staged empty is read and fails", staged.returncode == 1 and "empty.md" in staged.stdout and "not checked" not in staged.stderr,
+           staged.stdout + staged.stderr)
+        g("rm", "-q", "--cached", "library/cards/empty.md")
+        (repo / "library" / "cards" / "empty.md").unlink()
+        (repo / "link").symlink_to("library.toml")
+        g("add", "-N", "link")
+        staged = lib("check", "--staged")
+        ok("a marked symlink, which the checkout cannot make, is left out and named too",
+           staged.returncode == 0 and staged.stderr.endswith("until they are added: link\n"), staged.stdout + staged.stderr)
         with tempfile.TemporaryDirectory() as bare:
             (Path(bare) / "library.toml").write_text("", encoding="utf-8")
             r = subprocess.run([sys.executable, __file__, "--root", bare, "check", "--staged"], capture_output=True, text=True)

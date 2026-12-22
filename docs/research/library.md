@@ -122,6 +122,7 @@ A read rewrites no card.
 
 `library check --staged` is the same check on what a commit will hold, the git index: a temporary checkout of it (`git checkout-index -a`, from the repository's top level) with the project's counterpart as the root, the output printed with the paths shown as the project's own, the exit code the check's, the directory removed however it ends.
 A tracked path is read from the index only, and a path git ignores, a kept copy among them, is read from the working tree, since the index holds none.
+A path marked with `git add -N` is in the index and in no commit, so `--staged` leaves it out, whether or not the working tree still holds it, and after the check's output names on the standard error the marked paths under the project's root, three at most and the others counted; the exit code is the check's, and the path is checked once it is added.
 The hooks' entry is `library check --staged`, because the runner sets aside the unstaged changes to tracked files and leaves the untracked ones; without the flag the check reads the working tree as before.
 
 | Code | What it says |

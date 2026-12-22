@@ -35,6 +35,7 @@ The log entry names the split card and its parts, and `flow touched` lists the r
 `flow balance` reads the records and prints what may be out of balance, five lines a heading unless `--top N` asks for more; nothing it prints is refused or failed, and each line is a card or a count to look at.
 A card whose statement is over the budget is read whole (`flow show ID --all`): where it holds two things it is split, and where it is one thing its statement is restated shorter, what it argued at length staying in the history.
 A card with a long history has a statement that may no longer say where it stands: it is read with its newest notes and restated (`flow restate`), and a note that holds a result no finding states becomes a finding.
+`flow note` says so too, when a note written since the statement is past what `flow show` prints, and a card leaves this heading once it is restated.
 A card returned most is one that no session finishes: its remaining step is named, and what is too big for one session becomes parts.
 A card named most is the entry to a region: where its referrers are about different things, it is split and each link goes to its part.
 A goal or a direction that many questions serve is the person's to divide; one that no question serves is said to the person and never dropped unasked.
