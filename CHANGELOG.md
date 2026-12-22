@@ -4,12 +4,23 @@ Each release is a tag; the version is read from the tag and the version fields `
 
 ## Unreleased
 
+**Upgrading**: move the plugins and the hooks' `rev` as [Install](docs/install.md#following-the-releases) says and restart; no record changes, and two checks read what they passed over before.
+`formal cite` reads a name with `?`, `!`, a part in «…» or a letter past ASCII: a document that cites a dotted one no declaration has now fails, and so does a `formal handback` that removes a cited one, which v0.17.3 let pass; correct the name, or bind it in `[documents]` where it is upstream's or a target still open.
+`library check` fails, L15, a quotation with no word to compare, all of it in brackets, in mathematics or left out, which it counted as borne out: quote words of the text, or say why with `--unanchored`; an extract that only restates, with no number the copy can show, is counted unanchored and fails nothing.
+
 The `research` plugin:
 
 - A `flow` command starts in about half the time: the selftests are files of their own beside the scripts, `flow_selftest.py` for `flow.py`, so no other command compiles them; the package the hooks install carries none, and `--selftest` there says so and exits 2.
 - `library check` counts as borne out only what it compared: a quotation with no word to compare, all of it in brackets, in the mathematics of a TeX source or left out, now fails L15 where a kept copy is compared, and an extract that only restates, with no number the copy can show, is counted unanchored, nothing in it to compare, and fails nothing.
 - A bracketed formula that holds a bracket stands in a quotation from a TeX source as it does elsewhere: `[$f([0,1]) \le 4$]` was cut at its first `]` there, and the quotation failed.
 - Display mathematics, `$$…$$`, in a quotation from a TeX source is left out as inline mathematics is: its letters were compared with a text that has the mathematics dropped.
+
+The `formal` plugin:
+
+- `formal cite` and `formal handback` read a name with `?`, `!`, a part in «…» or a letter past ASCII, so a landing that removes such a cited name fails again, where v0.17.3's handback exited 0; a bare one has to end a declaration's name, a `Commissioned:` line keeps a «…» name with a space whole, and a declared name under an `ambiguous_namespaces` entry that is also a declaration's last part resolves, where it drifted.
+- A draft with no `Commissioned:` line has its names read whole: `theorem lookup?_eq` was taken for `lookup`, and a full stop after a name went into it.
+- A dotted token that no declaration answers and that names a file of the project (`Host.md` beside a namespace `Host`) is no longer drift: `formal cite` lists it, under `files` in `--json`.
+- `formal cite` and the handback look a cited token up among the names' endings and no longer hold it against every name, so both take far less time over large manifests.
 
 The repository:
 
