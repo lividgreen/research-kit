@@ -1175,7 +1175,10 @@ def do_handback(cfg, base, handoff):
     lost = set(to_private) | set(removed) | set(fld_rm)
     touched_names = {n for n in h_all | b_all | h_fld | b_fld if (h_module_of.get(n) or b_module_of.get(n)) in touched}
     print(f"\nTOUCHED MODULES ({len(touched)}): {', '.join(sorted(touched)) or '-'}")
-    sites, private_hits, moved = [], [], []
+    sites, private_hits, moved, loose = [], [], [], defaultdict(list)
+    all_modules = set(h_mod) | set(b_mod)
+    reads, named = cite_reader(cfg, h_all | h_fld | b_all | b_fld, all_modules, h_all | h_fld), file_reader(cfg, all_modules)
+    was_public = b_pub | b_fld
     for path in expand_globs(cfg, cfg.scan):
         rel = path.relative_to(cfg.root)
         lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
@@ -1184,7 +1187,8 @@ def do_handback(cfg, base, handoff):
             for m in TOKEN_BT.finditer(line):
                 tok = m.group(1)
                 hits = matches_in(tok, touched_names)
-                if not hits:
+                read = bool(hits) and reads(tok)
+                if not hits or not read and not hits & (citable | was_public):  # a private name's last word: no document could cite it
                     continue
                 cited = True
                 cls = "row" if line.lstrip().startswith("|") else "BOUNDARY" if BOUNDARY.match(line) else "prose"
@@ -1195,6 +1199,10 @@ def do_handback(cfg, base, handoff):
                 if private_only(tok, h_all, h_priv) or (hits & lost and not hits & citable):
                     if gone and tok in cfg.upstream:  # left the manifests and is on `formal cite`'s allowlist: moved upstream
                         moved.append((str(rel), lineno, tok))
+                    elif not read and not hits & lost:  # no citation, and nothing of it was lost here: a new private name beside a public field
+                        pass
+                    elif not read and not {h_module_of.get(n) or b_module_of.get(n) for n in hits & lost} & {m for fm in CITE_FILE.finditer(line) for m in named(fm.group(1))}:
+                        loose[tok].append((str(rel), lineno, sorted(hits & lost)))
                     else:
                         private_hits.append((str(rel), lineno, tok + (" (REMOVED)" if gone else "")))
             st = STATEMENT.match(line)
@@ -1231,6 +1239,11 @@ def do_handback(cfg, base, handoff):
               "so not a failure:")
         for rel, ln, tok in moved:
             print(f"  {rel}:{ln}: `{tok}`")
+    if loose:
+        print(f"\nNOT READ AS CITATIONS ({len(loose)}) — words in backticks that end the name of a declaration this landing removed or made private, "
+              "and that `formal cite` takes for no citation; not a failure, and worth a look where the document means the declaration:")
+        for tok, at in sorted(loose.items()):
+            print(f"  `{tok}` at {len(at)} place(s), the first {at[0][0]}:{at[0][1]} — {', '.join(at[0][2][:3])}")
     if private_hits:
         print("\nFAIL: a document cites a name that is now private only, or removed:")
         for rel, ln, tok in private_hits:
@@ -1732,6 +1745,46 @@ def cite_candidate(tok):
             and ("_" in tok or re.search(r"[a-z][A-Z]", tok) is not None))
 
 
+def cite_reader(cfg, names, modules, held):
+    """`reads(tok)`: whether `formal cite` takes the backticked `tok` for a citation of the project's library, over the declarations and
+    fields `names` and the modules: not a file name, not a name an allowlist of [documents] takes, a dotted name by its first component,
+    a bare one by its shape (`cite_candidate`)."""
+    segments = {c for n in names for c in n.split(".")[:-1]} - cfg.ambiguous
+    bases, module_bases = {n.split(".")[-1] for n in names}, {m.split(".")[-1] for m in modules}
+    allowed = set(cfg.retired) | set(cfg.open_targets) | set(cfg.notation) | set(cfg.upstream)
+    bare_refs = module_bases | ({n.split(".")[0] for n in held if "." in n} - cfg.ambiguous)  # a module's or a namespace's own word
+
+    def reads(tok):
+        if tok.endswith(".lean"):
+            return False
+        qm = CITE_QUALIFIED.match(tok)
+        if not qm:
+            # `formal cite` resolves a module or a namespace before it asks an allowlist
+            return cite_candidate(tok) and (tok not in allowed or tok in bare_refs or bool(matches_in(tok, held)))
+        first = qm.group(1)
+        if tok in allowed and tok not in held:
+            return False
+        return ((first in segments or first in module_bases) and first not in cfg.ambiguous or first in bases
+                or any(m == tok or m.endswith("." + tok) for m in modules))  # a module path written from below the root
+    return reads
+
+
+def file_reader(cfg, modules):
+    """`named(path)`: the modules a cited file, its path without `.lean`, could be: `A/B`, `Root/A/B`, or the module's own path from the
+    project root, `ws/Root/A/B`.  The one rule `formal cite` and the handback share."""
+    from_root = {}
+    for m in modules:
+        try:
+            from_root[m] = module_path(cfg, m).relative_to(cfg.root).with_suffix("").as_posix()
+        except ValueError:  # a package outside the project root
+            pass
+
+    def named(path):
+        dotted = path.replace("/", ".")
+        return {m for m in modules if m == dotted or m.endswith("." + dotted)} or {m for m in modules if from_root.get(m) == path}
+    return named
+
+
 def expand_globs(cfg, globs):
     """The files the globs name under the root, a build's or a dependency's directories left out."""
     out = set()
@@ -1787,12 +1840,7 @@ def do_cite(cfg, as_json=False):
         for k in range(1, len(parts)):
             suffixes[".".join(parts[k:])].add(n)
     module_bases = {m.split(".")[-1] for m in modules}
-    from_root = {}
-    for m in modules:
-        try:
-            from_root[m] = module_path(cfg, m).relative_to(cfg.root).with_suffix("").as_posix()
-        except ValueError:  # a package outside the project root
-            pass
+    named = file_reader(cfg, modules)
     docs_rx = re.compile(cfg.docs_url) if cfg.docs_url else None
     ok, seen, drift, resolved, unread = defaultdict(int), defaultdict(set), [], [], []
     for name in sorted(cfg.retired):
@@ -1826,9 +1874,7 @@ def do_cite(cfg, as_json=False):
             where = f"{rel}:{lineno}"
             pool = set()
             for fm in CITE_FILE.finditer(line):
-                dotted = fm.group(1).replace("/", ".")
-                # `A/B.lean`, `Root/A/B.lean`, or the module's own path from the project root, `ws/Root/A/B.lean`
-                hit = {m for m in modules if m == dotted or m.endswith("." + dotted)} or {m for m in modules if from_root.get(m) == fm.group(1)}
+                hit = named(fm.group(1))
                 if hit:
                     ok["file"] += 1
                     got("file", fm.group(0), hit)
@@ -2814,6 +2860,46 @@ def handback_scenarios(root, expect):
     code, out = run()
     case("a declaration of the base turned into an axiom is a new axiom, against a base that has the section",
          code == 0 and "NEW AXIOMS (1)" in out and "  Lib.A.foo  [Lib.A]" in out and "AXIOMS in the base not read" not in out, out[-700:])
+    # a word in backticks that only ends a name: a citation where `formal cite` reads it, or the line names its module's file
+    short = base_manifest + "Lib.A Lib.A.foo_bar\n"
+    with_field = short + "field Lib.A Lib.A.S.f\n"
+    (root / "papers" / "a.md").write_text("The variable `f`.\nAgain `f`, beside `Lib/Z.lean`.\nThe bound `foo_bar`.\n", encoding="utf-8")
+    regenerate(short)
+    sh("add", "-A")
+    sh("commit", "-qm", "short", "--no-verify")
+    regenerate(short + "private Lib.A Lib.A.Dict.f\n")
+    code, out = run()
+    case("a new private name's last word is no citation: no failure, no block, no site",
+         code == 0 and "NOT READ AS CITATIONS" not in out and "f@" not in out, out[-700:])
+    regenerate(with_field)
+    sh("add", "-A")
+    sh("commit", "-qm", "field", "--no-verify")
+    regenerate(with_field + "private Lib.A Lib.A.Dict.f\n")
+    code, out = run()
+    case("a new private name beside a public field of the same last word loses nothing: no failure and no block",
+         code == 0 and "NOT READ AS CITATIONS" not in out and "FAIL" not in out, out[-700:])
+    regenerate(with_field.replace("Lib.A.S.f\n", "Lib.A.S.g\n"))
+    code, out = run()
+    case("a public field renamed is listed with its count and is no failure",
+         code == 0 and "NOT READ AS CITATIONS (1)" in out and "  `f` at 2 place(s), the first papers/a.md:1 — Lib.A.S.f\n" in out and "FAIL" not in out,
+         out[-700:])
+    (root / "papers" / "a.md").write_text("The field `f` of `Lib/A.lean`.\n", encoding="utf-8")
+    code, out = run()
+    case("the same word on a line that names its module's file fails",
+         code == 1 and "papers/a.md:1: `f (REMOVED)`" in out and "NOT READ AS CITATIONS" not in out, out[-500:])
+    (root / "papers" / "a.md").write_text("The bound `foo_bar`.\n", encoding="utf-8")
+    regenerate(with_field.replace("Lib.A Lib.A.foo_bar", "private Lib.A Lib.A.foo_bar"))
+    code, out = run()
+    case("a name `formal cite` reads, gone private, fails with no file named on its line",
+         code == 1 and "papers/a.md:1: `foo_bar`" in out and "NOT READ AS CITATIONS" not in out, out[-500:])
+    regenerate(with_field + "Lib.A Lib.A.Gone.thm\n")
+    sh("add", "-A")
+    sh("commit", "-qm", "gone", "--no-verify")
+    (root / "papers" / "a.md").write_text("The bound `Gone.thm`.\n", encoding="utf-8")
+    regenerate(with_field)
+    code, out = run()
+    case("a name scoped by a namespace the landing emptied is still read, over the base's names, and fails",
+         code == 1 and "papers/a.md:1: `Gone.thm (REMOVED)`" in out and "NOT READ AS CITATIONS" not in out, out[-500:])
     return ok
 
 
@@ -2833,9 +2919,15 @@ def cite_scenarios(root, expect):
     saved = toml.read_text(encoding="utf-8")
     (root / "papers").mkdir(exist_ok=True)
     doc = root / "papers" / "a.md"
+    written = []
+
+    def put(text):  # each document the citation cases write, its tokens held against `cite_reader` below
+        written.append(text)
+        doc.write_text(text, encoding="utf-8")
+
     clean = ("# A\n\n## 2. Results\n\n**Theorem 2.1** The bound, `kb_le` in `Lib/A.lean`, under `Lib.B.Cond`; the module `Lib.C`.\n\n"
              "## 3. More\n\n## Appendix A\n\nUpstream `Nat.succ_le` and `List.length_cons`, the binder `hCond`.\n")
-    doc.write_text(clean, encoding="utf-8")
+    put(clean)
     code, out = quiet(do_cite, Config(root))
     expect("cite: a document whose citations resolve is clean", code == 0, out[-400:])
     for plant, why in (("`Lib.A.nope_x`", "a qualified name under the namespace that names no declaration"),
@@ -2843,11 +2935,11 @@ def cite_scenarios(root, expect):
                        ("`KB.no_field_here`", "a name scoped under a declaration with no such suffix"),
                        ("`Lib/Q.lean`", "a cited file that is not a module"),
                        ("`helper_lemma`", "a name that is private only")):
-        doc.write_text(clean + f"\nPlanted: {plant}.\n", encoding="utf-8")
+        put(clean + f"\nPlanted: {plant}.\n")
         (root / "scripts" / "decls.txt").write_text(FIXTURE_MANIFEST + "private Lib.B Lib.B.helper_lemma\n", encoding="utf-8")
         code, out = quiet(do_cite, Config(root))
         expect(f"cite: {why} drifts", code == 1 and "a.md:13" in out, out[-300:])
-    doc.write_text(clean + "\nPlanted: `no_such_decl`.\n", encoding="utf-8")
+    put(clean + "\nPlanted: `no_such_decl`.\n")
     code, out = quiet(do_cite, Config(root), True)
     try:
         doc_json = json.loads(out)
@@ -2864,7 +2956,7 @@ def cite_scenarios(root, expect):
                         "private Lib.Code Lib.Host.hidden\n", encoding="utf-8")
 
     def cite_doc(text):
-        doc.write_text(clean + text, encoding="utf-8")
+        put(clean + text)
         code, out = quiet(do_cite, Config(root), True)
         try:
             return code, json.loads(out)
@@ -2918,23 +3010,51 @@ def cite_scenarios(root, expect):
     expect("cite --json: with no ambiguous namespace the key is an empty list", code == 0 and res.get("unread") == [], str(res)[-300:])
     toml.write_text(saved_toml, encoding="utf-8")
     manifest.write_text(saved_manifest, encoding="utf-8")
-    doc.write_text(clean + "\nThe [docs](https://x/docs/Lib/Q.html), `s_work` and `s_tar`.\n", encoding="utf-8")
+    put(clean + "\nThe [docs](https://x/docs/Lib/Q.html), `s_work` and `s_tar`.\n")
     toml.write_text(saved.replace("notation = []", 'notation = ["s_work", "s_tar"]').replace("retired = []", 'retired = ["kb_le"]')
                     .replace('docs_url = ""', "docs_url = '/docs/([\\w/]+)\\.html'"), encoding="utf-8")
     code, out = quiet(do_cite, Config(root))
     expect("cite: a dead API-docs link and a retired name still in the manifests drift; bound notation is allowlisted",
            code == 1 and "Lib.Q, which is not a module" in out and "bound as retired" in out and "notation (2)" in out, out[-500:])
-    doc.write_text(clean + "\nThe planned `Lib.A.future_thm`, upstream `Lib.ext_lemma` and the file `ws/Lib/A.lean`.\n", encoding="utf-8")
+    put(clean + "\nThe planned `Lib.A.future_thm`, upstream `Lib.ext_lemma` and the file `ws/Lib/A.lean`.\n")
     toml.write_text(saved.replace("open_targets = []", 'open_targets = ["Lib.A.future_thm"]').replace("upstream = []", 'upstream = ["Lib.ext_lemma"]'), encoding="utf-8")
     code, out = quiet(do_cite, Config(root))
     expect("cite: an allowlisted qualified name and a .lean path from the project root resolve", code == 0, out[-400:])
-    doc.write_text(clean + "\nThe file `old/Lib/A.lean`.\n", encoding="utf-8")
+    put(clean + "\nThe file `old/Lib/A.lean`.\n")
     code, out = quiet(do_cite, Config(root))
     expect("cite: a .lean path under a directory that is not the module's package is not that module", code == 1 and "old/Lib/A.lean" in out, out[-300:])
     toml.write_text(saved.replace('scan = ["papers/*.md"]', 'scan = ["nothing/*.md"]'), encoding="utf-8")
     code, out = quiet(do_cite, Config(root))
     expect("cite: no document in the scan fails as inventory rot", code == 1 and "rotted" in out, out[-200:])
     (root / "scripts" / "decls.txt").write_text(FIXTURE_MANIFEST, encoding="utf-8")
+    # the handback's reading of a citation is `formal cite`'s: each token of the documents above, one to a line, under each binding
+    tokens = sorted({t for text in written for t in TOKEN_BT.findall(text) if not t.endswith(".lean")})
+    tokens = sorted({*tokens, "deep_mod", "myNs"})  # a module's and a namespace's own word, which an allowlist does not take from `formal cite`
+    (root / "scripts" / "decls.txt").write_text(FIXTURE_MANIFEST + "module Lib.Code 1\nmodule Lib.Deep.Inner 0\nLib.B Lib.Host.lemma\n"
+                                                "module Lib.Deep.deep_mod 0\nLib.B myNs.other\n"
+                                                "Lib.Code Lib.Host.thing\nprivate Lib.Code Lib.Host.hidden\nprivate Lib.B Lib.B.helper_lemma\n",
+                                                encoding="utf-8")
+    doc.write_text("".join(f"`{t}`\n" for t in tokens), encoding="utf-8")
+    bindings = [saved] + [saved.replace(f"{key} = []", f"{key} = {value}") for key, value in (
+        ("upstream", '["Host.fromMathlib", "Lib.ext_lemma", "Lib.B.Cond", "kb_le"]'), ("notation", '["s_work", "s_tar", "deep_mod", "myNs"]'),
+        ("open_targets", '["Lib.A.future_thm"]'), ("retired", '["no_such_decl"]'), ("ambiguous_namespaces", '["Host"]'),
+        ("ambiguous_namespaces", '["Code"]'), ("ambiguous_namespaces", '["Lib"]'))]
+    differs = []
+    for binding in bindings:
+        toml.write_text(binding, encoding="utf-8")
+        cfg = Config(root)
+        rs = list(rows(cfg))
+        names = {r.name for r in rs if r.kind in ("decl", "private", "field")}
+        reader = cite_reader(cfg, names, {r.module for r in rs if r.kind == "module"}, names)
+        res = json.loads(quiet(do_cite, cfg, True)[1])
+        cited = {r["line"] for r in res["resolved"] if r["kind"] not in ("file", "docs-link")}
+        cited |= {int(d["where"].rsplit(":", 1)[1]) for d in res["drift"] if d["where"].startswith("papers/a.md:")}
+        differs += [(t, sorted(cfg.ambiguous)) for n, t in enumerate(tokens, 1) if reader(t) != (n in cited)]
+    expect("cite: `cite_reader` says yes to a token exactly where `formal cite` resolved it or drifted on it",
+           len(tokens) > 20 and not differs, str(differs))
+    toml.write_text(saved, encoding="utf-8")
+    (root / "scripts" / "decls.txt").write_text(FIXTURE_MANIFEST, encoding="utf-8")
+    doc.write_text(clean, encoding="utf-8")
     # the anchors
     lean = root / "ws" / "Lib" / "D.lean"
     good = "/-! See [Doc] §2, [Doc] Theorem\n  2.1, [Doc] §2 Theorem 2.1 and [Doc] Appendix A; [Doc] in general. -/\n"

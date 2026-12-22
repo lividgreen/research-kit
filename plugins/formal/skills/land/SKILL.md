@@ -29,7 +29,9 @@ Against HEAD (or `--base REV`) it prints:
 - the COMMISSION — every name of the handoff's `Commissioned:` line sorted into four classes: landed, PRIVATE (in the tree, not citable), already at base, and ABSENT.
 
 Everything the report names must be there; everything the diff shows that the report omits is the surplus that makes a document boundary stale.
-It exits 1 on a document citing a name that is now private or removed.
+It exits 1 on a document citing a name that is now private or removed, a citation being what `formal cite` reads as one, or such a name on a line that names its module's file.
+A word in backticks that only ends such a name, a variable's letter for one, is printed in a block of its own, `NOT READ AS CITATIONS`, one line a word with the count of its places, and the exit code does not count it.
+A word `formal cite` does not read, and that ends no name public now or at the base, is neither a failure nor listed.
 A cited name that left the manifests and is in `[documents] upstream` is not a failure: it is printed in a block of its own, `MOVED UPSTREAM`, one line a site (document, line, token), and the exit code does not count it; a name gone private is not moved upstream.
 It reads no proof: a `sorry`, an `admit` or a `native_decide` is the build's warnings and the project's `#print axioms` guards to catch, so quote both in the landing.
 A new `axiom` is in the diff, since a declared `axiom` raises no build warning and the guards live in the workspace the prover may edit: the generator writes an `axiom` row, beside its own row, for each counted declaration that is an axiom in the compiled environment, and `formal handback` marks each new one among the new declarations and prints the new ones in a block of their own, `NEW AXIOMS`, the exit code unchanged; name each in the log entry.
