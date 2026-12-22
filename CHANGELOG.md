@@ -4,6 +4,10 @@ Each release is a tag; the version is read from the tag and the version fields `
 
 ## Unreleased
 
+The `formal` plugin:
+
+- `formal handback` reads a citation as `formal cite` does: a landing that made a name private, removed it or renamed it no longer fails over a word in backticks that only ends that name, such as a variable's letter; a name `formal cite` reads, or one on a line that names its module's file, fails as before, and the other words that end a name removed or made private are printed under `NOT READ AS CITATIONS`, the exit code not counting them.
+
 The repository:
 
 - `flow.py` and `library.py` build their command line once a process, where each command run in a process built it again: the flow's selftest, which runs thousands of commands in one process, spent much of its time there.
