@@ -11,7 +11,7 @@ This file holds the rules `library check` holds a card and a document to, and a 
 - `via` and `related` name other cards, every related link is named back, and a card's body cites only keys that are cards.
 - A recorded copy lies inside the store when it has an address and inside the kept directory when it has none, and, when it is on disk, matches its hash.
 - The extracts are in the addressed form, each id once on its card, each saying something, each dated; a card graded unread carries one only with a `via`; a body cites an extract only where the card carries it.
-- Where a copy with text is kept and the extract does not declare itself unanchored, its quotations and its numbered locator stand in the kept text.
+- Where a copy with text is kept and the extract does not declare itself unanchored, its quotations and its numbered locator stand in the kept text, and each quotation holds a word to compare.
 - A card naming a file of the project is of an internal kind and its file exists; a card of an internal kind names its file; no file has two cards; an internal card records no other copy; every file under a bound directory has a card; no reference entry of a bound document is tied to an internal card.
 - An excluded card carries its reason and date, and a registered one carries no exclusion.
 - Every date is a date and none is in the future.

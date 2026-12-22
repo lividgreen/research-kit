@@ -7,6 +7,9 @@ Each release is a tag; the version is read from the tag and the version fields `
 The `research` plugin:
 
 - A `flow` command starts in about half the time: the selftests are files of their own beside the scripts, `flow_selftest.py` for `flow.py`, so no other command compiles them; the package the hooks install carries none, and `--selftest` there says so and exits 2.
+- `library check` counts as borne out only what it compared: a quotation with no word to compare, all of it in brackets, in the mathematics of a TeX source or left out, now fails L15 where a kept copy is compared, and an extract that only restates, with no number the copy can show, is counted unanchored, nothing in it to compare, and fails nothing.
+- A bracketed formula that holds a bracket stands in a quotation from a TeX source as it does elsewhere: `[$f([0,1]) \le 4$]` was cut at its first `]` there, and the quotation failed.
+- Display mathematics, `$$…$$`, in a quotation from a TeX source is left out as inline mathematics is: its letters were compared with a text that has the mathematics dropped.
 
 The repository:
 
