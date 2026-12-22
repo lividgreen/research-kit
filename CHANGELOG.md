@@ -4,6 +4,13 @@ Each release is a tag; the version is read from the tag and the version fields `
 
 ## Unreleased
 
+The `research` plugin:
+
+- A quotation is compared whole, outside a TeX source: a green check did not cover a figure between two dollar signs, in bold or in a code span, since it was dropped from the quotation, as was a short stretch such as a number alone between two ellipses; now only ellipses and square brackets that no `(` follows are left out, a Markdown link stands with its address or without it, and a formula a PDF's or a page's text prints otherwise fails L15 until it is bracketed or elided; in a TeX source too a short stretch is now compared.
+- `library check` makes the words of a kept copy once a card and no longer once an extract.
+- The first line of `library check` counts the copies obtained by hand and no longer lists their keys, which stay under `--json`, `coverage.copies_by_hand`.
+- `library keep` refuses an HTML page with the way on: convert the page whole to Markdown or to plain text and keep that file; the skill says that lines retyped or picked out of a work are no copy of it.
+
 The `formal` plugin:
 
 - `formal handback` reads a citation as `formal cite` does: a landing that made a name private, removed it or renamed it no longer fails over a word in backticks that only ends that name, such as a variable's letter; a name `formal cite` reads, or one on a line that names its module's file, fails as before, and the other words that end a name removed or made private are printed under `NOT READ AS CITATIONS`, the exit code not counting them.

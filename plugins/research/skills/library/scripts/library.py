@@ -1004,10 +1004,11 @@ def validate(cfg, cards, broken, today):
         exs, wrong = parse_extracts(sections(c.body).get("Extracts", ""))
         for msg in wrong:
             bad("L16", c, msg)
+        held = {}
         for e in exs:
             if not ISO.match(e["checked"]) or e["checked"] > today:
                 bad("L16", c, f"extract {e['id']}: checked {e['checked']!r} is not a date, or is in the future")
-            how, said = anchor(cfg, c, e)
+            how, said = anchor(cfg, c, e, held)
             anchors[how if how != "unanchored" else "unanchored: " + said.split(":")[0]] += 1
             if how == "fail":
                 bad("L15", c, f"extract {e['id']}: {said}")
@@ -1493,7 +1494,8 @@ def store_copy(cfg, c, data, name, today, source, version):
     if not cfg.store:
         raise Refused("the project names no store ([paths] store): there is nowhere to keep a copy")
     if form_of(data, name) == "page":
-        raise Refused("that is an HTML page, not a copy of the work")
+        raise Refused("that is an HTML page, not a copy of the work: convert the page whole to Markdown or to plain text and keep that file, "
+                      "`--version` saying what it was converted from and the day")
     d, old = (cfg.kept if cfg.kept and not source else cfg.store) / c.key, copy_file(cfg, c)
     f = d / ("copy" + suffix_for(data, name))
     d.mkdir(parents=True, exist_ok=True)
@@ -1687,14 +1689,26 @@ def text_words(t, tex):
     return " " + " ".join(re.findall(r"[^\W_]+|" + HYPHEN, fold(t))).replace(f" {HYPHEN} ", HYPHEN) + " "
 
 
-def quote_pieces(q):
-    """The stretches of a quotation that must stand whole in the text: it is cut at its mathematics, its
-    ellipses and its brackets, and a stretch under three words is too short to look for."""
-    q = re.sub(r"[{}]", "", re.sub(r"\\[a-zA-Z]+\*?", "", q.strip().strip('"“”').replace("\\$", " ")))  # a quotation typed from a TeX source
-    parts = re.split(r"`[^`]*`|\$[^$]*\$|…|\.\.\.|\[[^\]]*\]|\*\*", q)
-    pieces = [" ".join(re.findall(r"[^\W_]+", fold(x))) for x in parts]
-    long = [x for x in pieces if len(x.split()) >= 3]
-    return long or [x for x in [" ".join(w for x in pieces for w in x.split())] if x]
+# A Markdown link, its text and then its address: a copy kept as Markdown is quoted with the address and without it.
+MD_LINK = re.compile(r"(\[[^\]]*\])\((?:<[^>]*>|[^()\s]*(?:\([^()\s]*\)[^()\s]*)*)(?:\s+\"[^\"]*\")?\)")
+
+
+# What a quoter left out of a quotation from any copy but a TeX source: an ellipsis, or square brackets no `(` follows.
+# Brackets may hold one nested pair, `[$f([0,1])$]`.  Where they do not close so, a formula between dollar signs is left
+# out whole, `[$x \in [0,1)$]`; it is tried second, so that two bracketed prices are not read as the ends of one.
+QUOTE_CUT = re.compile(r"…|\.\.\.|\[(?:[^\[\]]|\[[^\[\]]*\])*\](?!\()|\[\s*\$[^$]*\$\s*\](?!\()")
+
+
+def quote_pieces(q, tex):
+    """The stretches of a quotation that must each stand in the copy's words, as words, `tex` saying the copy is a TeX
+    source: none where the quotation holds no word outside what is left out."""
+    q = q.strip().strip('"“”')
+    if tex:
+        q = re.sub(r"[{}]", "", re.sub(r"\\[a-zA-Z]+\*?", "", q.replace("\\$", " ")))
+        parts = re.split(r"`[^`]*`|\$[^$]*\$|…|\.\.\.|\[[^\]]*\]", q)
+    else:
+        parts = QUOTE_CUT.split(q)
+    return [x for x in (" ".join(re.findall(r"[^\W_]+", fold(p))) for p in parts) if x]
 
 
 def in_words(words, piece):
@@ -1712,30 +1726,62 @@ def in_words(words, piece):
     return re.search(f"(?<={edge})" + edge.join(word(w) for w in piece.split()) + f"(?={edge})", words) is not None
 
 
-def anchor(cfg, c, e):
+def copy_words(cfg, c):
+    """(why the card's copy cannot be compared, None, None), or (None, whether it is a TeX source, a function that
+    yields the words of its readings, the second made only when asked for)."""
+    f = copy_file(cfg, c)
+    if f is None:
+        return "no copy is kept", None, None
+    if not f.is_file():
+        return "the copy is not on disk", None, None
+    if not c["file"] and c["copy"].get("text") == "none":
+        return "the copy has no text in it", None, None
+    try:
+        units = read_units(cfg, c)
+    except Refused:
+        return "the copy's text could not be read", None, None
+    form = form_of(f.read_bytes()[:512], f.name)
+    text = "\n".join(u for _, u in units)
+    tex = form == "source"
+    first = text_words(text, tex)
+
+    def readings():
+        yield first
+        if form == "text" and "bare" not in made:
+            bare = MD_LINK.sub(r"\1", text)
+            made["bare"] = text_words(bare, False) if bare != text else None
+        if made.get("bare"):
+            yield made["bare"]
+    made = {}
+    return None, tex, readings
+
+
+def anchor(cfg, c, e, held=None):
     """Whether the kept copy bears an extract out: ("anchored", how), ("unanchored", why), or
     ("fail", what is missing).  Every quotation must stand in the kept text, and a numbered locator must
     occur in it; a TeX source carries no numbers of its own, so there the quotation alone is checked."""
     why = ex_get(e, "Unanchored")
     if why:
         return "unanchored", "declared: " + why[0].split("\n")[0]
-    f = copy_file(cfg, c)
-    if f is None:
-        return "unanchored", "no copy is kept"
-    if not f.is_file():
-        return "unanchored", "the copy is not on disk"
-    if not c["file"] and c["copy"].get("text") == "none":
-        return "unanchored", "the copy has no text in it"
-    try:
-        units = read_units(cfg, c)
-    except Refused:
-        return "unanchored", "the copy's text could not be read"
-    tex = form_of(f.read_bytes()[:512], f.name) == "source"
-    words = text_words("\n".join(t for _, t in units), tex)
+    held = {} if held is None else held
+    if not held:
+        held.update(zip(("why", "tex", "readings"), copy_words(cfg, c)))
+    if held["why"]:
+        return "unanchored", held["why"]
+    tex, readings = held["tex"], held["readings"]
+    words = next(readings())
     for q in ex_get(e, "Quote"):
-        for piece in quote_pieces(q):
-            if not in_words(words, piece):
-                return "fail", f"the quotation is not in the kept text: “{piece[:70]}”"
+        pieces = quote_pieces(q, tex)
+        lacks = None
+        for w in readings():
+            missing = [x for x in pieces if not in_words(w, x)]
+            if not missing:
+                break
+            lacks = lacks or missing[0]
+        else:
+            return "fail", f"the quotation is not in the kept text: “{lacks[:70]}”" + (
+                " (a formula this copy prints otherwise is put in brackets in the quotation, or left out by an ellipsis)"
+                if not tex and re.search(r"[$\\`]", q) else "")
     unchecked = 0
     for kind, num in LOC_NUM.findall(e["at"]):
         kind = kind.lower().rstrip(".")
@@ -3283,6 +3329,84 @@ def do_init(root, a):
 SOURCE = Path(__file__).read_text(encoding="utf-8")
 
 
+def quotation_selftest(expect):
+    """A quotation against a Markdown copy and against a PDF's text: every stretch of it must stand, the words of a copy
+    made once a card."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root / "library.toml").write_text(SELFTEST_TOML)
+        cfg, today = Config(root), "2026-10-13"
+
+        def run(*argv):
+            return dispatch(cfg, list(argv), today=today, as_json=True, quiet=True)[0]
+
+        def failing():
+            problems = validate(cfg, *load_all(cfg), today)[0]
+            return {pr["msg"].split()[1].rstrip(":"): pr["msg"] for pr in problems if pr["code"] == "L15"}
+
+        md = root / "page.md"
+        md.write_text("The plan costs **$20** a month and then $0.90 per 1,000 emails sent.\n\n"
+                      "The default of `max_tokens` is `4096` for every model.\n\n"
+                      "See the [pricing page](https://example.org/p) for the limits of each plan.\n\n"
+                      "| Pro | $20/mo | 50,000 | $0.90 |\n")
+        run("register", "Limits", "--kind", "web", "--key", "lim", "--read", "full")
+        run("keep", "lim", str(md))
+        wrong = {"bad-pair": "The plan costs $99 a month and then $0.90 per 1,000 emails sent",
+                 "bad-bold": "The plan costs **$99** a month and then $0.90 per 1,000 emails sent",
+                 "bad-code": "The default of `max_tokens` is `9999` for every model",
+                 "bad-short": "The plan costs … 99 … a month and then",
+                 "bad-link": "See the [free plan](https://example.org/p) for the limits of each plan",
+                 "bad-address": "See the [pricing page](https://example.org/q) for the limits of each plan",
+                 "bad-joined": "The default of **$20** a month",  # bold cuts nothing: each half stands, the whole does not
+                 "bad-mixed": "See the pricing page for the limits … https://example.org/p) for"}  # no one reading holds both
+        true = {"ok-pair": "The plan costs **$20** a month and then $0.90 per 1,000 emails sent",
+                "ok-row": "| Pro | $20/mo | 50,000 | $0.90 |",
+                "ok-link": "See the pricing page for the limits of each plan",
+                "ok-address": "See the [pricing page](https://example.org/p) for the limits",
+                "ok-bracket": "The plan costs [now] $20 a month … $0.90 per 1,000 emails"}
+        written = [run("extract", "lim", i, "--at", "the page", "--quote", q) for i, q in {**wrong, **true}.items()]
+        got = failing()
+        for i in wrong:
+            expect(f"planted: a wrong quotation from a Markdown copy, {i} → L15", i in got)
+        expect("the true quotations from a Markdown copy stand: a sentence, a table row, a link with and without its address, a bracket and an ellipsis",
+               not any(written) and set(got) == set(wrong))
+
+        pdf = root / "scan.pdf"
+        pdf.write_bytes(b"%PDF\nthe bound x2 \xe2\x89\xa4 4 holds for every column\f")
+        run("register", "A scan", "--kind", "article", "--key", "scan", "--read", "full")
+        run("keep", "scan", str(pdf))
+        run("extract", "scan", "typed", "--at", "page 1", "--quote", "the bound $x^2 \\le 4$ holds for every column")
+        run("extract", "scan", "bracketed", "--at", "page 1", "--quote", "the bound [$x^2 \\le 4$] holds for every column")
+        got = failing()
+        expect("planted: a formula a PDF's text prints otherwise, written between dollar signs → L15, the failure saying what to do",
+               "put in brackets in the quotation" in got.get("typed", ""))
+        expect("the formula in brackets stands", "bracketed" not in got)
+        for i, f in (("nested", "[$f([0,1]) \\le 4$]"), ("half-open", "[$x \\in [0,1)$]"), ("bare-nested", "[f([0,1]) ≤ 4]")):
+            run("extract", "scan", i, "--at", "page 1", "--quote", f"the bound {f} holds for every column")
+        expect("a bracketed formula that holds a bracket itself stands, between dollar signs or not",
+               not {"nested", "half-open", "bare-nested"} & set(failing()))
+        run("extract", "lim", "link-bracket", "--at", "the page", "--quote",
+            "See the [free [sic] page](https://example.org/p) for the limits of each plan")
+        run("extract", "lim", "open-bracket", "--at", "the page", "--quote", "[0,1) is nowhere in the plan [sic]")
+        got = failing()
+        expect("planted: a link's text that holds a bracket is still compared, and a bracket left open leaves nothing out → L15",
+               {"link-bracket", "open-bracket"} <= set(got))
+
+        run("register", "Three quotations", "--kind", "web", "--key", "three", "--read", "full")
+        run("keep", "three", str(md))
+        for n, q in enumerate(("The plan costs $20 a month", "for every model", "for the limits of each plan")):
+            run("extract", "three", f"q{n}", "--at", "the page", "--quote", q)
+        cards, broken = load_all(cfg)
+        real, made = text_words, []
+        globals()["text_words"] = lambda t, tex: (made.append(t), real(t, tex))[1]
+        try:
+            problems = validate(cfg, {"three": cards["three"]}, broken, today)[0]
+        finally:
+            globals()["text_words"] = real
+        expect("a card with three quoted extracts has the words of its copy made once in a check",
+               not any(pr["code"] == "L15" for pr in problems) and len(made) == 1)
+
+
 def selftest():
     failures = []
 
@@ -3506,8 +3630,14 @@ def selftest():
                p["records"] and p["records"][0]["copy"]["text"] == "none" and p["records"][0]["copy"]["pages"] == 2 and not blank.exists())
         cards, broken = load_all(cfg)
         problems, cov = validate(cfg, cards, broken, today)
-        expect("the check names the copies obtained by hand and counts the ones with no text",
-               not problems and cov["copies_by_hand"] == sorted(["aside", s1, s2]) and cov["copies_no_text"] == 1)
+        said = io.StringIO()
+        with contextlib.redirect_stdout(said):
+            dispatch(cfg, ["check"], today=today)
+        line = said.getvalue().split("\n")[0]
+        rc, pl = dispatch(cfg, ["check"], today=today, as_json=True, quiet=True)
+        expect("the check counts the copies obtained by hand and the ones with no text, their keys under --json and not on its line",
+               not problems and cov["copies_no_text"] == 1 and "3 obtained by hand" in line and "(the keys under --json)" in line
+               and s2 not in line and pl["coverage"]["copies_by_hand"] == sorted(["aside", s1, s2]))
         kept = cfg.store / s2 / "copy.pdf"
         saved = kept.read_bytes()
         kept.write_bytes(saved + b" a later hand")
@@ -3541,6 +3671,7 @@ def selftest():
         run(["extract", s2, "fuse", "--at", "Theorem 4", "--quote", "the reviewer is near human when it reads",
              "--quote", "human when it reads the inputs closely", "--quote", "and the reviewer is near"])
         expect("a hyphen at a line's end is read as one word and as two, from either side of it", anchored_of(0))
+        quotation_selftest(expect)
         run(["extract", s2, "fuse", "--at", "Theorem 4", "--quote", "the reviewer is nearhuman when it reads", "--replace"])
         expect("the hyphen closed is read too", anchored_of(0))
         run(["extract", s2, "fuse", "--at", "Theorem 4", "--quote", "the reviewer is nearly human when it reads", "--replace"])
@@ -3615,7 +3746,10 @@ def selftest():
         saved = kept.read_bytes()
         page = root / "page.html"
         page.write_text("<!DOCTYPE html><html><body>a landing page</body></html>")
-        run(["keep", s2, str(page), "--replace"], ok=False)
+        refusal = run(["keep", s2, str(page), "--replace"], ok=False)["problems"][0]["msg"]
+        expect("an HTML page is refused with the way on: converted whole, kept, the version saying from what and when",
+               refusal == "that is an HTML page, not a copy of the work: convert the page whole to Markdown or to plain text and keep that file, "
+                          "`--version` saying what it was converted from and the day")
         expect("a refused replacement leaves the kept copy in place", kept.read_bytes() == saved)
 
         # online, against canned answers in each interface's own shape: no call leaves the machine
@@ -4853,7 +4987,7 @@ def _dispatch(cfg, a, today, as_json, quiet):
                  f"{cov['copies_absent']} recorded and not on disk, {cov['copies_no_text']} with no text in them, "
                  f"{len(cov['copies_by_hand'])} obtained by hand"
                  + (f" and tracked under {cov['kept']}" if cov["kept"] else " and needing a backup outside the store")
-                 + (f" ({', '.join(cov['copies_by_hand'])})" if cov["copies_by_hand"] else "")
+                 + (" (the keys under --json)" if cov["copies_by_hand"] else "")
                  + f"; store {cov['store'] or 'no store bound'}; kept {cov['kept'] or 'not named: a copy obtained by hand goes to the store'}; "
                  f"reflow via {cov['reflow']}; citing sites are computed from: {', '.join(cov['scan']) or 'no path bound'}")
             if cov["text_rederived"]:
