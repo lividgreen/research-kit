@@ -25,7 +25,7 @@ docs/                             this documentation: the kit's pages at the top
 packaging/                        the package stub the console scripts import through
 tests/run.py                      the tests
 tools/release.py                  cuts a release: the version fields, the changelog, the commit and the tag
-.github/workflows/tests.yml       the same tests on every push, on four Python versions, plus a wheel build
+.github/workflows/tests.yml       the same tests on every push, on five Python versions, plus a wheel build
 .github/workflows/changelog.yml   every pull request adds a line under the changelog's `## Unreleased`
 .github/workflows/release.yml     a pushed tag v*: the tests, the GitHub Release from the changelog, `latest` moved, the website told
 pyproject.toml, .pre-commit-hooks.yaml, CITATION.cff, LICENSE, NOTICE
@@ -33,8 +33,9 @@ CONTRIBUTING.md, SECURITY.md      what a change carries; how a vulnerability is 
 ```
 
 Each script is one file on purpose: a per-skill install carries the skill directory and nothing beside it.
+Its selftest is a second file beside it, `flow_selftest.py` for `flow.py`, which `--selftest` runs in the script's own names and no other command reads, since Python compiles the whole of a script at each start.
 The helpers the scripts share (the sentence splitter and the code-fence rule it reads by, the two setup probes' reading of the pins, and the setup probe's copy of the flow's list of markdownlint configuration files) are duplicated and held byte-identical by the tests.
-The package build carries the four command scripts, `flow`, `library`, `dashboard` and `formal`, from their skill directories into one package (`pyproject.toml`'s force-include), so the scripts stay where the skills are.
+The package build carries the four command scripts, `flow`, `library`, `dashboard` and `formal`, from their skill directories into one package (`pyproject.toml`'s force-include), without their selftests, so the scripts stay where the skills are.
 
 A change is welcome as an issue or a pull request; [CONTRIBUTING.md](../CONTRIBUTING.md) says what a pull request carries, and [SECURITY.md](../SECURITY.md) how a vulnerability is reported privately.
 
@@ -59,7 +60,7 @@ runs each script's `--selftest` (one planted defect per rule; `formal`'s over a 
 - [The flow](research/flow.md), [The library](research/library.md) and [The formal setup](formal/formal-init.md) show the bindings files as each `init` writes them, the first two name every code their checks can report, and [Flow cards](research/flow-cards.md) and [Library cards](research/library-cards.md) list the fields as the tools write them.
 
 It also runs `markdownlint` over the repository's Markdown with `.markdownlint.jsonc` where it is on PATH, and `claude plugin validate --strict` where the Claude CLI is on PATH.
-The five selftests run at once, as many as the machine has processors, so on five processors or more the longest sets their time.
+The selftests run at once and beside the other checks, as many as the machine has processors, the flow's in three shares (`flow.py --selftest 1/3`); their lines are printed last.
 Nothing the tests run asks the network: they set `RESEARCH_KIT_OFFLINE=1`, which keeps the two setup probes from asking GitHub for the latest release, and the probes' selftests answer that request with stand-ins.
 The flow's selftest runs under a stand-in linter that starts no process and reports no violation; the real `markdownlint`, under the built-in configuration, runs only in the cases that test linting, which print a line saying they are skipped where `markdownlint` is not on PATH (the cases that need it fail without it in CI, `CI` set, where the workflows install it).
 It ends by printing how many times it started the linter and the seconds spent there.

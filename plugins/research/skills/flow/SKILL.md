@@ -12,7 +12,7 @@ metadata:
 
 Work is records: one Markdown file each, front matter plus a prose body, connected by links and moved by transitions.
 The records hold data only; rules live in the project's instructions, the skills and the hooks the project runs.
-`scripts/flow.py` beside this file is the CLI, the validator, the index generator and the selftest; `flow …` below is that script run by its path from the project root (`python3 ${CLAUDE_PLUGIN_ROOT}/skills/flow/scripts/flow.py …` under Claude Code), never a `flow` found on PATH, which may be another version.
+`scripts/flow.py` beside this file is the CLI, the validator and the index generator, the selftest in `flow_selftest.py` beside it; `flow …` below is that script run by its path from the project root (`python3 ${CLAUDE_PLUGIN_ROOT}/skills/flow/scripts/flow.py …` under Claude Code), never a `flow` found on PATH, which may be another version.
 `flow.toml` at the project root binds the paths and the vocabulary.
 
 ## The kinds

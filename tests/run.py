@@ -34,6 +34,7 @@ PINS = ("KIT_REPO", "KIT_LATEST", "KIT_FOLLOW", "skill_version", "hooks_pin", "i
 # the probes ask GitHub for the kit's latest release; nothing these tests run asks the network
 os.environ["RESEARCH_KIT_OFFLINE"] = "1"
 failures = []
+FLOW_SHARES = 3  # the flow's selftest is the longest: its sections run in so many processes
 SELFTEST_LIMIT = 600  # seconds, for each script's selftest
 
 
@@ -54,31 +55,32 @@ def source_of(path, names):
     return out
 
 
-def selftest(path):
-    """One script's selftest, as (whether it passed, the last line it wrote).  A run over the limit is stopped and fails;
+def selftest(path, *share):
+    """One script's selftest, as (whether it passed, the last line it wrote, what it wrote to standard output).  A run over the limit is stopped and fails;
     the child is unbuffered (`-u`), so that what it had written by then is still there to read."""
     text = lambda out: out.decode(errors="replace") if isinstance(out, bytes) else out or ""  # bytes where a run timed out
     last = lambda out, err: ((text(out) + text(err)).strip().splitlines() or [""])[-1]
     try:
-        r = subprocess.run([sys.executable, "-u", str(path), "--selftest"], capture_output=True, text=True, timeout=SELFTEST_LIMIT)
+        r = subprocess.run([sys.executable, "-u", str(path), "--selftest", *share], capture_output=True, text=True, timeout=SELFTEST_LIMIT)
     except subprocess.TimeoutExpired as e:
-        return False, f"stopped at the limit of {SELFTEST_LIMIT} s; last line: {last(e.stdout, e.stderr)}"
-    return r.returncode == 0, last(r.stdout, r.stderr)
+        return False, f"stopped at the limit of {SELFTEST_LIMIT} s; last line: {last(e.stdout, e.stderr)}", text(e.stdout)
+    return r.returncode == 0, last(r.stdout, r.stderr), r.stdout
 
 
 def main():
-    print("selftests" if "--no-selftests" not in sys.argv else "selftests skipped (--no-selftests)")
-    if "--no-selftests" not in sys.argv:  # at once, each a process with a temporary tree of its own: the longest sets the time
-        with ThreadPoolExecutor(max_workers=min(len(SCRIPTS), os.cpu_count() or 1)) as pool:
-            for name, (passed, last) in zip(SCRIPTS, pool.map(selftest, SCRIPTS.values())):
-                check(f"{name} --selftest", passed, last)
-
+    # at once, and beside the checks below, each a process with a temporary tree of its own: the longest sets the time
+    jobs = [("flow", f"{k}/{FLOW_SHARES}") for k in range(1, FLOW_SHARES + 1)] + [(name,) for name in SCRIPTS if name != "flow"]
+    pool = ThreadPoolExecutor(max_workers=min(len(jobs), os.cpu_count() or 1))
+    selftests = {} if "--no-selftests" in sys.argv else {job: pool.submit(selftest, SCRIPTS[job[0]], *job[1:]) for job in jobs}
     print("duplicated helpers")
     a, b = source_of(SCRIPTS["flow"], SHARED), source_of(SCRIPTS["library"], SHARED)
     for n in SHARED:
         check(f"{n} identical in flow.py and library.py", n in a and n in b and a[n] == b[n])
     c = source_of(SCRIPTS["formal"], ("unknown_command",))
     check("unknown_command identical in formal.py", c.get("unknown_command") == a.get("unknown_command"))
+    loaders = {n: source_of(p, ("selftest",)).get("selftest") for n, p in SCRIPTS.items()}
+    check("the loader of the selftest identical in the five scripts, each selftest beside its script",
+          None not in loaders.values() and len(set(loaders.values())) == 1 and all(p.with_name(p.stem + "_selftest.py").is_file() for p in SCRIPTS.values()))
     s, f = source_of(SCRIPTS["setup"], PINS), source_of(SCRIPTS["formal"], PINS)
     for n in PINS:
         check(f"{n} identical in setup.py and formal.py", n in s and n in f and s[n] == f[n])
@@ -451,16 +453,38 @@ def main():
                   "formal": [FS / "handoff", FS / "land", FS / "formal-init"], "setup": [SKILLS / "research-init"]}
     skill_text = {name: "".join(p.read_text() for p in skill_parts(*dirs)) for name, dirs in skill_dirs.items()}
     flow_parts = skill_parts(*skill_dirs["flow"])
+    asked = ThreadPoolExecutor(max_workers=os.cpu_count() or 1)
+    help_of = lambda name, *sub: subprocess.run([sys.executable, str(SCRIPTS[name]), *sub, "--help"], capture_output=True, text=True, cwd=tempfile.gettempdir())
     for name in ("flow", "library", "formal", "setup"):
-        r = subprocess.run([sys.executable, str(SCRIPTS[name]), "--help"], capture_output=True, text=True, cwd=tempfile.gettempdir())
+        r = help_of(name)
         m = re.search(r"\{([a-z,-]+)\}", r.stdout)
         check(f"{name} --help runs with no bindings file and lists its subcommands", r.returncode == 0 and bool(m))
-        for sub in (m.group(1).split(",") if m else []):
+        subs = m.group(1).split(",") if m else []
+        for sub, h in zip(subs, asked.map(lambda sub: help_of(name, sub), subs)):
             check(f"{name} {sub} is named in the skill", re.search(r"`(?:%s|scripts/%s\.py)(?: --json)? %s\b" % (name, name, re.escape(sub)), skill_text[name]) is not None)
-            h = subprocess.run([sys.executable, str(SCRIPTS[name]), sub, "--help"], capture_output=True, text=True, cwd=tempfile.gettempdir())
             flags = sorted(set(re.findall(r"(--[a-z][a-z-]*)", h.stdout)) - {"--help"})
             missing = [f for f in flags if f"`{f}" not in skill_text[name] and f"{f} " not in skill_text[name] and f"{f}`" not in skill_text[name]]
             check(f"{name} {sub} --help runs outside a project and every flag it lists is named in the skill", h.returncode == 0 and not missing, ", ".join(missing))
+    refused = lambda r, word: r.returncode == 2 and r.stderr == f"--selftest {word}: not a share K/N with 1 <= K <= N <= 9\n" and not r.stdout
+    shared = lambda script, word: subprocess.run([sys.executable, str(script), "--selftest", word], capture_output=True, text=True, timeout=SELFTEST_LIMIT)
+    words = ("4/3", "0/3", "10/12", "abc/3", "1/")
+    for word, r in zip(words, asked.map(lambda w: shared(SCRIPTS["flow"], w), words)):
+        check(f"flow --selftest {word} is refused with a line and no traceback, exit 2", refused(r, word), (r.stdout + r.stderr).strip()[-300:])
+    with tempfile.TemporaryDirectory() as tmp:  # a link of another name, in another folder: the refusal is the selftest file's, so it was found
+        link = Path(tmp) / "linked"
+        link.symlink_to(SCRIPTS["flow"])
+        r = shared(link, "4/3")
+        check("a script run through a symlink finds the selftest beside the file the link leads to", refused(r, "4/3"), (r.stdout + r.stderr).strip()[-300:])
+    with tempfile.TemporaryDirectory() as tmp:  # as in the package the hooks install: the script and no selftest
+        ran = lambda run: subprocess.run([sys.executable, str(run[0]), run[1]], capture_output=True, text=True, cwd=tmp)
+        for name, path in SCRIPTS.items():
+            alone = Path(tmp) / name / path.name
+            alone.parent.mkdir()
+            shutil.copy(path, alone)
+            r, h, was = asked.map(ran, ((alone, "--selftest"), (alone, "--help"), (path, "--help")))
+            check(f"{name} copied alone answers --selftest with a line and exit 2, and --help as before",
+                  r.returncode == 2 and r.stderr == f"the selftest is not beside this script: {path.stem}_selftest.py\n" and not r.stdout
+                  and h.returncode == 0 and h.stdout == was.stdout, (r.stdout + r.stderr + h.stderr).strip()[-300:])
     print("a skill's body and its references")
     for d in SKILL_DIRS:
         if (d / "references").is_dir():
@@ -631,6 +655,15 @@ def main():
             check(f"claude plugin validate --strict {target.relative_to(ROOT) if target != ROOT else 'the marketplace root'}", r.returncode == 0, (r.stdout + r.stderr).strip()[-400:])
     else:
         print("  -- claude not on PATH; the plugin validator did not run")
+    print("selftests" if selftests else "selftests skipped (--no-selftests)")
+    for (name, *share), ran in selftests.items():
+        passed, line, _ = ran.result()
+        check(" ".join([name, "--selftest", *share]), passed, line)
+    if selftests:  # each share says which sections it ran: together they are all of them, each once
+        said = [m for job, ran in selftests.items() if job[0] == "flow" for m in re.findall(r"^flow selftest: ran sections ([\d ]+) of (\d+)$", ran.result()[2], re.M)]
+        numbers = sorted(int(n) for sections, _ in said for n in sections.split())
+        check("the shares of flow's selftest ran every section once between them",
+              len(said) == FLOW_SHARES and numbers == list(range(1, int(said[0][1]) + 1)), str(numbers))
     print(f"tests: {'OK' if not failures else str(len(failures)) + ' FAILED: ' + '; '.join(failures)}")
     return 0 if not failures else 1
 

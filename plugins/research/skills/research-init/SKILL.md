@@ -11,7 +11,7 @@ metadata:
 # Setting a project up
 
 The setup is what the flow needs to run as the skills describe it, and the probe says which parts the project has.
-`scripts/setup.py` beside this file is the probe and its selftest; it writes nothing and installs nothing.
+`scripts/setup.py` beside this file is the probe, its selftest in `setup_selftest.py` beside it; it writes nothing and installs nothing.
 The writes are the `flow` and `library` skills' own `init` commands, run through their scripts (`scripts/flow.py` and `scripts/library.py` beside those skills), and the edits below.
 
 ## What a setup is

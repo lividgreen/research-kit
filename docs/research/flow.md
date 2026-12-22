@@ -2,7 +2,7 @@
 
 The flow is the tool that keeps a project's research work as records: ideas, questions, tasks, findings whose evidence a machine resolves, the goals the owner forms and the directions they set, one Markdown file each, moved through their states by the `flow` command.
 The records, not the chat, are the memory between sessions: a session starts from the inbox, a ranked list of what to do next and the log's top entry, reads records by id, and changes a state only through a transition.
-The tool is `scripts/flow.py` of the [`flow`](../../plugins/research/skills/flow/SKILL.md) skill (`/research:flow` in Claude Code), one Python 3.11 file with no dependencies: the CLI, the validator, the index generator and the selftest; the skill says how to work with it, and this page is the tool itself — its commands, the files it keeps, its bindings, its check and its words.
+The tool is `scripts/flow.py` of the [`flow`](../../plugins/research/skills/flow/SKILL.md) skill (`/research:flow` in Claude Code), one Python 3.11 file with no dependencies: the CLI, the validator and the index generator, the selftest in a file beside it; the skill says how to work with it, and this page is the tool itself — its commands, the files it keeps, its bindings, its check and its words.
 [Flow cards](flow-cards.md) is the specification of the records, and [Getting started](getting-started.md) shows the first commands with the files they write.
 A session's start and its end are two skills over these commands: [What is next](whatsnext.md) (`/research:whatsnext`) and [The freeze](freeze.md) (`/research:freeze`).
 
