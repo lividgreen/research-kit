@@ -10,6 +10,8 @@ The `research` plugin:
 - `flow state`'s first line on a project set up by an older release says to run the setup before the records are committed, since a hook pinned at the older release can refuse what the newer script writes.
 - On the dashboard's table a hand's free places are one narrow slot, `room for N more`, in place of an empty card for each, so two hands stand in one row on a narrower screen; the decks with no cards share one line.
 - A goal or a direction with no summary shows the first lines of its body on its card, in place of `no summary yet`; under `--json` such a record now carries its `body` wherever a `flow` command lists it, `flow table`'s cards and `flow find` included.
+- `flow batch FILE` and `library batch FILE` run many writes in one process from a file of one JSON object a line, each a command with its arguments, written whole or not at all, a run stopped by Ctrl-C or SIGTERM included: every refused row is printed with its number, a later row names what an earlier one made as `@NAME`, the index and the flow's linter run once, and in the library a refused run puts the copies back.
+- `library page` takes several units and ranges of them, `library page KEY 3 7-9`, and `library show` several cards; one unit and one card answer as before.
 
 The `formal` plugin:
 

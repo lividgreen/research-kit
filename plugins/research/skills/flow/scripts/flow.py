@@ -91,6 +91,8 @@ no --summary, and an idea, a question and a task with no --body (`-` for the sta
   flow serves Q +G -D...         an open question's goals and directions
   flow tag ID +T -U...           a record's tags after its mint: +T adds one, -U removes one, the rest kept
   flow note ID --body FILE       FILE's text appended to the record's body under today's date; no field changes
+  flow batch FILE                many transitions of one card in one run, all or none: FILE, or `-`, holds one JSON
+                                 object a line, {"do": COMMAND, ...}; one markdownlint run and one index rebuild
   flow restate ID --body FILE [--note WHY]   a live record's statement, its body before the first dated note, replaced by FILE's
                                  text, and a dated note appended that holds what it read; a question's `checked` moves to today
 
@@ -1236,6 +1238,155 @@ def mdlint_many(cfg, paths, chunk=20000, unread=None):
     return found
 
 
+# --- a batch: many writes in one run, all or none (the row's reader is duplicated byte-identical in flow.py and library.py) ---
+
+BATCH_NAME = re.compile(r"^([+-]?)@([a-z][a-z0-9_-]*)$")
+_BATCH = [None]  # what a running batch holds: `texts`, the text a row gives for an argument that reads a file; None outside one
+
+
+@contextlib.contextmanager
+def batch_signals():
+    """SIGTERM, what an agent's tool sends at a time limit, ends a run as Ctrl-C does, so that what it wrote is undone.
+    Yields the call that holds both off, for the undo itself.  Off the main thread no signal can be taken, and none is."""
+    held = {}
+
+    def hush():
+        for n in held:
+            signal.signal(n, signal.SIG_IGN)
+
+    def stop(num, frame):
+        hush()
+        raise KeyboardInterrupt
+    try:
+        for n in (signal.SIGINT, signal.SIGTERM):
+            if signal.getsignal(n) != signal.SIG_IGN:
+                held[n] = signal.signal(n, stop)
+    except ValueError:
+        pass
+    try:
+        yield hush
+    finally:
+        for n, old in held.items():
+            signal.signal(n, old)
+
+
+def batch_rows(text):
+    """The rows of a batch's file, one JSON object a line: [(the line's number, the row or None, why it is refused or None)]."""
+    out = []
+    for n, line in enumerate(text.removeprefix("\ufeff").split("\n"), 1):  # a JSON string may hold what `splitlines` cuts at
+        if not line.strip():
+            continue
+        twice = []
+
+        def pairs(items):
+            twice.extend(k for i, (k, _) in enumerate(items) if k in dict(items[:i]))
+            return dict(items)
+        try:
+            row = json.loads(line, object_pairs_hook=pairs)
+        except ValueError as e:
+            out.append((n, None, f"not valid JSON ({e})"))
+            continue
+        if not (isinstance(row, dict) and isinstance(row.get("do"), str)):
+            out.append((n, None, 'a row is a JSON object whose "do" names the command: {"do": "note", …}'))
+        else:  # of two values JSON reads the last, and the other would be dropped with no word
+            out.append((n, row, f"the row gives {json.dumps(twice[0])} twice" if twice else None))
+    return out
+
+
+def batch_name(row, given):
+    """The name a row's "as" gives what it makes, or None; refused where it is no name or an earlier row's."""
+    if "as" not in row:
+        return None
+    name = row["as"]
+    if not (isinstance(name, str) and BATCH_NAME.match("@" + name)):
+        raise Refused('"as" is a name of lowercase letters, digits, hyphens and underscores, a letter first')
+    if name in given:
+        raise Refused(f'"as": "{name}" is the name row {given[name]} gave already')
+    return name
+
+
+def batch_args(parser, row, n, may, bulk, texts, ids, names, failed):
+    """The arguments a row's command reads, parsed by that command's own parser.  A key is the argument's name as the command's
+    help gives it, a flag's without its dashes; a list gives an argument several times, `true` a flag alone.  The arguments
+    `bulk` are the command's own forms for many and no row's.  A key of `texts` holds the text itself where the command line
+    takes a file.  Under a key of `ids`, a value `@NAME` (`+@NAME`, `-@NAME`) is the id or the key the row carrying
+    `"as": "NAME"` made (`names`; `failed`, those of the refused rows); under another key it is text, kept as written."""
+    do = row["do"]
+    subs = next(x for x in parser._actions if isinstance(x, argparse._SubParsersAction)).choices
+    if do not in may:
+        raise Refused(f"{do!r} is no command a batch runs: it runs {', '.join(sorted(may))}")
+    sub, positional, flags = subs[do], [], {}
+    for x in sub._actions:
+        if x.dest == "help" or x.dest in bulk:
+            continue
+        if not x.option_strings:
+            positional.append(x)
+        else:
+            flags.update({o[2:]: x for o in x.option_strings if o.startswith("--")})
+    known = [x.dest for x in positional] + sorted(flags)
+    given = {k: v for k, v in row.items() if k not in ("do", "as")}
+    if unknown := [k for k in given if k not in known]:
+        raise Refused(f"{do} has no {', '.join(map(json.dumps, unknown))} here; its keys are {', '.join(known)}")
+
+    def value(k, v):
+        if isinstance(v, bool) or v is None or isinstance(v, (dict, list)):
+            raise Refused(f'"{k}" is a string, a number or a list of them')
+        v = str(v)
+        if "\0" in v or any("\ud800" <= c <= "\udfff" for c in v):  # a command line cannot give one, and no file takes a lone surrogate
+            raise Refused(f'"{k}" holds a NUL or half of a surrogate pair')
+        if k in texts:
+            token = f"row {n}'s {k}"
+            _BATCH[0]["texts"][token] = v
+            return token
+        if k in ids and (m := BATCH_NAME.match(v)):
+            name = m.group(2)
+            if name in failed:
+                raise Refused(f"not tried: @{name} is what a refused row was to make")
+            if name not in names:
+                raise Refused(f'"{k}" names @{name}, which no row above made ("as": "{name}")')
+            return m.group(1) + names[name]
+        return v
+
+    def values(k, x, v):
+        if not isinstance(v, list):
+            return [value(k, v)]
+        if x.nargs in (None, "?") and not isinstance(x, argparse._AppendAction):  # the parser would keep the last alone
+            raise Refused(f'"{k}" takes one value, not a list')
+        return [value(k, i) for i in v]
+
+    argv, tail, rest, absent = [], [], False, None
+    for k, v in given.items():
+        if k not in flags:
+            continue
+        x = flags[k]
+        if x.nargs == 0:
+            if v is not True:
+                raise Refused(f'"{k}" is a flag: true, or the key left out')
+            argv.append(f"--{k}")
+        elif x.nargs in ("+", "*") or isinstance(x.nargs, int):
+            argv += [f"--{k}"] + values(k, x, v if isinstance(v, list) else [v])
+        else:
+            argv += [f"--{k}={i}" for i in values(k, x, v)]
+    for x in positional:
+        if x.dest in given:
+            if absent:  # the value would be read as the absent argument's
+                raise Refused(f'{do} needs "{absent}" where "{x.dest}" is given')
+            tail += values(x.dest, x, given[x.dest])
+            rest = rest or x.nargs == argparse.REMAINDER
+        elif x.nargs == "?":
+            absent = absent or x.dest
+        elif x.nargs not in ("*", argparse.REMAINDER):
+            raise Refused(f'{do} needs "{x.dest}"')
+    said = io.StringIO()
+    try:
+        with contextlib.redirect_stderr(said):
+            a = sub.parse_args(argv + ([] if rest else ["--"]) + tail)
+    except SystemExit:
+        raise Refused(said.getvalue().strip().rsplit("error: ", 1)[-1])
+    a.cmd = do
+    return a
+
+
 # The files one transition has touched, oldest first, so a transition refused halfway is undone whole:
 # ("file", path, its text before or None where it did not exist) and ("move", source, destination).
 _JOURNAL = []
@@ -1244,9 +1395,11 @@ _JOURNAL = []
 def rollback():
     """Undo what the journal records, newest first, and empty it.  A file that cannot be put back stops no other from
     being restored: the first such error is raised at the end."""
-    failed = None
-    while _JOURNAL:
-        entry = _JOURNAL.pop()
+    failed, keep = None, _BATCH[0]["mark"] if _BATCH[0] else 0
+    while len(_JOURNAL) > keep:
+        entry = _JOURNAL[-1]  # taken off once undone: an undo that is cut short is done again
+        if _BATCH[0]:
+            _BATCH[0]["touched"].add(entry[1])
         try:
             if entry[0] == "file":
                 _, path, old = entry
@@ -1260,6 +1413,7 @@ def rollback():
                     shutil.move(str(dest), str(src))
         except OSError as e:
             failed = failed or e
+        _JOURNAL.pop()
     if failed:
         raise failed
 
@@ -1312,6 +1466,12 @@ def write_linted(cfg, texts, apart=False):
     such a code rose.  `apart`, the files being records written one by one before: a code that rose in any file's own count is
     new, whatever the others' counts did."""
     olds = {}
+    if _BATCH[0]:  # linted once, at the batch's end
+        for path, text in texts.items():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            _JOURNAL.append(("file", path, path.read_text(encoding="utf-8") if path.is_file() else None))
+            write_whole(path, text)
+        return
     before = lint_files(cfg, [path for path in texts if path.is_file()])
     for path, text in texts.items():
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -1442,7 +1602,10 @@ RESOLUTION_HELP = "a file whose text is appended under the date as the resolutio
 
 
 def read_body(path):
-    """A body's text from the file named, or from the standard input for `-`, so a one-off body needs no scratch file."""
+    """A body's text from the file named, or from the standard input for `-`, so a one-off body needs no scratch file; in a
+    batch, the text the row gives."""
+    if _BATCH[0] and path in _BATCH[0]["texts"]:
+        return _BATCH[0]["texts"][path]
     if not path:
         return ""
     p = Path(path)
@@ -8310,6 +8473,9 @@ def build_parser():
                    "the rows; refused, nothing written, for a form the flow does not know, one already there, or an `offered` the doctor cannot write; not with --drop or --plan")
     p.add_argument("--plan", metavar="FILE", help="with --drop: the first group as rows for `flow evidence --retire-from`, {\"id\", \"old\", \"reason\"}, "
                    "written to FILE or, for `-`, to the standard output; no row for the second group")
+    p = sp.add_parser("batch", help="many writes in one run, all or none: a file of one JSON object a line, each naming a command and its arguments")
+    p.add_argument("file", metavar="FILE", help='the rows, or `-` for the standard input: {"do": "note", "id": "task-0012", "body": "the text"}; "as": "x" names what '
+                   'the row makes, and "@x" stands for its id in a later row')
     sp.add_parser("pages")
     p = sp.add_parser("init"); p.add_argument("--records", default="records")
     p.add_argument("--log"); p.add_argument("--owner", action="append", help="repeatable"); p.add_argument("--force", action="store_true")
@@ -8693,23 +8859,212 @@ def refresh_index(cfg, recs):
     return rel(cfg, cfg.index)
 
 
-def dispatch(cfg, argv, today=None, as_json=False, quiet=False):
-    a = build_parser().parse_args(argv)
+BATCHED = tuple(c for c in TRANSITIONS if c != "split")  # what a row may do: every transition of one card; a split has a plan of its own
+# the arguments that take a record's id, where a row writes `@NAME`; a crosscheck's `by` is a reader
+BATCH_IDS = ("id", "ids", "ref", "serves", "compose", "answers", "by", "set", "task", "question", "idea", "goal", "direction", "finding", "changes", "on")
+
+
+def batch_bulk(do):
+    """The arguments of a command that are its own forms for many, which no row takes."""
+    return ("from_file", "replace_from", "retire_from", "move", "move_from") if do == "evidence" else ("from_file",)
+
+
+def reread(cfg, recs):
+    """The records after a batch's row: the files the row wrote read again, the others kept, in the order `load_all` gives."""
+    for entry in _JOURNAL[_BATCH[0]["mark"]:]:
+        path = entry[-1] if entry[0] == "move" else entry[1]
+        if path == cfg.ranks:
+            recs.ranks = read_ranks(cfg)
+            for r in recs.values():
+                r.ranks = recs.ranks
+        elif cfg.id_re.match(path.name) and path.is_file():
+            r = parse(path)
+            r.ranks = recs.ranks
+            recs[r.id] = r
+    held = sorted(recs.items(), key=lambda x: x[1].path)
+    recs.clear()
+    recs.update(held)
+    return recs
+
+
+def batch_documents(cfg):
+    """The compiled documents' parts, read once a batch: no row writes a document."""
+    if not _BATCH[0]:
+        return read_documents(cfg, None)
+    if _BATCH[0]["documents"] is None:
+        _BATCH[0]["documents"] = read_documents(cfg, None)
+    return _BATCH[0]["documents"]
+
+
+def batch_lint(cfg, wrote):
+    """What markdownlint newly reports in the files a batch wrote, as [(the rows that wrote the file, what a refusal says)]:
+    the files as they stand and, only where one that stood before is reported, as it was, put back for the read."""
+    first, moved = {}, object()  # the file where it stands now -> its text before the batch, None where it is new
+    for entry in _JOURNAL:
+        if entry[0] == "file":
+            if first.get(entry[1], moved) is moved:
+                first[entry[1]] = entry[2]
+        else:
+            first[entry[2]] = first.pop(entry[1], moved)
+    first = {path: path.read_text(encoding="utf-8") if old is moved else old for path, old in first.items() if path != cfg.ranks and path.is_file()}
+    after = lint_files(cfg, list(first))
+    if after is None:
+        return []
+    was = {path: Counter() for path in first}
+    if again := [path for path, old in first.items() if old is not None and after[path][0]]:
+        news = {path: path.read_text(encoding="utf-8") for path in again}
+        try:
+            for path in again:
+                write_whole(path, first[path])
+            was.update({path: codes for path, (codes, _) in (lint_files(cfg, again) or {}).items()})
+        finally:
+            for path, text in news.items():
+                write_whole(path, text)
+    found = []
+    for path in first:
+        if failed := sorted(k for k, n in after[path][0].items() if n > was[path][k]):
+            rows = list(dict.fromkeys(wrote.get(path, ())))
+            found.append((rows, f"markdownlint reports NEW violations in {rel(cfg, path)}"
+                          + (f", which rows {', '.join(map(str, rows))} wrote" if len(rows) > 1 else "") + f":\n{after[path][1]}"
+                          + "".join(f"\n{MDLINT_FIXES[k]}" for k in failed if k in MDLINT_FIXES)))
+    return found
+
+
+def run_batch(cfg, a, rows, today, as_json, quiet):
+    """`flow batch FILE`: each row one transition, in the file's order, a later row reading what an earlier one wrote; written
+    whole or not at all, every refused row named, markdownlint and the index once."""
+    out = {"ok": True, "command": "batch", "rows": [], "refused": [], "created": [], "changed": [], "index": None, "problems": []}
+    if ahead := kit_ahead(cfg):  # once for the run, not once a row
+        raise Refused(ahead)
+    given, names, wrote, failed = {}, {}, {}, set()
+    recs = load_all(cfg)
+    _JOURNAL.clear()
+    _BATCH[0] = {"texts": {}, "mark": 0, "recs": recs, "documents": None, "touched": set()}
+    done = False
+    found = {p: (p.read_bytes(), p.stat().st_mode) for p in (*cfg.research.rglob("*"), cfg.ranks, cfg.index) if p.is_file()}
+    stood = {d for d in cfg.research.rglob("*") if d.is_dir()}
+    with batch_signals() as hush:
+        try:
+            for n, row, why in rows:
+                _BATCH[0]["mark"] = len(_JOURNAL)
+                do = row["do"] if row else None
+                name = None
+                try:
+                    if row:
+                        name = batch_name(row, given)
+                        if name:
+                            given[name] = n
+                    if why:
+                        raise Refused(why)
+                    ids = tuple(k for k in BATCH_IDS if (do, k) not in (("crosscheck", "by"), ("tag", "changes")))
+                    args = batch_args(build_parser(), row, n, BATCHED, batch_bulk(do), ("body", "resolution"), ids, names, failed)
+                    if wrong := misshaped(args):
+                        raise Refused(wrong[1])
+                    args.json, args.root, args.today = False, None, None
+                    said, err = io.StringIO(), io.StringIO()
+                    with contextlib.redirect_stdout(said), contextlib.redirect_stderr(err):
+                        _, res = _dispatch(cfg, args, today, False, False)
+                    if not res["ok"]:
+                        raise Refused(res["problems"][-1]["msg"])
+                    if name and not res["created"]:
+                        raise Refused(f'"as" names what a row makes, and {do} makes nothing')
+                    sys.stderr.write(err.getvalue())  # a warning of a row that wrote
+                except Refused as e:
+                    rollback()
+                    _BATCH[0]["recs"] = load_all(cfg)  # a refused transition may have touched the ones in memory
+                    out["refused"].append({"row": n, "do": do, "msg": str(e)})
+                    if name:
+                        failed.add(name)
+                    continue
+                for entry in _JOURNAL[_BATCH[0]["mark"]:]:
+                    if entry[0] == "move":
+                        wrote[entry[2]] = wrote.pop(entry[1], []) + [n]
+                    else:
+                        wrote.setdefault(entry[1], []).append(n)
+                if name:
+                    names[name] = res["created"][0]
+                out["rows"].append({"row": n, "do": do, "created": res["created"], "changed": res["changed"],
+                                    "lines": [ln for ln in said.getvalue().splitlines() if not ln.startswith("index refreshed: ")]})
+            # the linter reads what the other rows wrote even where one is refused, so that one run names everything
+            out["refused"] += [{"row": at[-1] if at else None, "do": None, "msg": msg} for at, msg in batch_lint(cfg, wrote)]
+            out["refused"].sort(key=lambda r: r["row"] or 0)
+            if not out["refused"]:
+                _JOURNAL.append(("file", cfg.index, cfg.index.read_text(encoding="utf-8") if cfg.index.is_file() else None))
+                out["index"] = refresh_index(cfg, load_all(cfg))
+                done = True
+        finally:  # an interrupt, or an error that is no refusal, leaves the tree as a refused row does
+            hush()
+            try:
+                if not done:
+                    _BATCH[0]["mark"] = 0
+                    rollback()
+                    for p in _BATCH[0]["touched"] & found.keys():  # the undo writes text: each file's own bytes and mode go back
+                        p.write_bytes(found[p][0])
+                        p.chmod(found[p][1])
+                    for d in sorted((d for d in cfg.research.rglob("*") if d.is_dir() and d not in stood), reverse=True):
+                        if not any(d.iterdir()):
+                            d.rmdir()  # made for a file that is now gone
+            finally:
+                _JOURNAL.clear()
+                _BATCH[0] = None
+    if out["refused"]:
+        out.update(ok=False, rows=[], problems=[{"code": "REFUSED", "id": None, "path": None, "msg": f"row {r['row']}: {r['msg']}"}
+                                                for r in out["refused"]])
+    else:
+        out["created"] = [i for r in out["rows"] for i in r["created"]]
+        out["changed"] = [i for i in dict.fromkeys(i for r in out["rows"] for i in r["changed"]) if i not in out["created"]]
+    if as_json and not quiet:
+        print(json.dumps(out, ensure_ascii=False, indent=1))
+    elif not quiet:
+        for r in out["rows"]:
+            for ln in r["lines"]:
+                print(f"row {r['row']}: {ln}")
+        for r in out["refused"]:
+            print(f"row {r['row']}{', ' + r['do'] if r['do'] else ''}: {r['msg']}", file=sys.stderr)
+        bad = len({r["row"] for r in out["refused"]})
+        print(f"flow batch {a.file}: " + (f"{bad} of {len(rows)} row(s) refused, nothing written" if out["refused"] else
+              f"{len(rows)} row(s) written; {len(out['created'])} record(s) created, {len(out['changed'])} changed"
+              + (f"; index refreshed: {out['index']}" if out["index"] else "")))
+    return (1 if out["refused"] else 0), out
+
+
+def misshaped(a):
+    """What the parser cannot say of `set`, `evidence` and `split`, whose arguments go in alternatives: (the parser, why), or
+    None where the command has what it takes."""
     if a.cmd == "set":  # ID FIELD VALUE, or --from FILE: one of the two
         if a.from_file is not None and (a.id or a.field or a.value is not None or a.note is not None or a.to_summary):
-            a.set_parser.error("set takes ID FIELD VALUE (with --note, --to-summary) or --from FILE, whose rows carry their own, not both")
+            return a.set_parser, "set takes ID FIELD VALUE (with --note, --to-summary) or --from FILE, whose rows carry their own, not both"
         if a.from_file is None and (a.id is None or a.field is None or a.value is None):
-            a.set_parser.error("set takes ID FIELD VALUE, or --from FILE for many")
+            return a.set_parser, "set takes ID FIELD VALUE, or --from FILE for many"
     if a.cmd == "evidence":  # a FINDING's items, --replace or --retire, or one of the forms for many, alone
         many = sum(v is not None for v in (a.from_file, a.replace_from, a.retire_from, a.move, a.move_from))
         if many and (many > 1 or a.finding or a.evidence or a.replace is not None or a.retire is not None or a.reason is not None):
-            a.evidence_parser.error("evidence takes FINDING ITEM…, --replace, --retire, or one of --from, --replace-from, --retire-from, --move and "
-                                    "--move-from alone, not together")
+            return a.evidence_parser, ("evidence takes FINDING ITEM…, --replace, --retire, or one of --from, --replace-from, --retire-from, --move and "
+                                       "--move-from alone, not together")
         if not many and a.finding is None:
-            a.evidence_parser.error("evidence takes FINDING ITEM…, or for many --from FILE, --replace-from FILE, --retire-from FILE, --move OLD NEW "
-                                    "or --move-from FILE")
+            return a.evidence_parser, ("evidence takes FINDING ITEM…, or for many --from FILE, --replace-from FILE, --retire-from FILE, --move OLD NEW "
+                                       "or --move-from FILE")
     if a.cmd == "split" and (a.plan is None) == (a.from_file is None):  # the plan written, or the plan applied: one of the two
-        a.split_parser.error("split takes ID --plan FILE, which writes the plan, or ID --from FILE, which applies it, one of the two")
+        return a.split_parser, "split takes ID --plan FILE, which writes the plan, or ID --from FILE, which applies it, one of the two"
+    return None
+
+
+def dispatch(cfg, argv, today=None, as_json=False, quiet=False):
+    a = build_parser().parse_args(argv)
+    if a.cmd == "batch":
+        today, as_json = today or a.today or dt.date.today().isoformat(), as_json or a.json
+        try:
+            rows = batch_rows(read_rows(a.file))  # read before the lock: a slow pipe holds up no other writer
+            if not rows:
+                raise Refused(f"{'the standard input' if a.file == '-' else a.file} holds no row: nothing was written")
+            with project_lock(cfg, cfg.research, "flow"):
+                return run_batch(cfg, a, rows, today, as_json, quiet)
+        except Refused as e:
+            if not quiet:
+                refused("batch", str(e), as_json)
+            return 1, {"ok": False, "command": "batch", "problems": [{"code": "REFUSED", "id": None, "path": None, "msg": str(e)}]}
+    if wrong := misshaped(a):
+        wrong[0].error(wrong[1])
     writes = (a.cmd in TRANSITIONS and not (a.cmd == "split" and a.plan is not None)) or a.cmd == "log" or (a.cmd == "index" and not a.print_ and not a.check) or (a.cmd == "reflow" and a.write)
     with project_lock(cfg, cfg.research, "flow") if writes else contextlib.nullcontext():
         return _dispatch(cfg, a, today, as_json, quiet)
@@ -8734,7 +9089,7 @@ def _dispatch(cfg, a, today, as_json, quiet):
             if not quiet and not as_json:
                 print(f"flow: warning — {ahead}", file=sys.stderr)
         broken = []
-        recs = load_all(cfg, broken) if a.cmd == "check" else {} if a.cmd in ("log", "reflow", "doctor") else load_all(cfg)
+        recs = load_all(cfg, broken) if a.cmd == "check" else {} if a.cmd in ("log", "reflow", "doctor") else _BATCH[0]["recs"] if _BATCH[0] else load_all(cfg)
         if a.cmd == "set" and a.from_file is not None:
             out.update(written=0, unchanged=0, refused=[], half=[])  # on every path, a refusal of the whole file's too
             _CLEARED.clear()
@@ -8827,7 +9182,8 @@ def _dispatch(cfg, a, today, as_json, quiet):
                 raise Refused(f"{a.cmd} takes --reason in words: an empty one says nothing")
             if getattr(a, "reason", None) is not None and a.reason.strip() == REASON_PLACEHOLDER:  # the word the printed forms carry
                 raise NotRun(f"{a.cmd} was given --reason \"{REASON_PLACEHOLDER}\", the placeholder the printed command carries: write the reason in words")
-            _JOURNAL.clear()
+            if not _BATCH[0]:
+                _JOURNAL.clear()
             _RERANKED.clear()
             _SET_RANKS.clear()
             _RETURNED.clear()
@@ -8844,25 +9200,27 @@ def _dispatch(cfg, a, today, as_json, quiet):
             except BaseException:
                 rollback()  # a transition happens whole or not at all
                 raise
-            _JOURNAL.clear()
+            if not _BATCH[0]:
+                _JOURNAL.clear()
             out["created"] = [r.id for r in created]
             out["changed"] = [r.id for r in changed]
             out["records"] = [summary_of(cfg, r, recs, today) for r in created + changed]
             try:
                 stated = {}
-                for d in read_documents(cfg, None) if cfg.doc_globs else []:
+                for d in batch_documents(cfg) if cfg.doc_globs else []:
                     for p in d["parts"]:
                         stated.setdefault(p["id"], []).append(p)
             except Refused:
                 stated = {}  # a document that cannot be read is the check's to say; the notice refuses nothing
             out["notices"] = [] if a.cmd == "split" else notices(recs, before, created, changed, stated)  # every referrer of a split card is a row of its plan
             said = {n["id"]: n for n in out["notices"]}
-            recs = load_all(cfg)  # the records as the transition wrote them, so a record it minted has its title for the lines below
+            recs = reread(cfg, recs) if _BATCH[0] else load_all(cfg)  # the records as the transition wrote them, so a record it minted has its title for the lines below
             if a.cmd == "rank":  # a ranking writes no record, and the cards it placed or cleared are what the command answers
                 out["records"] += [summary_of(cfg, recs[i], recs, today) for i in dict.fromkeys(i for _, i, _ in _SET_RANKS)
                                    if i in recs and i not in out["changed"]]
-            cfg.index.parent.mkdir(parents=True, exist_ok=True)
-            write_whole(cfg.index, render_index(cfg, recs))  # before the first line is printed: an output closed early leaves no stale index
+            if not _BATCH[0]:
+                cfg.index.parent.mkdir(parents=True, exist_ok=True)
+                write_whole(cfg.index, render_index(cfg, recs))  # before the first line is printed: an output closed early leaves no stale index
             for r in created:
                 emit(f"created {r.id} — {r['title']}  ({rel(cfg, r.path)})")
             if a.cmd == "task":  # a task minted from a ranked question takes its place on the list

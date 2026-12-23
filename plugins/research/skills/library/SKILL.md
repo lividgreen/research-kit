@@ -54,12 +54,13 @@ Where a key is cited is computed from the files the project binds and never stor
 | `library fetch KEY` | online: a copy by the card's identifiers — arXiv's TeX source, else its PDF, else the card's address — or from `--url`; `--pdf` takes the PDF, `--replace` a new copy over a recorded one |
 | `library keep KEY FILE` | a file obtained by hand taken in as the card's copy — into the tracked kept directory with `--redistributable`, the word that the project may redistribute it, or into the store with `--from URL` recording where it can be fetched again; with neither it refuses where a kept directory is bound, and where none is bound the copy goes to the store and the check counts it as needing a backup; `--on DATE` when it was obtained, `--version`, `--move`, `--replace` |
 | `library restore [KEY…]` | online: every recorded copy the store has lost, fetched from its recorded address and checked against its hash |
-| `library page REF [N]` | the units of a kept copy, a PDF's pages or a TeX source's sections, each with its label; with `N`, the text of one |
+| `library batch FILE` | many writes in one run, all or none, copies included: FILE, or `-`, holds one JSON object a line, `{"do": "extract", "ref": "KEY", "id": "ID", "at": "p. 4", "quote": "…"}`, its keys the command's arguments, a flag's without its dashes, `notes` the text itself; `"as": "w"` names the card a `register` makes and `"@w"` stands for its key in a later row; every refused row is printed and nothing is then written |
+| `library page REF [N…]` | the units of a kept copy, a PDF's pages or a TeX source's sections, each with its label; with `N`, or a range `N-M`, the text of each |
 | `library find --text WORDS…` | the kept text searched: one line per page holding every word — the key, the unit, its label, a snippet |
 | `library watch [NAME…]` | online: every watch, or the named ones, looks once and proposes what is new |
 | `library watch --add NAME --citing KEY` | a watch on the works citing a card; `--related KEY` on the works OpenAlex relates to it, `--arxiv QUERY` and `--github QUERY` on a saved query; `--since DATE`, `--why "…"`; `--drop NAME`, `--list` |
 | `library candidates` | the works the watches surfaced and nobody has registered; `--excluded` the ones set aside; `--exclude ID… --reason "…"` sets some aside |
-| `library show REF` | the card whole, its links resolved, its citing sites counted |
+| `library show REF…` | each card whole, its links resolved, its citing sites counted |
 | `library find WORDS… --tag T --grade G --kind K --id V` | ranked full-text search, one line per hit: the key, the label, the grade, the fields that matched; `--limit N` and `--from N` page it, `--state excluded` or `--state any` reaches the cards set aside |
 | `library related REF` | other cards by an explicit link, known-through, tags in common and files citing both, each with its reasons |
 | `library cited REF` | every site citing the key, as file and line, the reference entries tied to it among them |
@@ -72,6 +73,7 @@ Where a key is cited is computed from the files the project binds and never stor
 | `library pages` | the page manifest the `dashboard` skill renders |
 
 A card is named by its key or by any of its identifiers wherever a command takes `REF`.
+A source taken in at one sitting, its card, its copy where the file is in hand, how far it was read and its extracts, is one `library batch`, and so are several.
 Under `--json` a card carries `lines` beside its fields: `{"label", "text"}` pairs, only the ones that hold something, `by` (the authors by surname and the year) and `read` (what was read of the work, as `library read --what` wrote it), which a dashboard prints on a card without reading the file.
 The global flags are `--json` (any command emits one JSON object), `--root DIR` (the project, found upward otherwise) and `--today DATE`; `library --help` lists every command and `library <command> --help` its flags, neither needing a bindings file.
 `find` prints first which rankers ran; it is stemmed and folds diacritics where the SQLite in use has full-text search, and matches whole words where it does not.

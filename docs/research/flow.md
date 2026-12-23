@@ -77,6 +77,7 @@ A reference says nothing of order: cards may be minted ahead, and where they hav
 | --- | --- |
 | an idea, a question, a task, a finding, a goal or a direction minted, the title its positional, each with `--summary S`, `--ref ID`, `--tag T`, `--source S` and `--body FILE` (required for an idea, a question and a task), and a card (an idea, a question, a task) with `--value V` and `--for OWNER` into that owner's deck, a finding with `--value V` too and, on a person's direction, `--exception NOTE` | `flow idea "…" --summary "…" --body FILE --value high --for agent`; `flow question "…" --summary "…" --body FILE --ref idea-0001 --serves goal-0001 --size medium --value medium`; `flow task "…" --summary "…" --body FILE --ref question-0001 --tag research --value low --due YYYY-MM-DD --after "…"`; `flow finding "…" --summary "…" --evidence formal:Lib/Foo.lean#decl --ref task-0001 --answers question-0001`; `flow finding "…" --summary "…" --compose finding-0001 finding-0002`; `flow finding "…" --summary "…" --evidence stated:papers/alpha.md#FV-1 --exception "…"`; `flow goal "…"`; `flow direction "Name" --body FILE` |
 | a card into a hand, a hand filled by rank, a card back out into its deck, or into another deck | `flow draw task-0001 --owner agent`, `flow draw task-0001 task-0002 --owner agent`, `flow draw --refill --owner agent`, `flow return task-0001 --note "…"`, `flow pass question-0004 --to owner --note "…"`, `--to common` |
+| many of these transitions in one run, all or none, from rows of JSON Lines | `flow batch rows.jsonl`, `flow batch -` |
 | close a task with its resolution | `flow make task-0001 --resolution FILE`, `flow abort task-0001 --reason "…"` |
 | close a question, or open it again | `flow answer question-0001 --by finding-0002`, `flow impossible question-0001 --by finding-0002`, `flow wrong question-0001 --reason "…"`, `flow reopen question-0001 --reason "…"` |
 | a card split into parts, every link that names it decided | `flow split question-0001 --plan plan.jsonl`, `flow split question-0001 --from plan.jsonl` |
@@ -302,6 +303,32 @@ The setup runs it for a form that is in neither `forms` nor `offered`, once the 
 It prints one line, `flow.toml: [evidence] offered now holds FORM, FORM`, then the forms' rows as `flow forms` does; a FORM that is there already is named in that line, and a run where every FORM is there already is refused.
 It is refused, exit 2 and nothing written, for a FORM that is no form the flow knows (the five it ships, those bound under `[evidence.resolvers]`, those of `forms`, named in the refusal), where `offered` is absent (`flow doctor --fix` writes it), where it is commented out (a decline: nothing is recorded), and where the doctor cannot write it, the key over several lines or no list, no `forms` line to write it after, or line ends mixed, each said, with what to add by hand.
 It writes no log entry, as `flow doctor --fix` writes none for `offered`; under `--json` the rows stand as before and `offered_added` lists the forms written.
+
+## Many writes in one run
+
+`flow batch FILE` runs many writes in one process, all or none: FILE, or `-` for the standard input, holds one JSON object a line, `{"do": COMMAND, …}`, its other keys the command's arguments.
+
+```json
+{"do": "task", "as": "t", "title": "Prove the lemma", "summary": "…", "body": "Done when the lemma is proved.", "ref": ["question-0001"]}
+{"do": "block", "id": "question-0001", "on": ["@t"], "reason": "the proof comes first"}
+{"do": "draw", "ids": ["@t"], "owner": "agent"}
+```
+
+A row is read by its command's own parser and run by its own code, so it is refused for what the command alone is refused for, a key the command has no argument for, a key given twice and a list where an argument takes one value besides.
+`do` names a transition; `flow split`, the log, a read, a command's own `--from` and the other forms of `flow evidence` for many are no rows.
+A key is the argument's name in `flow COMMAND --help`, a flag's without its dashes; the changes of `ref`, `serves` and `tag` are `changes`, the cards of `draw` and `checked` are `ids`, the items of `evidence` are `evidence`.
+A list gives a repeatable argument several times, and `true` a flag that takes no value; `body` and `resolution` hold the text itself and no file's path.
+`"as": "NAME"` names what the row makes, `NAME` of lowercase letters, digits, hyphens and underscores, and `"@NAME"` stands for its id in a later row, `"+@NAME"` and `"-@NAME"` in the `changes` of `ref` and `serves`.
+It is read where an argument takes a record's id: a title, a summary, a body or a note that begins with `@` stays as written.
+A name is given once, and only by a row that makes a record.
+The rows run in their order, each reading what the ones above wrote.
+One refused row refuses the run: nothing is written and no id is taken, every row is tried, each refused one is printed with its line's number and its reason, and one that needs what a refused row was to make is said as not tried.
+markdownlint runs once over the files written, and the index is rebuilt once, after the last row, so a violation is reported then, with the rows that wrote the file, beside any row already refused, and refuses the run too.
+A run stopped by Ctrl-C or by SIGTERM, which an agent's tool sends at a time limit, is undone as a refused one is; a process killed outright (SIGKILL) may leave part of it written.
+Each written row's own lines are printed after its number, the notices among them, then one closing line.
+The run holds the lock the single writes hold, so a second writer waits for it.
+`--json` carries `rows` (each `{"row", "do", "created", "changed", "lines"}`), `refused` (each `{"row", "do", "msg"}`), `created`, `changed` (the records that stood before and were changed) and `index`, and the exit is 1 where anything was refused.
+A project that a newer release was brought to refuses the run once, as it refuses a single write.
 
 ## A card's body
 

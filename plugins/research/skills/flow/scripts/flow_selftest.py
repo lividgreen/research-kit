@@ -7136,7 +7136,256 @@ def section_32():
                and "[1 dated note(s), 2026-09-01 to 2026-09-01, not shown: flow show " + shape + " --all]" in out)
 
 
-SECTIONS = [section_01, section_02, section_03, section_04, section_05, section_06, section_07, section_08, section_09, section_10, section_11, section_12, section_13, section_14, section_15, section_16, section_17, section_18, section_19, section_20, section_21, section_22, section_23, section_24, section_25, section_26, section_27, section_28, section_29, section_30, section_31, section_32, lambda: staged_selftest(expect)]
+def section_33():
+    # `flow batch FILE`: many transitions in one run, all or none, the linter and the index once
+    with tempfile.TemporaryDirectory() as tmp:
+        root, twin = Path(tmp) / "batch", Path(tmp) / "singly"
+        for r in (root, twin):
+            r.mkdir()
+            do_init(r, build_parser().parse_args(["init"]))
+        cfg, one = Config(root), Config(twin)
+        rows = Path(tmp) / "rows.jsonl"
+        tree = lambda r=root: {x.relative_to(r).as_posix(): x.read_bytes() for x in sorted(r.rglob("*")) if x.is_file()}
+
+        def batch(lines, argv=("batch",), **kw):
+            rows.write_text("".join(x + "\n" if isinstance(x, str) else json.dumps(x) + "\n" for x in lines), encoding="utf-8")
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                rc, p = dispatch(cfg, [*argv, str(rows)], today=today, as_json=kw.get("as_json", False), quiet=False)
+            return rc, p, out.getvalue() + err.getvalue()
+
+        run = [{"do": "idea", "as": "i", "title": "@dataclass", "summary": "@home", "body": "@words"},
+               {"do": "question", "as": "q", "title": "Is it so", "summary": "A question.", "body": "A proof answers it.", "ref": ["@i"], "size": "small"},
+               {"do": "task", "as": "t", "title": "Prove it", "summary": "A task.", "body": "Done when proved.", "ref": "@q"},
+               {"do": "block", "id": "@q", "on": ["@t"], "reason": "the proof comes first"},
+               {"do": "rank", "id": "@t", "n": 1},
+               {"do": "draw", "ids": ["@t"], "owner": "agent"},
+               {"do": "tag", "id": "@t", "changes": ["+trial", "+batch"]},
+               {"do": "note", "id": "@t", "body": "Begun.\n\nWith a second paragraph, a line\u2028separator in it."},
+               {"do": "make", "task": "@t", "resolution": "Proved."},
+               {"do": "note", "id": "@t", "body": "Noted in the archive."},
+               {"do": "set", "id": "@q", "field": "value", "value": "high"}]
+        counts, real_index = [], render_index
+        globals()["render_index"] = lambda *a, **kw: (counts.append(1), real_index(*a, **kw))[1]
+        try:
+            rc, p, said = batch(run)
+        finally:
+            globals()["render_index"] = real_index
+        expect("flow batch: a run that mints, links, blocks, ranks, draws, tags, notes, makes, notes the archived card and sets is written, the index rendered once",
+               rc == 0 and len(counts) == 1 and p["created"] == ["idea-0001", "question-0001", "task-0001"] and p["changed"] == []
+               and [r["row"] for r in p["rows"]] == list(range(1, 12)) and "11 row(s) written; 3 record(s) created" in said and "row 9:   refers to it" in said)
+        expect("text that begins with @ stays as written in a title, a summary and a body",
+               load_all(cfg)["idea-0001"]["title"] == "@dataclass" and load_all(cfg)["idea-0001"]["summary"] == "@home" and load_all(cfg)["idea-0001"].body.strip() == "@words")
+        # the same writes as commands, one by one, on a second tree
+        made = {}
+        text = Path(tmp) / "text.md"
+        for row in run:
+            argv = [row["do"]]
+            for key, v in row.items():
+                if key in ("do", "as"):
+                    continue
+                v = [re.sub(r"^([+-]?)@([a-z]+)$", lambda m: m.group(1) + made[m.group(2)] if m.group(2) in made else m.group(0), str(x))
+                     for x in (v if isinstance(v, list) else [v])]
+                if key in ("title", "id", "task", "field", "ids", "changes", "n") or key == "value" and row["do"] == "set":
+                    argv += v
+                elif key in ("body", "resolution"):
+                    text.write_text(row[key], encoding="utf-8")
+                    argv += [f"--{key}", str(text)]
+                else:
+                    argv += [x for i in v for x in (f"--{key}", i)]
+            res = dispatch(one, argv, today=today, as_json=True, quiet=True)[1]
+            if row.get("as"):
+                made[row["as"]] = res["created"][0]
+        expect("the tree a batch writes is byte for byte the tree its rows write as commands", tree() == tree(twin))
+
+        before = tree()
+        refusals = [{"do": "finding", "as": "f", "title": "No evidence", "summary": "It has none.", "body": "Words."},
+                    {"do": "note", "id": "@f", "body": "x"},
+                    {"do": "note", "id": "idea-0001", "body": "a good row"},
+                    {"do": "nott", "id": "idea-0001"},
+                    {"do": "note", "ident": "idea-0001", "body": "x"},
+                    {"do": "note", "id": "@nobody", "body": "x"},
+                    {"do": "make", "task": "task-0001"},
+                    {"do": "remove", "id": "task-0099", "reason": "none"},
+                    {"do": "task", "title": "x" * 200, "summary": "s", "body": "b"}]
+        rc, p, said = batch(refusals)
+        why = {r["row"]: r["msg"] for r in p["refused"]}
+        expect("planted: nine rows of which eight are refused, each for its own reason, leave the tree as it was",
+               rc == 1 and tree() == before and sorted(why) == [1, 2, 4, 5, 6, 7, 8, 9] and "--evidence" in why[1] and why[2].startswith("not tried: @f")
+               and "no command a batch runs" in why[4] and '"ident"' in why[5] and "no row above made" in why[6] and "--resolution" in why[7]
+               and "does not exist" in why[8] and "over the limit" in why[9] and "8 of 9 row(s) refused, nothing written" in said
+               and p["rows"] == [] and p["created"] == [] and p["problems"][0]["msg"].startswith("row 1: "))
+        shapes = [({"do": "note", "id": "idea-0001", "body": None}, '"body" is a string'),
+                  ({"do": "note", "id": "idea-0001", "body": {"a": 1}}, '"body" is a string'),
+                  ('{"do": "note", "id": "idea-0001", "body": "a", "body": "b"}', 'gives "body" twice'),
+                  ('{"do": "note", ', "not valid JSON"),
+                  ('["note"]', 'whose "do" names the command'),
+                  ({"do": "note", "id": ["idea-0001", "question-0001"], "body": "x"}, "takes one value, not a list"),
+                  ({"do": "set", "id": "question-0001", "value": "low"}, 'needs "field" where "value" is given'),
+                  ({"do": "set", "id": "question-0001", "from": "rows.jsonl"}, 'no "from" here'),
+                  ({"do": "set", "id": "question-0001", "field": "value"}, "ID FIELD VALUE"),
+                  ({"do": "evidence", "move": ["formal:A", "formal:B"]}, 'no "move" here'),
+                  ({"do": "evidence", "replace-from": "rows.jsonl"}, 'no "replace-from" here'),
+                  ({"do": "evidence"}, "FINDING ITEM"),
+                  ({"do": "split", "id": "question-0001"}, "no command a batch runs"),
+                  ({"do": "show", "ids": ["question-0001"]}, "no command a batch runs"),
+                  ({"do": "batch", "file": "rows.jsonl"}, "no command a batch runs"),
+                  ({"do": "draw", "ids": ["idea-0001"], "refill": False}, "is a flag"),
+                  ({"do": "note", "id": "idea-0001", "body": "x", "as": "n"}, "makes nothing"),
+                  ({"do": "idea", "as": "F 1", "title": "T", "summary": "s", "body": "b"}, '"as" is a name'),
+                  ({"do": "idea", "as": "twice", "title": "T", "summary": "s", "body": "b"}, None),
+                  ({"do": "idea", "as": "twice", "title": "U", "summary": "s", "body": "b"}, "is the name row 19 gave already"),
+                  ({"do": "ref", "id": "question-0001", "changes": ["+@later"]}, "no row above made"),
+                  ({"do": "idea", "as": "later", "title": "V", "summary": "s", "body": "b"}, None)]
+        rc, p, _ = batch([x for x, _ in shapes])
+        why = {r["row"]: r["msg"] for r in p["refused"]}
+        missed = [(n, w) for n, (_, w) in enumerate(shapes, 1) if (w is None) != (n not in why) or w is not None and w not in why.get(n, "")]
+        expect(f"planted: a row of a wrong shape is refused for it{f', not {missed}' if missed else ''}", rc == 1 and not missed and tree() == before)
+        nothing = []
+        for lines, word in (([], "holds no row"), (["", "   "], "holds no row")):
+            rc, p, said = batch(lines)
+            nothing.append(rc == 1 and word in said)
+        rows.unlink()
+        rc, p = dispatch(cfg, ["batch", str(rows)], today=today, as_json=True, quiet=True)
+        expect("planted: a batch whose file is empty, holds blank lines alone or does not exist is refused, nothing written",
+               all(nothing) and rc == 1 and "rows file not found" in p["problems"][0]["msg"] and tree() == before)
+        real_stdin, sys.stdin = sys.stdin, io.StringIO('{"do": "tag", "id": "idea-0001", "changes": "+piped"}\n')
+        try:
+            rc, p = dispatch(cfg, ["batch", "-"], today=today, as_json=True, quiet=True)
+        finally:
+            sys.stdin = real_stdin
+        expect("`flow batch -` reads its rows from the standard input, a string where an argument takes several", rc == 0 and p["changed"] == ["idea-0001"])
+
+        # an error that is no refusal inside a row, with a record moved to the archive above it
+        before = tree()
+        real_tag = TRANSITIONS["tag"]
+
+        def broken(*a):
+            raise KeyboardInterrupt
+        TRANSITIONS["tag"] = broken
+        try:
+            batch([{"do": "task", "as": "t", "title": "Another", "summary": "s", "body": "b"}, {"do": "make", "task": "@t", "resolution": "Done."},
+                   {"do": "rank", "id": "idea-0001", "n": 1}, {"do": "tag", "id": "@t", "changes": "+x"}])
+            raised = False
+        except KeyboardInterrupt:
+            raised = True
+        finally:
+            TRANSITIONS["tag"] = real_tag
+        expect("planted: an interrupt inside a row leaves the tree as it was, and no batch open behind it", raised and tree() == before and _BATCH[0] is None and not _JOURNAL)
+
+        # SIGTERM, what an agent's tool sends at a time limit, and a second signal while the undo runs
+        handlers = [signal.getsignal(n) for n in (signal.SIGINT, signal.SIGTERM)]
+        real_tag, real_rollback = TRANSITIONS["tag"], rollback
+
+        def killed(*a):
+            signal.raise_signal(signal.SIGTERM)
+            return real_tag(*a)
+
+        def again():
+            signal.raise_signal(signal.SIGTERM)
+            signal.raise_signal(signal.SIGINT)
+            real_rollback()
+        TRANSITIONS["tag"], globals()["rollback"] = killed, again
+        try:
+            batch([{"do": "idea", "title": "Before the kill", "summary": "s", "body": "b"}, {"do": "tag", "id": "idea-0001", "changes": "+x"}])
+            raised = False
+        except KeyboardInterrupt:
+            raised = True
+        finally:
+            TRANSITIONS["tag"], globals()["rollback"] = real_tag, real_rollback
+        expect("planted: SIGTERM inside a row, and more signals during the undo, leave the tree as it was and the handlers as they stood",
+               raised and tree() == before and [signal.getsignal(n) for n in (signal.SIGINT, signal.SIGTERM)] == handlers)
+
+        # a refused run gives each file its own bytes and mode back, and removes a directory it made
+        noted = next(cfg.research.rglob("idea-0001*.md"))
+        held_text = noted.read_bytes()
+        noted.write_bytes(held_text.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
+        noted.chmod(0o600)
+        shutil.rmtree(cfg.research / "goals")
+        as_stood = tree(), noted.stat().st_mode
+        rc, p, _ = batch([{"do": "note", "id": "idea-0001", "body": "x"}, {"do": "goal", "title": "G", "body": "b"}, {"do": "note", "id": "idea-0099", "body": "x"}])
+        expect("planted: a refused run leaves a record's line ends and mode as they were, and no directory it made",
+               rc == 1 and [r["row"] for r in p["refused"]] == [3] and (tree(), noted.stat().st_mode) == as_stood and not (cfg.research / "goals").exists())
+        noted.chmod(0o644)
+        noted.write_bytes(held_text)
+
+        real_lint, before = batch_lint, tree()
+        globals()["batch_lint"] = lambda c, wrote: [([rows_[0]], "the linter's own refusal") for rows_ in list(wrote.values())[:1]]
+        try:
+            rc, p, _ = batch([{"do": "note", "id": "idea-0001", "body": "a"}, {"do": "note", "id": "idea-0099", "body": "x"}])
+        finally:
+            globals()["batch_lint"] = real_lint
+        expect("planted: what the linter reports of the other rows is named in the same run as a refused row",
+               rc == 1 and [r["row"] for r in p["refused"]] == [1, 2] and tree() == before)
+        rc, p, _ = batch([{"do": "note", "id": "idea-0001", "body": "a\ud800"}, {"do": "note", "id": "idea-0001", "body": "a\0"}])
+        expect("planted: a NUL and half a surrogate pair refuse their rows", [("surrogate" in r["msg"]) for r in p["refused"]] == [True, True] and tree() == before)
+        rc, p, _ = batch([{"do": "tag", "id": "idea-0001", "changes": "+@home"}])
+        expect("planted: a tag's changes take no `@NAME`: the row is the command's to judge", "no row above made" not in str(p["refused"]))
+        rc, p, _ = batch([{"do": "finding", "as": "f", "title": "Read by another", "summary": "s", "evidence": "reference:https://example.org/x"},
+                          {"do": "crosscheck", "finding": "@f", "by": "@f", "body": "Opened the page."}])
+        expect("a crosscheck's `by` is a reader, kept as written", rc == 0 and "@f" in str(load_all(cfg)[p["created"][0]].fm))
+
+        # the lock: held over every row, and waited for
+        if os.name != "nt":
+            import fcntl
+            held, real_note = [], TRANSITIONS["note"]
+
+            def watching(*a):
+                fd = os.open(cfg.research, os.O_RDONLY)
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    held.append(False)
+                except BlockingIOError:
+                    held.append(True)
+                finally:
+                    os.close(fd)
+                return real_note(*a)
+            TRANSITIONS["note"] = watching
+            try:
+                batch([{"do": "note", "id": "idea-0001", "body": "a"}, {"do": "note", "id": "question-0001", "body": "b"}])
+            finally:
+                TRANSITIONS["note"] = real_note
+            rows.write_text('{"do": "note", "id": "idea-0001", "body": "after the wait"}\n', encoding="utf-8")
+            with project_lock(cfg, cfg.research, "flow"):
+                waiting = subprocess.Popen([sys.executable, __file__, "--root", str(root), "batch", str(rows)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                line = waiting.stderr.readline()
+                unwritten = "after the wait" not in load_all(cfg)["idea-0001"].body
+            waiting.communicate(timeout=60)
+            expect("a batch holds the writers' lock over every row, and waits for a writer that holds it",
+                   held == [True, True] and "waiting for it to finish" in line and unwritten and waiting.returncode == 0
+                   and "after the wait" in load_all(cfg)["idea-0001"].body)
+
+        if shutil.which("markdownlint"):
+            _MDLINT_STANDIN[0] = False  # the cases that test linting run the real linter
+            try:
+                before = tree()
+                rc, p, said = batch([{"do": "note", "id": "idea-0001", "body": "fine"}, {"do": "note", "id": "idea-0001", "body": "see <b>this</b>"}])
+                expect("planted: a violation in a file two rows wrote is reported once, with both rows, the run refused and the tree as it was",
+                       rc == 1 and tree() == before and len(p["refused"]) == 1 and "which rows 1, 2 wrote" in p["refused"][0]["msg"] and "MD033" in p["refused"][0]["msg"])
+                rc, p, said = batch([{"do": "task", "as": "t", "title": "Lint it", "summary": "s", "body": "b"}, {"do": "make", "task": "@t", "resolution": "Done."},
+                                     {"do": "note", "id": "@t", "body": "see <b>this</b>"}])
+                archived = next(r.id for r in load_all(cfg).values() if r.type == "task")
+                rc2, p2, _ = batch([{"do": "note", "id": archived, "body": "see <b>this</b>"}])
+                expect("planted: a violation a later row writes into a record moved to the archive is reported, a record of the run and one that stood before",
+                       rc == 1 and "which rows 1, 2, 3 wrote" in p["refused"][0]["msg"] and rc2 == 1 and "MD033" in p2["refused"][0]["msg"] and tree() == before)
+            finally:
+                _MDLINT_STANDIN[0] = True
+        elif os.environ.get("CI"):
+            expect("markdownlint is on PATH in CI, where the batch's lint is tested", False)
+        else:
+            print("  --  the batch's lint not tested: no markdownlint on PATH")
+
+        before = tree()
+        toml = root / "flow.toml"
+        toml.write_text(re.sub(r'(?m)^release = .*$', 'release = "v999.0.0"', toml.read_text(encoding="utf-8")), encoding="utf-8")
+        cfg, before = Config(root), tree()
+        rc, p, said = batch([{"do": "note", "id": "idea-0001", "body": "a"}, {"do": "note", "id": "idea-0001", "body": "b"}])
+        if kit_ahead(cfg):  # a script that knows no version of its own cannot tell
+            expect("planted: a batch on a project a newer release was brought to is refused once, nothing written",
+                   rc == 1 and said.count("the project was brought to") == 1 and tree() == before)
+
+
+SECTIONS = [section_01, section_02, section_03, section_04, section_05, section_06, section_07, section_08, section_09, section_10, section_11, section_12, section_13, section_14, section_15, section_16, section_17, section_18, section_19, section_20, section_21, section_22, section_23, section_24, section_25, section_26, section_27, section_28, section_29, section_30, section_31, section_32, section_33, lambda: staged_selftest(expect)]
 
 
 # the seconds of the sections that take two or more, as measured on 2026-12-23; they only deal the sections out evenly
