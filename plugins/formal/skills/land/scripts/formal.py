@@ -112,7 +112,7 @@ generate = {generate}
 [documents]
 # The documents whose cited declaration names (backticked) are read at a landing and by
 # `formal cite`, as globs from the project root.
-scan = ["papers/*.md"]
+scan = ["papers/*.md"]     # Markdown, and LaTeX where the glob ends `.tex`
 # What `formal cite` accepts beside the manifests: names of an upstream library shaped like a
 # declaration, the documents' notation shaped like a name, declarations retired on purpose (which
 # must be absent from the manifests), named targets not yet in the tree, and namespaces or module
@@ -1408,13 +1408,14 @@ def do_handback(cfg, base, handoff):
     was_public, touched_endings = b_pub | b_fld, by_ending(touched_names)
     for path in expand_globs(cfg, cfg.scan):
         rel = path.relative_to(cfg.root)
-        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        lines = document_lines(path, lean=True)
+        named_whole = {(n, name) for n, name, _ in tex_names(path.read_text(encoding="utf-8", errors="replace"))} if path.suffix == ".tex" else set()
         for lineno, line in enumerate(lines, 1):
             cited = False
             for m in TOKEN_BT.finditer(line):
                 tok = m.group(1)
                 hits = touched_endings.get(tok, set())
-                read = bool(hits) and reads(tok)
+                read = bool(hits) and (reads(tok) or (lineno, tok) in named_whole)
                 if not hits or not read and not hits & (citable | was_public):  # a private name's last word: no document could cite it
                     continue
                 cited = True
@@ -2021,6 +2022,76 @@ def cite_reader(cfg, names, modules, held):
     return reads
 
 
+def tex_bare(text, verb=False, comments=False):
+    """A LaTeX text without what LaTeX reads as no command, every line kept at its number: comments, the bodies of verbatim, lstlisting,
+    minted and comment environments and of `\\iffalse`, what follows `\\end{document}`, and the code of `\\verb` and `\\lstinline`.
+    `verb` keeps that inline code, `comments` the comments."""
+    def drop(m):
+        for opening, body in (("env", "body"), ("off", "hidden"), ("end", "tail")):
+            if m[opening]:
+                return m[opening] + "\n" * m[body].count("\n")
+        if m["inline"]:
+            return m[0] if verb else m["inline"] + m["mark"]
+        return m[0] if comments or not m[0].startswith("%") else ""
+    return re.sub(r"(?P<env>\\begin\{(?P<name>verbatim\*?|Verbatim|lstlisting|minted|comment)\})(?P<body>[\s\S]*?)(?=\\end\{(?P=name)\}|\Z)"
+                  r"|(?P<off>\\iffalse(?![a-zA-Z]))(?P<hidden>[\s\S]*?)(?=\\fi(?![a-zA-Z])|\Z)"
+                  r"|(?P<end>\\end\{document\})(?P<tail>[\s\S]*)"
+                  r"|(?P<inline>\\(?:verb\*?|lstinline(?:\[[^\]\n]*\])?|mintinline(?:\[[^\]\n]*\])?\{[^{}\n]*\})(?P<mark>[^\sa-zA-Z{*\[]))[^\n]*?(?P=mark)"
+                  r"|\\(?:url|href|path|nolinkurl)\{[^{}\n]*\}|\\[\s\S]|%[^\n]*", drop, text)
+
+
+TEX_LEAN = re.compile(r"\\lean\s*\{([^{}]*)\}")
+TEX_ENV = re.compile(r"\\(begin|end)\{([^}]*)\}")
+TEX_CODE = re.compile(r"\\(?:verb\*?|lstinline(?:\[[^\]]*\])?|mintinline(?:\[[^\]]*\])?\{[^}]*\})([^\s\w{*\[])(.*?)\1|\\(?:texttt|lstinline(?:\[[^\]]*\])?|mintinline(?:\[[^\]]*\])?\{[^}]*\})\{((?:[^{}]|\{[^{}]*\})*)\}")
+
+
+TEX_BREAK = re.compile(r"\\allowbreak(?![a-zA-Z])\s*(?:\{\})?|\\-")  # a place a name may break at, which prints nothing
+
+
+def tex_names(text):
+    """The declarations a LaTeX document names by leanblueprint's `\\lean{A, B}`, each (line, name, how): `ok` where the innermost
+    environment it stands in is marked `\\leanok`, `upstream` where `\\mathlibok`, else `planned`, a statement not formalized yet.  A
+    name holding a `#`, a macro's parameter, is none."""
+    text, out, stack, spans = tex_bare(text), [], [], []
+    for m in TEX_ENV.finditer(text):
+        if m.group(1) == "begin":
+            stack.append((m.group(2), m.end()))
+        else:  # an environment opened and never closed, as in a macro's definition, holds no other open
+            for i in range(len(stack) - 1, -1, -1):
+                if stack[i][0] == m.group(2):
+                    spans.append((stack[i][1], m.start(), m.group(2)))
+                    del stack[i:]
+                    break
+    for m in TEX_LEAN.finditer(text):
+        around = min((x for x in spans if x[0] <= m.start() < x[1] and x[2] != "document"), key=lambda x: x[1] - x[0], default=None)
+        body, at = "", around[0] if around else 0
+        for start, end, name in sorted(spans) if around else ():  # a proof's marks are its own, as are those of a statement inside this one
+            if at <= start and end <= around[1] and (start, end) != around[:2] and (name == "proof" or TEX_LEAN.search(text, start, end)):
+                body, at = body + text[at:start], end
+        body += text[at:around[1]] if around else ""
+        how = "upstream" if "\\mathlibok" in body else "ok" if "\\leanok" in body else "planned"
+        for part in re.finditer(r"[^,\s]+", m.group(1)):
+            if "#" in part.group(0):
+                continue
+            out.append((text.count("\n", 0, m.start(1) + part.start()) + 1, part.group(0).replace("\\_", "_"), how))
+    return out
+
+
+def document_lines(path, lean=False):
+    """A document's lines as the citation readers take them: a Markdown one's as they stand, a LaTeX one's (`.tex`) as `tex_bare`
+    leaves them, with its code (`\\texttt`, `\\verb`, `\\lstinline`, `\\mintinline`) between backticks and no other backtick, a quotation
+    mark there; `lean`, the names of its `\\lean{…}` too."""
+    text = path.read_text(encoding="utf-8", errors="replace")
+    if path.suffix != ".tex":
+        return text.splitlines()
+    code = lambda m: "`" + re.sub(r"\\([_#$%&{}])", r"\1", TEX_BREAK.sub("", m.group(2) if m.group(1) else m.group(3))) + "`"
+    bare = TEX_LEAN.sub(lambda m: "\n" * m.group(0).count("\n"), tex_bare(text, verb=True).replace("`", "'"))
+    lines = [TEX_CODE.sub(code, line) for line in bare.split("\n")]
+    for n, name, _ in tex_names(text) if lean else ():
+        lines[n - 1] += f" `{name}`"
+    return lines
+
+
 def file_reader(cfg, modules):
     """`named(path)`: the modules a cited file, its path without `.lean`, could be: `A/B`, `Root/A/B`, or the module's own path from the
     project root, `ws/Root/A/B`.  The one rule `formal cite` and the handback share."""
@@ -2124,7 +2195,20 @@ def do_cite(cfg, as_json=False):
 
     for f in files:
         rel = f.relative_to(cfg.root).as_posix()
-        for lineno, line in enumerate(f.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+        for lineno, tok, how in tex_names(f.read_text(encoding="utf-8", errors="replace")) if f.suffix == ".tex" else ():
+            where = f"{rel}:{lineno}"
+            if tok in decls or tok in fields:
+                ok["blueprint"] += 1
+                got("blueprint", tok, [tok])
+                visible_hits(tok, {tok} & decls, where)
+            elif tok in allowed:
+                seen[allowed[tok]].add(tok)
+            elif how != "ok":
+                seen["planned" if how == "planned" else "upstream"].add(tok)
+            else:
+                drift.append((where, f"`\\lean{{{tok}}}` is marked \\leanok and no declaration of the manifests has that name "
+                                     "(a statement of Mathlib is marked \\mathlibok, or goes in [documents] upstream)"))
+        for lineno, line in enumerate(document_lines(f), 1):
             where = f"{rel}:{lineno}"
             pool = set()
             for fm in CITE_FILE.finditer(line):
@@ -2225,10 +2309,13 @@ def do_cite(cfg, as_json=False):
     print(f"formal cite: {len(files)} document(s) from {', '.join(cfg.scan)}; manifests: {len(decls)} declarations, {len(fields)} fields, "
           f"{len(modules)} modules, {len(private)} private only, namespaces {len(namespaces)}"
           + (f" (shared with upstream, not checked: {', '.join(sorted(cfg.ambiguous))})" if cfg.ambiguous else ""))
-    kinds = ("module-scoped", "global", "qualified", "decl-scoped", "namespaced", "module-qualified", "field", "module-ref", "file", "docs-link")
+    kinds = ("module-scoped", "global", "qualified", "decl-scoped", "namespaced", "module-qualified", "field", "module-ref", "file", "docs-link") + (("blueprint",) if any(f.suffix == ".tex" for f in files) else ())
     print(f"resolved ({sum(ok.values())}): " + ", ".join(f"{k} {ok[k]}" for k in kinds))
+    planned = seen.pop("planned", set())
     for k, toks in sorted(seen.items()):
         print(f"allowlisted, {k} ({len(toks)}): {', '.join(sorted(toks))}")
+    if planned:
+        print(f"planned, named by \\lean in no environment marked \\leanok ({len(planned)}): {', '.join(sorted(planned))}")
     if named_files:
         print(f"files of the project, not read as names ({len(named_files)}): {', '.join(sorted(named_files))}")
     if drift:
@@ -2236,7 +2323,7 @@ def do_cite(cfg, as_json=False):
         for where, msg in drift:
             print(f"  {where}: {msg}")
     print(f"\nformal cite: {'FAIL' if drift else 'OK'} — {sum(ok.values())} resolved, {sum(len(v) for v in seen.values())} allowlisted, "
-          f"{len(drift)} drift; a name is read as cited whatever the sentence says of it, so a document never names one to say it is absent")
+          f"{len(drift)} drift" + (f", {len(planned)} planned" if planned else "") + "; a name is read as cited whatever the sentence says of it, so a document never names one to say it is absent")
     return 1 if drift else 0
 
 
@@ -2294,7 +2381,16 @@ def do_anchors(cfg):
             return cfg.anchor_keys[k].relative_to(cfg.root).as_posix()
 
         claimed = set()
+        for k in docs:  # a LaTeX document writes no number in its source
+            if cfg.anchor_keys[k].suffix == ".tex":
+                for m in re.finditer(r"\[%s\]\s+(§\d[\d.]*|(?:%s)s?\s+\d[\d.]*|Appendix(?:\s+[A-Z]\b)?)" % (re.escape(k), kind), text):
+                    claimed.add(m.start())
+                    drift.append(f"{at(m.start())}: [{k}] {' '.join(m.group(1).split()).rstrip('.')} — {doc(k)} is LaTeX, whose numbers "
+                                 "are the typesetter's: cite its label, which is not checked")
+        latex = set(claimed)
         for m in section.finditer(text):
+            if m.start() in latex:
+                continue
             claimed.add(m.start())
             for num in re.findall(r"§(\d[\d.]*)", m.group(2)):
                 num = num.rstrip(".")
@@ -2303,6 +2399,8 @@ def do_anchors(cfg):
                 else:
                     drift.append(f"{at(m.start())}: [{m.group(1)}] §{num} — no such numbered heading in {doc(m.group(1))}")
         for m in statement.finditer(text):
+            if m.start() in latex:
+                continue
             claimed.add(m.start())
             k, kd, num = m.group(1), ANCHOR_ABBREV.get(m.group(2), m.group(2)), m.group(3)
             have = docs[k][2].get(num, set())
@@ -2312,6 +2410,8 @@ def do_anchors(cfg):
                 drift.append(f"{at(m.start())}: [{k}] {kd} {num} — " + (f"{doc(k)} numbers it {'/'.join(sorted(have))}" if have
                                                                        else f"no such numbered statement in {doc(k)}"))
         for m in riding.finditer(text):
+            if m.start() in latex:
+                continue
             k, kd = m.group(1), ANCHOR_ABBREV.get(m.group(3), m.group(3))
             for num in filter(None, (m.group(4), m.group(5))):
                 if kd not in docs[k][2].get(num, set()):
@@ -2321,6 +2421,8 @@ def do_anchors(cfg):
                 else:
                     ok["statement"] += 1
         for m in appendix.finditer(text):
+            if m.start() in latex:
+                continue
             claimed.add(m.start())
             apps = docs[m.group(1)][1]
             if (m.group(2) in apps) if m.group(2) else bool(apps):
@@ -3448,6 +3550,37 @@ def kit_pins(root, version, record=None, latest=None, dirty=None, main_tree=None
             "latest": newest, "latest_unread": unread, "commands": steps, "releases": releases}
 
 
+def latex_globs(root):
+    """The globs of the LaTeX documents the tree holds: the folder of each `.tex` file that has a \\documentclass of its own (a
+    `standalone` figure's is none), with its sub-folders where they hold `.tex` files, and `blueprint/src` wherever one stands; [] where
+    there is none.  No tool or hidden directory is read, and no nested repository."""
+    root, held, mains = Path(root), set(), set()
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = sorted(d for d in dirnames if d not in ("node_modules", "venv", "__pycache__", "build", "dist")
+                             and not d.startswith(".") and not (Path(dirpath) / d / ".git").exists())
+        rel = Path(dirpath).relative_to(root)
+        for name in (f for f in filenames if f.endswith(".tex")):
+            held.add(rel)
+            blue = next((i for i in range(len(rel.parts) - 1) if rel.parts[i:i + 2] == ("blueprint", "src")), None)
+            if blue is not None:
+                mains.add(Path(*rel.parts[:blue + 2]))
+                continue
+            try:
+                text = (Path(dirpath) / name).read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            if re.search(r"^[^%\n]*\\documentclass\s*(?:\[[^\]]*\])?\s*\{(?!standalone\})", text, re.M):
+                mains.add(rel)
+    globs = []
+    for d in sorted(mains):
+        if d == Path():  # the root's own files, and each folder below it that is no document's
+            globs.append("*.tex")
+            globs += sorted({f"{x.parts[0]}/**/*.tex" for x in held - {d} if not any(x.is_relative_to(m) for m in mains - {d})})
+        elif not any(m != d and m != Path() and d.is_relative_to(m) for m in mains):
+            globs.append(f"{d.as_posix()}/{'**/' if any(x != d and x.is_relative_to(d) for x in held) else ''}*.tex")
+    return list(dict.fromkeys(globs))
+
+
 def probe(root):
     """What the project and the machine have for the prover side, and what the setup needs that is
     missing.  Writes nothing; the `formal-init` skill reads it."""
@@ -3539,8 +3672,12 @@ def probe(root):
     hook = by_id or by_entry
     proj.append({"item": "formal-check hook", "need": "required", "ok": hook,
                  "detail": "named in .pre-commit-config.yaml" if by_id else "a local hook's entry runs `formal check`" if hook else ("not in .pre-commit-config.yaml" if pc.is_file() else "no .pre-commit-config.yaml") + "; `formal check` runs before a commit"})
-    proj.append({"item": "documents", "need": "present" if (root / "papers").is_dir() else "absent", "ok": True,
-                 "detail": "papers/ exists, the default `[documents] scan`" if (root / "papers").is_dir() else "no papers/ directory; `[documents] scan` names the documents' globs"})
+    detail = "papers/ exists, the default `[documents] scan`" if (root / "papers").is_dir() else "no papers/ directory; `[documents] scan` names the documents' globs"
+    latex = latex_globs(root)
+    if latex:
+        detail += (f"; LaTeX documents at {', '.join(latex)} (a .tex file with \\documentclass, or blueprint/src), one answer for this scan "
+                   "and for flow.toml's `[documents] globs` and library.toml's `[entries] documents`")
+    proj.append({"item": "documents", "need": "present" if latex or (root / "papers").is_dir() else "absent", "ok": True, "detail": detail})
     # the hooks' rev, the marketplace's ref and the installed research-kit plugins, against this plugin's version
     version = skill_version(Path(__file__).resolve().parent.parent / "SKILL.md")
     pins = kit_pins(root, version)

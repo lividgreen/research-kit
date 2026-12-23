@@ -12,6 +12,9 @@ The `research` plugin:
 - A goal or a direction with no summary shows the first lines of its body on its card, in place of `no summary yet`; under `--json` such a record now carries its `body` wherever a `flow` command lists it, `flow table`'s cards and `flow find` included.
 - `flow batch FILE` and `library batch FILE` run many writes in one process from a file of one JSON object a line, each a command with its arguments, written whole or not at all, a run stopped by Ctrl-C or SIGTERM included: every refused row is printed with its number, a later row names what an earlier one made as `@NAME`, the index and the flow's linter run once, and in the library a refused run puts the copies back.
 - `library page` takes several units and ranges of them, `library page KEY 3 7-9`, and `library show` several cards; one unit and one card answer as before.
+- A paper may be written in LaTeX: in a document whose name ends `.tex`, evidence cites a `\label` as `stated:paper.tex#LABEL`, and a comment `% finding-0012` names the record a part states.
+- The library takes the `.bib` entries a LaTeX document cites as its reference entries, each tied to a card, and fails a `\cite` of a key no `.bib` holds; the keys of a hand-written `thebibliography` are counted and not checked.
+- The setup probe names the LaTeX documents it finds, one answer fills the document globs of the three tools, and one that writes a bibliography counts as a document for the instructions' `### Reviews` part.
 
 The `formal` plugin:
 
@@ -31,6 +34,9 @@ The `formal` plugin:
 - The manifest generator no longer gives a declaration a `uses` row for another it only shares a `match` or an extracted proof with, which put definitions a statement never names into a read-back packet.
 - The manifest generator follows a helper that Lean made under a `private` name, as it does in a `module` file, to its declaration, so the references it held are no longer lost.
 - A `formal readback` packet printed a file's scope lines once, those above its first declaration, so a `variable` line further down was nowhere in the packet; a later declaration of the file now has the lines not yet shown.
+- `formal cite` and `formal handback` read LaTeX documents, a leanblueprint among them: each name of a `\lean{…}` is held against the manifests, failing `formal cite` where its statement is marked `\leanok` and counted as planned where it is not yet; a statement of Mathlib is marked `\mathlibok`, or its name goes in `[documents] upstream`, since `formal cite` fails it otherwise.
+- A name in `\texttt`, `\verb`, `\lstinline` or `\mintinline` is read as a backticked one is in Markdown.
+- `formal anchors` refuses a numbered `[Key] §N` into a LaTeX document, whose label is cited instead (no check reads it), and `formal probe` names the LaTeX documents it finds.
 
 ## v0.17.4 — 2026-12-23
 

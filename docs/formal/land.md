@@ -144,11 +144,23 @@ Three gates over the documents and what ships, each bound in `formal.toml`, each
   So is a bare name of that kind whose declaration has gone, which `formal handback` is there to catch.
   A dotted token that would drift and is the very name of a file the project holds, `Host.md` beside a namespace `Host`, is taken for that file and not for a citation: the files are those git tracks and those it does not ignore, or the tree's where git does not answer; a workspace that is a repository of its own has its files counted too.
   Its coverage lines count the resolutions by kind and the allowlisted names by list, and `formal cite --json` prints in their place one JSON document listing each citation that resolved (document, line, token, kind and the sorted declarations it resolved to), the allowlisted tokens by list, `unread` (each dotted token left unread because its first component is in `ambiguous_namespaces` and would otherwise be read: document, line, token and that namespace), the tokens read as files of the project (`files`, which the text lists too), the drift and `ok`, with the text's exit code, so a tool that needs the cited declarations reads them rather than copying the rule;
-- `formal anchors`: no file matching `[anchors] scan`; a `[Key] §N`, `[Key] Theorem N.M` or `[Key] Appendix X` naming no heading, statement of that kind or appendix of the key's document, or a statement riding a section it is not in; the bare keys and the § lines with no key are counted, not checked;
+- `formal anchors`: no file matching `[anchors] scan`; an anchor by number into a [LaTeX document](#a-document-in-latex); a `[Key] §N`, `[Key] Theorem N.M` or `[Key] Appendix X` naming no heading, statement of that kind or appendix of the key's document, or a statement riding a section it is not in; the bare keys and the § lines with no key are counted, not checked;
 - `formal register`: a line of a shipped file matching a bound pattern class after the sanctioned expressions are cut; a `.lean` file name a shipped file in a file class's scope mentions that is no module of the class's packages and that no `allow` expression matches as written (a bare-name expression lets no path-qualified mention through); a class reaching no file, a file class naming a package with no tracked `.lean` file, or an empty scope. A package directory outside the repository, a library required by path, is listed by what its own repository tracks, or by its `.lean` files on disk where it is in none, a build's `.lake/` left out.
   Its coverage line counts the files each class reads, and the modules of each package where a file class is bound.
 
 `formal hypotheses` exits 1 where a public theorem shipped at the base, or listed in a baseline, gained a named condition, and says INERT, exiting 0, where the manifests carry no `hypothesis` row; `formal witnesses` is a report and exits 0.
+
+### A document in LaTeX
+
+A file of `[documents] scan` or of `[anchors]` whose name ends `.tex` is read as LaTeX and any other as Markdown, with no setting, so a project may have both.
+
+| Command | Read in a LaTeX document | Not read |
+| --- | --- | --- |
+| `formal cite` | leanblueprint's `\lean{A, B}`, each name whole: where the innermost environment around it is marked `\leanok`, a name the manifests lack is drift; where `\mathlibok`, it is Mathlib's; with neither, it is counted as planned, a `\leanok` in the proof alone among these | |
+| `formal cite` | `\texttt`, `\verb`, `\lstinline` and `\mintinline`, read as backticked names are | a name in another macro |
+| `formal handback` | the same sites, as document sites to re-read | boundary paragraphs |
+| `formal anchors` | a `[Key] §N`, numbered statement or appendix whose document is LaTeX is refused: cite its label | the numbers, which the typesetter writes; a label after a key is not checked |
+| all | each file of the globs, on its own | comments; `verbatim`, `lstlisting`, `minted` and `comment` environments; `\iffalse`; what follows `\end{document}`; what a macro of `\newcommand` stands for; `\input` and `\include`, which are not followed |
 
 ## Words
 

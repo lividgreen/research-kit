@@ -7385,7 +7385,46 @@ def section_33():
                    rc == 1 and said.count("the project was brought to") == 1 and tree() == before)
 
 
-SECTIONS = [section_01, section_02, section_03, section_04, section_05, section_06, section_07, section_08, section_09, section_10, section_11, section_12, section_13, section_14, section_15, section_16, section_17, section_18, section_19, section_20, section_21, section_22, section_23, section_24, section_25, section_26, section_27, section_28, section_29, section_30, section_31, section_32, section_33, lambda: staged_selftest(expect)]
+def latex_selftest():
+    """A LaTeX document beside a Markdown one that says the same: evidence by label, and records named by a comment."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        do_init(root, build_parser().parse_args(["init"]))
+        cfg = lambda: Config(root)
+        say = lambda argv: dispatched(cfg(), argv, today=today, as_json=True, quiet=True)
+        (root / "papers").mkdir()
+        md, tex = root / "papers" / "p.md", root / "papers" / "p.tex"
+        md.write_text("# Zero\n\n**Theorem 1.** Zero.\n", encoding="utf-8")
+        tex.write_bytes(b"\\begin{theorem}\\label{thm:zero} Zero. % \\label{thm:commented}\r\n\\label[lemma]{two words\r\n  here}\r\n\\end{theorem}\r\n"
+                        b"\\begin{verbatim}\r\n\\label{thm:verbatim}\r\n\\end{verbatim}\r\ncaf\xe9 100\\% \\label{thm:percent}\r\n")
+        rc, out = say(["finding", "Zero", "--summary", "s", "--evidence", "stated:papers/p.tex#thm:zero", "stated:papers/p.md#Theorem 1"])
+        f1 = out["created"][0]
+        cache = {}
+        why = lambda anchor: _resolve_document(cfg(), f"papers/p.tex#{anchor}", cache)
+        expect("evidence in a LaTeX document resolves by its label, one with a space over two lines and one after \\% among them",
+               rc == 0 and all(why(a) is None for a in ("thm:zero", "two words here", "thm:percent")))
+        expect("planted: a commented label and one in a verbatim block are none, and a wrong one is refused naming the nearest",
+               why("thm:commented") and why("thm:verbatim") and why("thm:zer") == "papers/p.tex has no \\label{thm:zer}; the nearest is thm:zero")
+        expect("planted: a number is refused for a LaTeX document, cite its label",
+               all("cite its label" in str(why(a)) for a in ("Theorem 1", "§2")))
+        toml = (root / "flow.toml").read_text(encoding="utf-8")
+        (root / "flow.toml").write_text(toml.replace("[documents]\n", "[documents]\nglobs = ['papers/*.md', 'papers/*.tex']\n"
+                                                     "must = ['^\\*\\*Theorem', '^\\\\begin\\{theorem\\}']\n", 1), encoding="utf-8")
+        md.write_text(f"**Theorem 1.** Zero. <!-- {f1} -->\n\n**Theorem 2.** Two.\n<!-- {f1} -->\n\n**Theorem 3.** Bare.\n", encoding="utf-8")
+        tex.write_text(f"\\begin{{theorem}} Zero. % {f1}\n\\end{{theorem}}\n\n\\begin{{theorem}} Two. % a note\n%% {f1}\n\\end{{theorem}}\n\n"
+                       f"\\begin{{theorem}} Bare.\n\\end{{theorem}}\n% \\begin{{theorem}} % {f1}\n\\iffalse\nx % finding-0099\n\\fi\n", encoding="utf-8")
+        parts = say(["parts"])[1]
+        got = lambda path: ([(x["line"], x["id"]) for x in parts["parts"] if x["path"] == path], [x["line"] for x in parts["missing"] if x["path"] == path])
+        expect("a label is a comment of its own, closing a line or alone under it, and the two formats answer alike; a comment's text is no part's",
+               got("papers/p.md") == ([(1, f1), (3, f1)], [6]) and got("papers/p.tex") == ([(1, f1), (4, f1)], [8]) and parts["problems"] == []
+               and [x["text"] for x in parts["parts"] if x["path"] == "papers/p.tex"][1] == "\\begin{theorem} Two.")
+        tex.write_text(f"a & b \\\\% {f1}\n\nc & d \\\\ % {f1}\n\n50\\% {f1}\n", encoding="utf-8")
+        expect("a label closes a table's row, after its \\\\, and an escaped percent sign opens none", [x["line"] for x in say(["parts"])[1]["parts"] if x["path"] == "papers/p.tex"] == [1, 3])
+        tex.write_text("\\begin{theorem} Zero. % finding-0099\n\n% " + f1 + "\n", encoding="utf-8")
+        expect("planted: a LaTeX label naming no record is D1, one under a blank line D3", sorted(x["code"] for x in say(["check"])[1]["problems"] if x["code"][0] == "D") == ["D1", "D3"])
+
+
+SECTIONS = [section_01, section_02, section_03, section_04, section_05, section_06, section_07, section_08, section_09, section_10, section_11, section_12, section_13, section_14, section_15, section_16, section_17, section_18, section_19, section_20, section_21, section_22, section_23, section_24, section_25, section_26, section_27, section_28, section_29, section_30, section_31, section_32, section_33, lambda: staged_selftest(expect), latex_selftest]
 
 
 # the seconds of the sections that take two or more, as measured on 2026-12-23; they only deal the sections out evenly

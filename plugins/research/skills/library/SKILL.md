@@ -172,5 +172,6 @@ A path marked with `git add -N` is in the index and in no commit, so `--staged` 
 ## What the project binds
 
 `library.toml` names the library's directory, the store, the kept directory, the reflow module, the abbreviations the built-in reflow keeps (`[reflow] abbreviations`), the kinds of work, the cite prefix, the files citing sites are computed from, the documents whose reference entries are tied to cards and the heading they stand under, the command that prints a PDF's text with a form feed between pages, the kinds an internal document takes and the directories whose every file has a card, the shapes of a claim sentence where the defaults do not fit, and the count a view prints before it names the continuation.
+A document ending `.tex` is read as LaTeX: its reference entries are the `.bib` entries it cites (`\cite` and its like, the `.bib` found by `\bibliography` or `\addbibresource` in a file the globs take), a key no `.bib` holds fails, and `library claims` and `library citecheck` do not read it (`references/documents.md`).
 A project whose documents cite by key alone binds no `[entries] documents`; a project with no reports binds no internal directories; both halves of the check then say they looked at nothing there.
 The project's instructions name the gates that cover the cards and what else in the project checks a cited key against the library.

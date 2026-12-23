@@ -10,7 +10,8 @@ What the kit assumes of a project, what its agent does without asking, and what 
   Each file is written whole, and `flow` and `library` each take one write at a time on a local disk, so two sessions' writes queue rather than collide; beyond that, two sessions are not coordinated.
 - Records are prose at one sentence per line, which the check enforces because diffs and the index depend on it.
 - A document whose reference entries the library checks writes them one per line under a `## References` heading, authors and year first.
-  A project with a BibTeX or numbered bibliography binds no documents and cites by key instead.
+  A LaTeX document's entries are the `.bib` entries it cites.
+  A project with a numbered bibliography, a `thebibliography` among them, or Markdown documents over BibTeX, binds no documents and cites by key instead.
 - The agent reads records by id through the tool, never the directory whole.
   The skills say so, and the check is what holds when the agent forgets.
 - A kept copy of a work goes into a tracked directory only where the project may redistribute it, and `library keep` writes there only when told so (`--redistributable`).

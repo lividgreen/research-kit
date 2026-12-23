@@ -1670,7 +1670,7 @@ def append_note(rec, today, text, block=""):
 # three capitals, a hyphen, then letters and digits; a numbered statement, one of these words then its number.
 ROW_ID = r"[A-Z]{2,3}-[A-Za-z0-9]+"
 STMT_WORDS = ("Theorem", "Proposition", "Lemma", "Corollary", "Definition", "Remark", "Fact", "Conjecture", "Example")
-EV_ANCHORED = re.compile(r"^([^#\s]+\.md)#(.+)$")  # a document and an anchor: a row, a statement or a heading
+EV_ANCHORED = re.compile(r"^([^#\s]+\.(?:md|tex))#(.+)$")  # a document and an anchor: a row, a statement or a heading
 EV_PROBE = re.compile(r"^([^#\s]+/[^/#\s]+\.py)$")
 EV_URL = re.compile(r"^[a-z][a-z0-9+.-]*://|^(?:mailto|doi|urn):", re.I)  # a scheme: the target is no repository path
 EV_KEY = re.compile(r"^([a-z0-9][a-z0-9-]*)(?:#([a-z0-9][a-z0-9-]*))?$")  # a library key, with an extract after `#`
@@ -1885,6 +1885,31 @@ HTML_TAG = re.compile(r"<!--.*?-->|</?[A-Za-z][A-Za-z0-9-]*(?:\s[^<>]*)?/?>")
 UNDERSCORE_EMPHASIS = re.compile(r"(?<![^\W_])(_+)(?=[^\s_])(.*?[^\s_])\1(?![^\W_])")
 
 
+def tex_bare(text, verb=False, comments=False):
+    """A LaTeX text without what LaTeX reads as no command, every line kept at its number: comments, the bodies of verbatim, lstlisting,
+    minted and comment environments and of `\\iffalse`, what follows `\\end{document}`, and the code of `\\verb` and `\\lstinline`.
+    `verb` keeps that inline code, `comments` the comments."""
+    def drop(m):
+        for opening, body in (("env", "body"), ("off", "hidden"), ("end", "tail")):
+            if m[opening]:
+                return m[opening] + "\n" * m[body].count("\n")
+        if m["inline"]:
+            return m[0] if verb else m["inline"] + m["mark"]
+        return m[0] if comments or not m[0].startswith("%") else ""
+    return re.sub(r"(?P<env>\\begin\{(?P<name>verbatim\*?|Verbatim|lstlisting|minted|comment)\})(?P<body>[\s\S]*?)(?=\\end\{(?P=name)\}|\Z)"
+                  r"|(?P<off>\\iffalse(?![a-zA-Z]))(?P<hidden>[\s\S]*?)(?=\\fi(?![a-zA-Z])|\Z)"
+                  r"|(?P<end>\\end\{document\})(?P<tail>[\s\S]*)"
+                  r"|(?P<inline>\\(?:verb\*?|lstinline(?:\[[^\]\n]*\])?|mintinline(?:\[[^\]\n]*\])?\{[^{}\n]*\})(?P<mark>[^\sa-zA-Z{*\[]))[^\n]*?(?P=mark)"
+                  r"|\\(?:url|href|path|nolinkurl)\{[^{}\n]*\}|\\[\s\S]|%[^\n]*", drop, text)
+
+
+def tex_labels(text):
+    """The labels of a LaTeX document, `\\label{…}`, in its order: the names of its parts, their numbers being the typesetter's.  A run
+    of blanks or a line's end inside one is one space; a macro's parameter is no label."""
+    found = re.findall(r"\\label(?:\[[^\]]*\])?\s*\{([^{}]*)\}", tex_bare(text))
+    return [" ".join(x.split()) for x in found if x.strip() and "#" not in x]
+
+
 def heading_anchor(text):
     """A heading's anchor as GitHub writes it, from the text the heading renders: inline code as written, and
     outside it a link's target, an HTML tag and emphasis dropped (`*`, and `_` around words, not inside one), an
@@ -1961,7 +1986,16 @@ def _resolve_document(cfg, target, cache, form="stated"):
     f = cfg.root / doc
     if not f.is_file():
         return f"{doc} is not a file"
-    text = _cached(cache, f, lambda: f.read_text(encoding="utf-8"))
+    text = _cached(cache, f, lambda: f.read_text(encoding="utf-8", errors="replace" if f.suffix == ".tex" else "strict"))
+    if f.suffix == ".tex":
+        labels = _cached(cache, (f, "#"), lambda: tex_labels(text))
+        anchor = " ".join(anchor.split())
+        if anchor in labels:
+            return None
+        if cfg.ev_stmt.match(f"x.md#{anchor}") or anchor.startswith("§"):
+            return f"{anchor} is a number, which {doc}, a LaTeX document, leaves to the typesetter: cite its label, {doc}#LABEL"
+        near = difflib.get_close_matches(anchor, labels, n=1, cutoff=0.6)
+        return f"{doc} has no \\label{{{anchor}}}" + (f"; the nearest is {near[0]}" if near else "")
     if cfg.ev_row.match(target):
         return None if re.search(r"^\| *%s *\|" % re.escape(anchor), text, re.M) else f"row {anchor} is not in {doc}"
     s = cfg.ev_stmt.match(target)
@@ -5235,9 +5269,10 @@ def document_files(cfg):
     return sorted(found)
 
 
-def label_pattern(cfg):
-    """The text of a label, the id as this project's `flow.toml` shapes ids: a prefix of a kind, a hyphen, digits."""
-    return r"<!--[ \t]*((?:%s)-\d+)[ \t]*-->" % "|".join(map(re.escape, cfg.prefix.values()))
+def label_pattern(cfg, tex=False):
+    """The text of a label, the id as this project's `flow.toml` shapes ids: a prefix of a kind, a hyphen, digits; in a LaTeX
+    document a comment of its own, `% finding-0012`."""
+    return r"(?<!(?<!\\)\\)%%+[ \t]*((?:%s)-\d+)" % "|".join(map(re.escape, cfg.prefix.values())) if tex else r"<!--[ \t]*((?:%s)-\d+)[ \t]*-->" % "|".join(map(re.escape, cfg.prefix.values()))
 
 
 def read_document(cfg, recs, path, text, strict=None):
@@ -5246,13 +5281,15 @@ def read_document(cfg, recs, path, text, strict=None):
     `line` is the labelled line (1-based), `text` that line as written without its label, cut to 100 characters, `must` whether
     a `[documents] must` pattern matches it.  `missing` are the parts that must name a record and carry no label, `{"path", "line",
     "text"}`.  `problems` are the check's D1 to D5 in the shape `{"code", "id", "path", "msg"}`, the message opening `line N:`,
-    in the file's order; D5 only where `strict` is true (None reads `[documents] strict`).  A label is in one of two places: alone on
+    in the file's order; D5 only where `strict` is true (None reads `[documents] strict`).  In a LaTeX document (`.tex`) a label is a comment of its own,
+    `% finding-0012`.  A label is in one of two places: alone on
     its line, directly under a line of text (blank or code above it, another label or nothing, and it is misplaced, D3), or
     closing a line, after its text; the part is that line.  Two labels on one part are D3 and the first stands for it.
     `recs` is the project's records, None where the caller wants no D1, D2 or D4."""
     strict = cfg.doc_strict if strict is None else strict
-    lines = text.split("\n")
-    pat = label_pattern(cfg)
+    tex = path.endswith(".tex")
+    lines = (tex_bare(text, verb=True, comments=True) if tex else text).split("\n")  # a label in a LaTeX document's hidden text is none
+    pat = label_pattern(cfg, tex)
     alone, tail = re.compile(r"[ \t]*%s[ \t]*" % pat), re.compile(r"%s[ \t]*$" % pat)
     cands, found = {}, []  # line index -> {"text", "ids"}; (line index, problem)
     fence, above = None, None  # the line above: None, "blank", "code", "label", "text"
@@ -5260,13 +5297,13 @@ def read_document(cfg, recs, path, text, strict=None):
     def bad(n, code, id_, msg):
         found.append((n, {"code": code, "id": id_, "path": path, "msg": f"line {n + 1}: {msg}"}))
 
-    for n in range(front_end(lines), len(lines)):
+    for n in range(0 if tex else front_end(lines), len(lines)):
         line = lines[n]
-        was, fence = fence, fence_after(fence, line)
+        was, fence = fence, None if tex else fence_after(fence, line)
         if was is not None or fence is not None:
             above = "code"
             continue
-        if not line.strip():
+        if not line.strip() or tex and line.lstrip().startswith("%") and not alone.fullmatch(line):
             above = "blank"
             continue
         m = alone.fullmatch(line)
@@ -5286,7 +5323,7 @@ def read_document(cfg, recs, path, text, strict=None):
         if ids and re.fullmatch(pat, body.strip()):  # a line of nothing but labels is no part
             above = "label"
             continue
-        cands[n] = {"text": body.strip(), "ids": ids}
+        cands[n] = {"text": (tex_bare(body, verb=True) if tex else body).strip(), "ids": ids}
         above = "text"
     parts, missing = [], []
     for n in sorted(cands):
@@ -5338,7 +5375,7 @@ def read_documents(cfg, recs, paths=None, strict=None):
     out = []
     for f in files:
         try:
-            text = (cfg.root / f).read_text(encoding="utf-8")
+            text = (cfg.root / f).read_text(encoding="utf-8", errors="replace" if f.endswith(".tex") else "strict")
         except (OSError, UnicodeDecodeError) as e:
             raise Refused(f"{f}, named by [documents] globs, cannot be read as text: {e}")
         parts, missing, problems = read_document(cfg, recs, f, text, strict)
@@ -8104,7 +8141,7 @@ offered = ["formal", "statistical", "peer-reviewed", "stated", "reference"]
 
 [documents]
 # The documents compiled from the records: a part of one names the finding it states, or an open question,
-# by a label in its source, `<!-- finding-0012 -->`, alone on the line under the part or closing its line.
+# by a label in its source, `<!-- finding-0012 -->` (LaTeX: `% finding-0012`), alone on the line under the part or closing its line.
 # globs = ["papers/*.md"]     # the documents read, from the project root; unset, none, and the labels are not checked
 # must = ['^\\*\\*(Theorem|Proposition|Lemma|Corollary) \\d+(\\.\\d+)*']   # regular expressions: a line one of them
 #                                                                    # matches is a part that must name a finding

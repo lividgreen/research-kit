@@ -72,6 +72,7 @@ Findings live in one directory, and the document a finding belongs to is a refer
 
 A document of the project (a paper, a report) states results the records already hold as findings, and never the reverse: a result is minted as a finding, with its evidence, before a document states it.
 A part of a document says which record it states by a label in the document's source that no output renders, an HTML comment holding exactly one record id, a finding's or an open question's: `<!-- finding-0090 -->`, the id as the project's `flow.toml` shapes ids; any other comment is no label and is ignored.
+In a LaTeX document, a file ending `.tex`, the label is `% finding-0090`, a comment of its own in the same two places, and a `must` pattern matches the LaTeX line (`'^\\begin\{theorem\}'`).
 Nothing is stored in the finding and a part has no id of its own: where a record is stated is calculated from the documents.
 A label stands outside a code fence and outside the front matter, in one of two places:
 
@@ -84,6 +85,7 @@ The level of proof is the project's list of accepted forms, `[evidence] forms`, 
 
 The binding is `[documents]` in `flow.toml`, every key commented as `flow init` writes it: `globs`, the documents read, patterns from the project root (`papers/*.md`); `must`, regular expressions, a line one of them matches in the scanned documents, outside code fences, being a part that must name a finding (`'^\*\*(Theorem|Lemma) \d+'`); `strict`, `false` where not given.
 With `globs` unset or empty nothing is read, `flow check` and `flow parts` say nothing of documents, and the labels are not checked; a pattern that is no regular expression, a glob outside the project and any other key are refused when `flow.toml` is read.
+Of a LaTeX document, evidence cites a label, `stated:paper.tex#LABEL` for `\label{LABEL}`, never a number, and comments, `verbatim`, `lstlisting`, `minted` and `comment` environments, `\iffalse` and what follows `\end{document}` are not read; macros are not expanded and `\input` is not followed, each file being read where the globs take it; `flow artifacts --uncited` does not read it.
 
 `flow check` (and so the commit hook) fails, each problem naming the document, the line and the record where there is one:
 

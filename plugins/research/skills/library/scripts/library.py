@@ -275,7 +275,7 @@ class Config:
             if p.is_file():
                 out.append(p)
             elif p.is_dir():
-                out += sorted(p.rglob("*.md"))
+                out += sorted([*p.rglob("*.md"), *p.rglob("*.tex")])
         return out
 
 
@@ -846,10 +846,193 @@ def cut_entry(line):
     return (text[:(m.end() if m else 0) + k.start() + 1] if k else text).strip(), (text[(m.end() if m else 0) + k.end() - 1:].strip() if k else "")
 
 
+def tex_bare(text, verb=False, comments=False):
+    """A LaTeX text without what LaTeX reads as no command, every line kept at its number: comments, the bodies of verbatim, lstlisting,
+    minted and comment environments and of `\\iffalse`, what follows `\\end{document}`, and the code of `\\verb` and `\\lstinline`.
+    `verb` keeps that inline code, `comments` the comments."""
+    def drop(m):
+        for opening, body in (("env", "body"), ("off", "hidden"), ("end", "tail")):
+            if m[opening]:
+                return m[opening] + "\n" * m[body].count("\n")
+        if m["inline"]:
+            return m[0] if verb else m["inline"] + m["mark"]
+        return m[0] if comments or not m[0].startswith("%") else ""
+    return re.sub(r"(?P<env>\\begin\{(?P<name>verbatim\*?|Verbatim|lstlisting|minted|comment)\})(?P<body>[\s\S]*?)(?=\\end\{(?P=name)\}|\Z)"
+                  r"|(?P<off>\\iffalse(?![a-zA-Z]))(?P<hidden>[\s\S]*?)(?=\\fi(?![a-zA-Z])|\Z)"
+                  r"|(?P<end>\\end\{document\})(?P<tail>[\s\S]*)"
+                  r"|(?P<inline>\\(?:verb\*?|lstinline(?:\[[^\]\n]*\])?|mintinline(?:\[[^\]\n]*\])?\{[^{}\n]*\})(?P<mark>[^\sa-zA-Z{*\[]))[^\n]*?(?P=mark)"
+                  r"|\\(?:url|href|path|nolinkurl)\{[^{}\n]*\}|\\[\s\S]|%[^\n]*", drop, text)
+
+
+# `\cite`, `\citet`, `\citep*`, `\autocite`, `\parencite`, `\nocite` and their like, `\…cites` with a key group after another
+TEX_CITE = re.compile(r"\\[A-Za-z]*[Cc]ite(?:t|p|alt|alp|num|author|year|yearpar|title|url|date)?(?P<many>s)?\*?(?![A-Za-z])")
+TEX_ARGS = re.compile(r"(?:\s*\[(?:\\[\s\S]|\{(?:[^{}]|\{[^{}]*\})*\}|[^\]{}\\])*\]|\s*\([^()]*\))*\s*\{([^{}]*)\}")  # its notes, then a group of keys
+TEX_BIB = re.compile(r"\\(?:bibliography|addbibresource|addglobalbib|addsectionbib)(?:\s*\[[^\]]*\])?\s*\{([^{}]*)\}")
+TEX_ITEM = re.compile(r"\\bibitem(?:\s*\[[^\]]*\])?\s*\{([^{}]*)\}")
+ACCENTS = {'"': "\u0308", "'": "\u0301", "`": "\u0300", "^": "\u0302", "~": "\u0303", "=": "\u0304", ".": "\u0307", "c": "\u0327",
+           "v": "\u030c", "u": "\u0306", "H": "\u030b", "k": "\u0328", "r": "\u030a", "d": "\u0323"}
+LETTERS = {"ss": "ß", "o": "ø", "O": "Ø", "l": "ł", "L": "Ł", "ae": "æ", "AE": "Æ", "aa": "å", "AA": "Å", "i": "ı", "j": "ȷ",
+           "oe": "œ", "OE": "Œ", "dh": "ð", "DH": "Ð", "th": "þ", "TH": "Þ", "dj": "đ", "DJ": "Đ", "ng": "ŋ", "NG": "Ŋ"}
+
+
+def bib_text(v):
+    """A BibTeX field as text: its accents as letters, its braces and commands dropped."""
+    v = re.sub(r"\\([\"'`^~=.]|[cvuHkrd](?![a-zA-Z]))\s*\{?\\?([a-zA-Z])\}?", lambda m: unicodedata.normalize("NFC", m.group(2) + ACCENTS[m.group(1)]), v)
+    v = re.sub(r"\\(ss|ae|AE|oe|OE|aa|AA|dh|DH|th|TH|dj|DJ|ng|NG|[oOlLij])(?![a-zA-Z])\s*(?:\{\})?", lambda m: LETTERS[m.group(1)], v)
+    v = re.sub(r"\\[a-zA-Z]+\*?\s*", "", v.replace("\\&", "&").replace("\\-", "").replace("~", " "))
+    return re.sub(r"\s+", " ", re.sub(r"[{}$\\]", "", v)).replace("---", "—").replace("--", "–").strip()
+
+
+def bib_entries(text, strings=None):
+    """The entries of a `.bib` file, {key: (line, type, {field: value as written})}, the first of a key repeated standing as BibTeX
+    reads it.  `strings` holds the `@string` names, and is added to: BibTeX reads one list of files as one."""
+    out, strings, i = {}, {} if strings is None else strings, 0
+    while m := re.compile(r"@\s*([a-zA-Z]+)\s*([{(])").search(text, i):
+        depth, k = 1, m.end()
+        while k < len(text) and depth:
+            depth += (text[k] == "{") - (text[k] == "}") if m.group(2) == "{" else (text[k] == "(") - (text[k] == ")")
+            k += 1
+        body, i, kind = text[m.end():k - 1], k, m.group(1).lower()
+        if kind in ("comment", "preamble"):
+            continue
+        key, fields, at = "", {}, 0
+        if kind != "string":
+            key, _, body = body.partition(",")
+        for f in re.finditer(r"([\w-]+)\s*=\s*", body):
+            if f.start() < at:
+                continue
+            at, parts = f.end(), []
+            while at < len(body):
+                if body[at] == "{":
+                    d, e = 1, at + 1
+                    while e < len(body) and d:
+                        d += (body[e] == "{") - (body[e] == "}"); e += 1
+                    parts.append(body[at + 1:e - 1])
+                elif body[at] == '"':
+                    d, e = 0, at + 1
+                    while e < len(body) and (body[e] != '"' or d):
+                        d += (body[e] == "{") - (body[e] == "}"); e += 2 if body[e] == "\\" else 1
+                    parts.append(body[at + 1:e]); e += 1
+                else:
+                    w = re.compile(r"[^\s,#]*").match(body, at)
+                    parts.append(strings.get(w.group(0).lower(), w.group(0))); e = w.end()
+                more = re.compile(r"\s*#\s*").match(body, e)
+                at = more.end() if more else e
+                if not more:
+                    break
+            fields[f.group(1).lower()] = "".join(parts)
+        if kind == "string":
+            strings.update(fields)
+        elif key.strip():
+            out.setdefault(key.strip(), (text.count("\n", 0, m.start()) + 1, kind, fields))
+    return out
+
+
+def bib_names(value):
+    """The names of a `.bib` author field as a reference entry writes them, `Surname, Given`: split at each `and` outside braces, a
+    name braced whole (a body's) kept as it stands."""
+    parts, depth = [""], 0
+    for tok in re.split(r"([{}]|\s+(?i:and)\s+)", value):
+        depth += (tok == "{") - (tok == "}")
+        if depth == 0 and re.fullmatch(r"\s+and\s+", tok, re.I):
+            parts.append("")
+        else:
+            parts[-1] += tok
+    out = []
+    for part in (p.strip() for p in parts):
+        inside, level = part.startswith("{") and part.endswith("}"), 0
+        for c in part[:-1] if inside else "":
+            level += (c == "{") - (c == "}")
+            inside = inside and level > 0
+        name = bib_text(part)
+        if not name or name == "others":
+            continue
+        if not inside and "," not in name and " " in name:
+            w = name.split()
+            k = next((j for j, x in enumerate(w[1:-1], 1) if x.lower() in PARTICLES), len(w) - 1)
+            name = f"{' '.join(w[k:])}, {' '.join(w[:k])}"
+        out.append(name)
+    return out
+
+
+def bib_entry(fields):
+    """A `.bib` entry written as a line of a References section is (authors, the year in parentheses, the title, where it appeared),
+    with its authors, year and title."""
+    plain = lambda name: bib_text(fields.get(name, ""))
+    names = bib_names(fields.get("author") or fields.get("editor") or fields.get("organization") or "")
+    y = re.search(r"\d{4}", plain("year") or plain("date"))
+    ident = [f"arXiv:{plain('eprint')}"] if plain("eprint") and (plain("archiveprefix") or plain("eprinttype") or "arxiv").lower() == "arxiv" else []
+    doi = re.sub(r"[{}\\]", "", fields.get("doi", "")).split("doi.org/")[-1].strip()
+    ident += [f"doi:{doi}"] if doi else []
+    where = next(filter(None, map(plain, ("journal", "journaltitle", "booktitle", "publisher", "howpublished"))), "")
+    title = plain("title").rstrip(".")
+    if plain("subtitle"):
+        title += f": {plain('subtitle').rstrip('.')}"
+    return (f"{', '.join(names)} ({y.group(0) if y else 'n.d.'}). {title}." + (f" {where.rstrip('.')}." if where else "")
+            + "".join(f" {x}" for x in ident)), ", ".join(names), int(y.group(0)) if y else None, title
+
+
+def tex_references(cfg, files=None):
+    """What the configured LaTeX documents cite, or the ones among the files given: `entries`, the cited `.bib` entries as reference
+    entries; `sites`, each citation as (file, line, the entry's place, the line); `lost`, the keys nothing holds, as (file, line, key,
+    why); `items`, the keys only a `\\bibitem` holds, which is not read; `docs`, the files that cite.  The `.bib` files are the ones the
+    documents name (`\\bibliography`, `\\addbibresource`), sought beside the naming file, beside the other documents and at the root; a
+    key in two is read from the one the citing file names, else from the one named nearest to it."""
+    docs = list(dict.fromkeys(f for f in (files if files is not None else (f for g in cfg.entry_docs for f in sorted(cfg.root.glob(g))))
+                              if f.suffix == ".tex"))
+    texts = {f: tex_bare(f.read_text(encoding="utf-8", errors="replace")) for f in docs}
+    bibs, named, strings, absent = {}, {f: [] for f in docs}, {}, []
+    for f, t in texts.items():
+        for m in TEX_BIB.finditer(t):
+            for name in filter(None, (x.strip() for x in m.group(1).split(","))):
+                name = name if name.endswith(".bib") else name + ".bib"
+                hit = next((d / name for d in dict.fromkeys([f.parent, *(x.parent for x in docs), *f.parents])
+                            if d.is_relative_to(cfg.root) and (d / name).is_file()), None)
+                if hit is None:
+                    absent.append(name)
+                    continue
+                if hit not in bibs:
+                    bibs[hit] = bib_entries(hit.read_text(encoding="utf-8", errors="replace"), strings)
+                named[f].append(hit)
+    items = {k.strip() for t in texts.values() for k in TEX_ITEM.findall(t)}
+    none = ("no .bib file the documents name holds this key" + (f" ({', '.join(dict.fromkeys(absent))}, which they name, is not found)" if absent else "")
+            if bibs or absent else "the documents name no .bib file (\\bibliography or \\addbibresource, in a file the globs take)")
+    out, sites, lost, local, citing = {}, {}, [], [], set()
+    for f, t in texts.items():
+        near = sorted(docs, key=lambda g: -len(os.path.commonprefix([g.parent.parts, f.parent.parts])))
+        order = list(dict.fromkeys(named[f] + [b for g in near for b in named[g]]))
+        lines = t.split("\n")
+        for m in TEX_CITE.finditer(t):
+            n, at, groups = t.count("\n", 0, m.start()) + 1, m.end(), []
+            while (g := TEX_ARGS.match(t, at)) and (m["many"] or not groups):
+                groups.append(g.group(1))
+                at = g.end()
+            for key in (x.strip() for g in groups for x in g.split(",")):
+                if not key or "#" in key or "\\" in key:  # a macro's parameter, or a macro, which is not expanded
+                    continue
+                citing.add(rel(cfg, f))
+                for k in ([key] if key != "*" else [k for b in order for k in bibs[b]]):
+                    b = next((b for b in order if k in bibs[b]), None)
+                    if b is None:
+                        (local if k in items else lost).append((rel(cfg, f), n, k) if k in items else (rel(cfg, f), n, k, none))
+                        continue
+                    line, _, fields = bibs[b][k]
+                    parent = bibs[b].get(fields.get("crossref", "").strip())
+                    if parent:  # what the entry does not say it takes from the one it cross-references, as BibTeX does
+                        fields = {"booktitle": parent[2].get("title", ""), **{x: v for x, v in parent[2].items() if x not in ("title", "subtitle")}, **fields}
+                    entry, authors, year, title = bib_entry(fields)
+                    out.setdefault((b, k), {"doc": rel(cfg, b), "line": line, "entry": entry, "annotation": "", "authors": authors,
+                                            "year": year, "title": title, "raw": entry, "tex": True})
+                    sites[(rel(cfg, f), n, (rel(cfg, b), line))] = lines[n - 1].strip()
+    return {"entries": list(out.values()), "sites": [(*k, v) for k, v in sites.items()], "lost": lost, "items": local, "docs": citing}
+
+
 def reference_lines(cfg, files=None):
     """(file, line number, line) for every line under the bound heading of the configured documents, or of
     the files given, up to the next heading of its level or a rule."""
     for f in files if files is not None else (f for pattern in cfg.entry_docs for f in sorted(cfg.root.glob(pattern))):
+        if f.suffix == ".tex":
+            continue
         on = False
         for n, line in enumerate(f.read_text(encoding="utf-8", errors="replace").split("\n"), 1):
             if re.match(r"^#{1,2} ", line) or re.match(r"^---\s*$", line):
@@ -908,17 +1091,21 @@ def reference_entries(cfg, files=None):
             out.append({"doc": rel(cfg, f), "line": n, "entry": entry, "annotation": note,
                         "authors": m.group(1).strip(" *_"), "year": int(m.group(2)[1:5]) if m.group(2)[1:5].isdigit() else None,
                         "raw": line})
-    return out
+    return out + tex_references(cfg, files)["entries"]
 
 
 # --- citing sites, computed and never stored -------------------------------------
 
 def citing_sites(cfg, cards):
     """key -> [(file, line number, line)] over the configured paths; a card's own file never cites itself."""
-    out = defaultdict(list)
+    out, at = defaultdict(list), {}
     for e in tied_entries(cfg, cards):
         if len(e["keys"]) == 1:
             out[e["keys"][0]].append((e["doc"], e["line"], e["entry"]))
+            at[(e["doc"], e["line"])] = e["keys"][0]
+    for doc, n, place, line in tex_references(cfg)["sites"]:
+        if place in at:
+            out[at[place]].append((doc, n, line))
     for f in cfg.scan_files():
         own = f.stem if f.parent.resolve() == cfg.cards.resolve() else None
         try:
@@ -1266,6 +1453,9 @@ def validate(cfg, cards, broken, today):
         problems.append({"code": "L12", "key": None, "path": f"{doc}:{n}",
                          "msg": "this line under the references heading is not read as an entry (authors, then the year in "
                                 "parentheses, one entry per line): " + line.strip()[:90]})
+    latex = tex_references(cfg)
+    for doc, n, k, why in latex["lost"]:
+        problems.append({"code": "L12", "key": None, "path": f"{doc}:{n}", "msg": f"\\cite{{{k}}}: {why}"})
     for k in sorted(tied):
         tied_grades[str(cards[k].grade)] += 1
         if cards[k].grade == "unread" and not cards[k]["via"]:
@@ -1314,7 +1504,8 @@ def validate(cfg, cards, broken, today):
                 "store": cfg.store_name, "kept": cfg.kept_name, "reflow": cfg.reflow_source, "scan": list(cfg.scan),
                 "from_resolver": origins["resolver"], "from_hand": origins["hand"],
                 "verified": len(stamps), "verified_oldest": min(stamps) if stamps else None,
-                "entries": len(ents), "entry_docs": len({e["doc"] for e in ents}), "entry_globs": list(cfg.entry_docs),
+                "entries": len(ents), "entry_docs": len({e["doc"] for e in ents if not e.get("tex")} | latex["docs"]), "entry_globs": list(cfg.entry_docs),
+                "bibitems": len({k for _, _, k in latex["items"]}),
                 "tied_cards": len(tied), "tied_grades": {g: tied_grades[g] for g in GRADES if tied_grades[g]},
                 "untied_cards": sum(1 for k, c in cards.items() if c["state"] == "registered" and k not in tied)}
     return problems, coverage
@@ -2040,7 +2231,8 @@ def claims(cfg, cards, docs=None):
     shapes = [re.compile(x, re.I) for x in cfg.claim_shapes]
     by_doc = defaultdict(set)
     for e in tied_entries(cfg, cards):
-        by_doc[e["doc"]].update(e["keys"])
+        if not e.get("tex"):  # a LaTeX document's sentences are not read
+            by_doc[e["doc"]].update(e["keys"])
     out = []
     for doc, keys in sorted(by_doc.items()):
         if docs and not any(doc == d or doc.endswith("/" + d) or Path(doc).stem == d for d in docs):
@@ -2517,6 +2709,14 @@ def identity(cand, entry, title=None):
             "same_work": like >= 0.85 and ok_sur, "pass": like >= 0.85 and ok_sur and bool(seen)}
 
 
+def entry_title(entry):
+    """The title of a reference entry: the `.bib` field where the entry is one, else read from its line (`guess_title`); None for one
+    word, which is matched in the whole line."""
+    if "title" in entry:
+        return entry["title"] if len(entry["title"].split()) >= 2 else None
+    return guess_title(entry["entry"])
+
+
 def guess_title(entry):
     """The title of an entry written `Authors (Year). Title. Venue …`: the emphasized span where the title
     is set in one, else the first sentence after the year; None where the entry is not written so."""
@@ -2530,7 +2730,7 @@ def ties(cards, entry, internal=False):
     """The registered cards an entry agrees with: the card's title against the entry's, the card's first
     author's surname and the card's year each found in the entry.  Offline: the same check a candidate passes."""
     text = entry["entry"].replace("*", "")
-    words, title = f" {norm(text)} ", guess_title(entry["entry"])
+    words, title = f" {norm(text)} ", entry_title(entry)
     out = []
     for c in cards.values():
         if c["state"] != "registered" or (c["file"] and not internal):
@@ -2553,7 +2753,7 @@ def nearest_miss(cards, entry):
     titles compared are few and a check over many cards and failing entries stays quick; None where none of
     those agrees on the title or the first author."""
     text = entry["entry"].replace("*", "")
-    words, title = f" {norm(text)} ", guess_title(entry["entry"])
+    words, title = f" {norm(text)} ", entry_title(entry)
     best = None
     for c in cards.values():
         if c["state"] != "registered" or c["file"]:
@@ -3410,14 +3610,15 @@ kinds = ["article", "book", "chapter", "preprint", "thesis", "report", "document
 
 [cite]
 # A work is cited by this prefix and its card's key, `lib:jen1990`.  `library cited` and
-# `library related` compute the citing sites from these files and directories (*.md under a
-# directory) and store nothing.
+# `library related` compute the citing sites from these files and directories (*.md and *.tex
+# under a directory) and store nothing.
 prefix = "lib:"
 scan = [{scan}]
 
 [entries]
 # The documents whose `## References` entries are tied to cards; each entry must agree with exactly
-# one card.  Empty where the documents cite by key.
+# one card.  Empty where the documents cite by key.  A LaTeX document (`.tex`) has for entries the
+# `.bib` entries it cites.
 documents = [{documents}]
 heading = "References"
 
@@ -3998,10 +4199,13 @@ def _dispatch(cfg, a, today, as_json, quiet):
                      + ("UNCOVERED: the card carries no extract" if not c["extracts"] else "extracts: " + ", ".join(c["extracts"]))
                      + f" | {c['sentence'][:200]}")
             emit(f"claims: {len(found)} claim-shaped sentence(s) naming a carded work in {len({c['doc'] for c in found})} document(s); "
-                 f"{len(bare)} at a card with no extract, so unverifiable from the library; a sentence naming no carded work is not listed")
+                 f"{len(bare)} at a card with no extract, so unverifiable from the library; a sentence naming no carded work is not listed"
+                 + ("; a LaTeX document is not read" if any(f.suffix == ".tex" for g in cfg.entry_docs for f in cfg.root.glob(g)) else ""))
         elif a.cmd == "citecheck":
             files = [Path(d) for d in a.docs] or [f for pattern in cfg.entry_docs for f in sorted(cfg.root.glob(pattern))]
-            if not files:
+            latex = [f for f in files if f.suffix == ".tex"]
+            files = [f for f in files if f.suffix != ".tex"]
+            if not files and not latex:
                 raise NotRun("citecheck takes DOC…, and no document is bound ([entries] documents in library.toml)")
             for f in files:
                 if not f.is_file():
@@ -4012,7 +4216,8 @@ def _dispatch(cfg, a, today, as_json, quiet):
                 emit(f"{p['path']}: {p['msg']}")
             emit(f"citecheck: {len(files)} document(s), {n_cites} author-year citation(s) in their text, {n_entries} "
                  f"entr{'y' if n_entries == 1 else 'ies'} under `## {cfg.entry_heading}`; {len(problems)} problem(s); "
-                 "a numbered citation, a key or a footnote is not read, and `library check` ties the entries to cards")
+                 "a numbered citation, a key or a footnote is not read, and `library check` ties the entries to cards"
+                 + (f"; {len(latex)} LaTeX document(s) not read, `library check` holding each \\cite to its .bib" if latex else ""))
             if problems:
                 out["ok"] = False
         elif a.cmd == "related":
@@ -4038,6 +4243,7 @@ def _dispatch(cfg, a, today, as_json, quiet):
             for e in ents:
                 emit(f"{e['doc']}:{e['line']}: {' + '.join(e['keys']) or 'NO CARD'} | {e['entry'][:180]}")
             emit(f"{len(ents)} reference entr{'y' if len(ents) == 1 else 'ies'} under `## {cfg.entry_heading}`"
+                 + (" or cited from a .bib" if any(e.get("tex") for e in ents) else "")
                  + (" in: " + ", ".join(cfg.entry_docs) if cfg.entry_docs else "; no document bound"))
         elif a.cmd == "pages":
             out["pages"] = pages_manifest(cfg)
@@ -4095,7 +4301,8 @@ def _dispatch(cfg, a, today, as_json, quiet):
                  + (f" in {cov['entry_docs']} document(s) of {', '.join(cov['entry_globs'])}" if cov["entry_globs"] else " (no document bound)")
                  + f", tied to {cov['tied_cards']} card(s)"
                  + (" — by read grade: " + ", ".join(f"{n} {g}" for g, n in cov["tied_grades"].items()) if cov["tied_grades"] else "")
-                 + f"; {cov['untied_cards']} registered card(s) no entry cites; a work a document names outside its entries is not read")
+                 + f"; {cov['untied_cards']} registered card(s) no entry cites; a work a document names outside its entries is not read"
+                 + (f"; {cov['bibitems']} cited key(s) that only a \\bibitem holds are not read" if cov.get("bibitems") else ""))
             if problems:
                 out["ok"] = False
                 emit(f"to reproduce: `library check{' --staged' if a.staged else ''}` at the project root, the library skill's scripts/library.py; "

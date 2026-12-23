@@ -12,6 +12,31 @@ def kit_hooks(p, rev):
     (p / ".pre-commit-config.yaml").write_text(f"repos:\n- repo: https://github.com/lividgreen/research-kit\n  rev: {rev}\n  hooks:\n  - id: flow-check\n", encoding="utf-8")
 
 
+def latex_scenarios(tmp, expect):
+    """Where the LaTeX documents are: what both probes name."""
+    p = tmp / "latex"
+    for d in ("blueprint/src/chapter", "papers/sec", "figs", ".hidden", "plain", "clone/.git"):
+        (p / d).mkdir(parents=True)
+    for name, text in (("blueprint/src/chapter/a.tex", "x"), ("papers/main.tex", "% c\n\\documentclass[11pt]{article}\n"), ("papers/sec/s.tex", "x"),
+                       ("figs/f.tex", "\\documentclass{standalone}\n"), (".hidden/h.tex", "\\documentclass{article}\n"), ("clone/c.tex", "\\documentclass{article}\n"),
+                       ("plain/n.tex", "% \\documentclass{article}\n")):
+        (p / name).write_text(text, encoding="utf-8")
+    expect("the LaTeX documents are the folders of a .tex with a \\documentclass and blueprint/src, a figure's, a comment's, a hidden "
+           "folder's and a nested repository's being none", latex_globs(p) == ["blueprint/src/**/*.tex", "papers/**/*.tex"], str(latex_globs(p)))
+    items = {it["item"]: it for it in probe(p)["project"]}
+    expect("the probe names them", "blueprint/src/**/*.tex, papers/**/*.tex" in items.get("LaTeX documents", {}).get("detail", ""))
+    (p / "root.tex").write_text("\\documentclass{book}\n", encoding="utf-8")
+    expect("a main file at the root takes the root's files and each folder that is no document's own",
+           latex_globs(p) == ["*.tex", "figs/**/*.tex", "plain/**/*.tex", "blueprint/src/**/*.tex", "papers/**/*.tex"], str(latex_globs(p)))
+    pending = lambda: "`### Reviews`" in str([s for s in probe(p)["upgrade"]["steps"] if s["item"] == "instructions"])
+    before = pending()
+    (p / "papers" / "sec" / "s.tex").write_text("\\printbibliography\n", encoding="utf-8")
+    expect("a LaTeX document that writes a bibliography asks for the reviews part, as a References section does", not before and pending(),
+           str(probe(p)["upgrade"]))
+    (tmp / "no-latex").mkdir()
+    expect("a tree with none has no item", not any(it["item"] == "LaTeX documents" for it in probe(tmp / "no-latex")["project"]))
+
+
 def installed_scenarios(tmp, v, expect):
     """The pins against an install record: which entry is the project's, and the steps and releases each case names."""
     p = tmp / "pinned"
@@ -797,6 +822,7 @@ def selftest_run():
         expect("the report ends its upgrade section with the one line, which is no pending step",
                text.count("/formal:formal-init") == 1 and f"\n  {FORMAL_LINE}\n\nsetup probe: " in text and "no upgrade step pending" in text.splitlines()[-1], text[-600:])
         (bare / "formal.toml").unlink()
+        latex_scenarios(Path(tmp), expect)
         installed_scenarios(Path(tmp), v, expect)
         upgrade_scenarios(Path(tmp), v, expect)
         latest_scenarios(Path(tmp), v, expect)
