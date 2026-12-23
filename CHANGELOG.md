@@ -9,6 +9,17 @@ The `research` plugin:
 - `flow report whatsnext` names its list of ranked cards that are blocked or parked for what it is, `Ranked, and blocked or parked:`; it called them passed over at the refill, which a refill that filled the hand higher up never reached.
 - `flow state`'s first line on a project set up by an older release says to run the setup before the records are committed, since a hook pinned at the older release can refuse what the newer script writes.
 
+The `formal` plugin:
+
+- `formal probe` finds the workspace of a project whose documentation build is a nested package requiring it, where it found none and `formal init` wrote placeholders.
+- `formal init` and the probe's proposals take only the libraries a manifest can be made of: left out, and named with why, is one with no root module, one that is no default target where another library is, and one whose package the workspace does not require; a package left with none has no manifest.
+- A library under `srcDir` is bound at the directory its files are in, where it was bound at its package's, which holds none of them.
+- A `lakefile.lean` is read without its comments, a library's `roots` are read from it, and a `require` path written in parts (`".." / "lib"`) is read whole.
+- The proposed commands begin with the `lake build` that names the libraries, and `formal init` makes the directory the manifests go to.
+- Where the workspace is the project's root, `formal init` binds `PROVER.md` as the prover's standing instructions in place of the root's `AGENTS.md` or `CLAUDE.md`, and keeps `formal.toml` out of what ships.
+- `formal handoffcheck` in such a workspace takes a path into `papers/` or `docs/` as it is, where it asked for a `../` that leads out of the project.
+- A new setup writes `umbrellas = false`, so a main file that imports some modules through others passes `formal check`; a module no root reaches still fails it, and an existing `formal.toml` is read as before.
+
 ## v0.17.4 — 2026-12-23
 
 **Upgrading**: move the plugins and the hooks' `rev` as [Install](docs/install.md#following-the-releases) says and restart; no record changes, and two checks read what they passed over before.

@@ -563,10 +563,25 @@ def files_scenarios(root, expect):
 def structure_scenarios(root, expect):
     """`formal check` reading the tree against the manifests, the umbrellas and the package order."""
     toml = root / "formal.toml"
-    saved = toml.read_text(encoding="utf-8")
+    written = toml.read_text(encoding="utf-8")
+    saved = written.replace("umbrellas = false", "umbrellas = true")
+    toml.write_text(saved, encoding="utf-8")
     manifest = root / "scripts" / "decls.txt"
     umbrella = root / "ws" / "Lib.lean"
     full = umbrella.read_text(encoding="utf-8")
+    toml.write_text(written, encoding="utf-8")
+    (root / "ws" / "Lib" / "Z.lean").write_text("theorem z : True := trivial\n", encoding="utf-8")
+    umbrella.write_text("import Lib.A\n", encoding="utf-8")  # A imports nothing of B: B is reached by no import, or through A below
+    (root / "ws" / "Lib" / "A.lean").write_text("import Lib.B\nimport Lib.C\n" + (a_text := (root / "ws" / "Lib" / "A.lean").read_text(encoding="utf-8")), encoding="utf-8")
+    code, out = quiet(do_check, Config(root))
+    expect("check: as init writes it, a module nobody imports fails as missing from the manifest, with the way it comes to be",
+           code == 1 and "missing: Lib.Z" in out and "one that stays missing is imported by no root of [packages]" in out and "does not import" not in out, out[-400:])
+    (root / "ws" / "Lib" / "Z.lean").unlink()
+    code, out = quiet(do_check, Config(root))
+    expect("check: as init writes it, a main file that imports some modules through others passes", code == 0, out[-400:])
+    (root / "ws" / "Lib" / "A.lean").write_text(a_text, encoding="utf-8")
+    umbrella.write_text(full, encoding="utf-8")
+    toml.write_text(saved, encoding="utf-8")
     (root / "ws" / "Lib" / "Z.lean").write_text("theorem z : True := trivial\n", encoding="utf-8")
     code, out = quiet(do_check, Config(root))
     expect("check: a module the manifest does not list, and its umbrella's omission, are problems",
@@ -644,7 +659,7 @@ def structure_scenarios(root, expect):
     (root / "ws" / "up").rmdir()
     umbrella.write_text(full, encoding="utf-8")
     manifest.write_text(FIXTURE_MANIFEST, encoding="utf-8")
-    toml.write_text(saved, encoding="utf-8")
+    toml.write_text(written, encoding="utf-8")
 
 
 def package_scenarios(root, expect):
@@ -844,7 +859,7 @@ def init_scenarios(root, expect):
     """`formal init` in a project whose other bindings already say what formal.toml repeats: the instructions
     file the workspace has, the records, the log and the citation key."""
     (root / "lean" / "inner").mkdir(parents=True)
-    (root / "lean" / "lakefile.toml").write_text('name = "proj"\n\n[[lean_lib]]\nname = "Proj"\n', encoding="utf-8")
+    (root / "lean" / "lakefile.toml").write_text('name = "proj"\n\n[[lean_lib]]\nname = "Proj"\n\n[[require]]\nname = "inner"\npath = "inner"\n', encoding="utf-8")
     (root / "lean" / "CLAUDE.md").write_text("# rules\n", encoding="utf-8")
     # the formal plugin on its own: no flow.toml, no library.toml, and `init` still writes a formal.toml that reads, its record bindings empty
     quiet(do_init, root, "lean")
@@ -895,6 +910,162 @@ def init_scenarios(root, expect):
     expect("init: with several packages each takes a manifest under its package's name",
            cfg.manifests == [root / "scripts" / "proj-decls.txt", root / "scripts" / "inner-decls.txt"]
            and "--roots Inner --out ../scripts/inner-decls.txt" in cfg.generate and "--own" not in cfg.generate, f"{cfg.manifests} {cfg.generate}")
+
+
+def lake_scenarios(tmp, expect):
+    """What `probe` and `init` read of lakefiles: which libraries get a manifest, under which directory, in which package."""
+    def make(name, files):
+        root = tmp / name
+        for rel, text in files.items():
+            (root / rel).parent.mkdir(parents=True, exist_ok=True)
+            (root / rel).write_text(text, encoding="utf-8")
+        return root
+
+    lib = lambda name, more="": f'[[lean_lib]]\nname = "{name}"\n{more}'
+    packages = lambda root: {r: d.relative_to(root).as_posix() for r, d in Config(root).packages.items()}
+
+    for form, files in (("lakefile.toml", {"lakefile.toml": 'name = "p"\n' + lib("P"),
+                                           "docbuild/lakefile.toml": 'name = "docs"\n[[require]]\nname = "p"\npath = "../"\n'}),
+                        ("lakefile.lean", {"lakefile.lean": "package p\nlean_lib P\n",
+                                           "docbuild/lakefile.lean": 'package docs\nrequire p from ".."\n'})):
+        root = make(f"docs-{form}", {**files, "P.lean": ""})
+        rep = probe(root)
+        text = render_probe(rep)
+        expect(f"probe: a package requiring the one it lies in ({form}) is a package of that workspace, and takes no manifest",
+               [w["dir"] for w in rep["workspaces"]] == ["."] and [p["dir"] for p in rep["workspaces"][0]["packages"]] == [".", "docbuild"]
+               and "package docs at docbuild/: no library, so no manifest" in text, text)
+        _, out = quiet(do_init, root, ".")
+        cfg = Config(root)
+        expect(f"init: a package with no library ({form}) has no manifest and no place in the package order",
+               [m.name for m in cfg.manifests] == ["decls.txt"] and cfg.package_order == [] and "<Root>" not in cfg.generate
+               and "from the lakefiles of 1 package(s)" in out, f"{cfg.manifests} {cfg.package_order} {out}")
+
+    root = make("left", {"lakefile.toml": 'name = "p"\ndefaultTargets = ["p/P:shared", "@p/Loose"]\n' + lib("P") + lib("Tests") + lib("Loose"),
+                         "P.lean": "", "Tests.lean": "", "Loose/A.lean": ""})
+    rep = probe(root)
+    text = render_probe(rep)
+    expect("probe: a library that is no default target and one with no root module are left out, each said with why",
+           rep["workspaces"][0]["roots"] == ["P"] and "library Tests left out: no default target of the lakefile" in text
+           and "library Loose left out: no root module Loose.lean; a file Loose.lean importing its modules would give it one" in text, text)
+    gen = [x for x in rep["proposals"] if x["item"] == "manifest of ."][0]["commands"]
+    expect("probe: the build it prints names the libraries taken", gen[1] == "lake build P" and "--roots P " in gen[2], str(gen))
+    (root / "formal.toml").write_text('[manifest]\ngenerate = "lake env lean --run DeclManifest.lean --roots P,Tests --out ../d.txt"\n', encoding="utf-8")
+    gen = [x for x in probe(root)["proposals"] if x["item"] == "manifest of ."][0]["commands"]
+    expect("probe: a left-out library a bound command names is built too", gen[1] == "lake build P Tests", str(gen))
+
+    root = make("nodefault", {"lakefile.toml": 'name = "p"\n' + lib("P") + lib("Tests"), "P.lean": "", "Tests.lean": ""})
+    rep = probe(root)
+    gen = [x for x in rep["proposals"] if x["item"] == "manifest of ."][0]["commands"]
+    expect("probe: with no default target at all every library is taken, and the build is told by name",
+           rep["workspaces"][0]["roots"] == ["P", "Tests"] and gen[1] == "lake build P Tests" and "left out" not in render_probe(rep), str(gen))
+
+    root = make("srcdir", {"lakefile.toml": 'name = "p"\nsrcDir = "src/"\n' + lib("P") + lib("Q", 'srcDir = "q"\n'), "src/P.lean": "", "src/q/Q.lean": "",
+                           "up/lakefile.lean": 'package up where\n  srcDir := "."\nlean_lib U where\n  srcDir := "lean"\n', "up/lean/U.lean": ""})
+    (root / "lakefile.toml").write_text((root / "lakefile.toml").read_text(encoding="utf-8") + '[[require]]\nname = "up"\npath = "up"\n', encoding="utf-8")
+    quiet(do_init, root, ".")
+    cfg = Config(root)
+    expect("init: [packages] binds each root under the package's srcDir and the library's", packages(root) == {"P": "src", "Q": "src/q", "U": "up/lean"},
+           str(packages(root)))
+    (root / "src" / "P.lean").write_text("import U\n", encoding="utf-8")
+    (root / "up" / "lean" / "U.lean").write_text("import P\n", encoding="utf-8")
+    for m in cfg.manifests:
+        m.write_text("", encoding="utf-8")
+    _, out = quiet(do_check, cfg)
+    expect("check: a root below its package is ranked by that package in the package order",
+           "up/lean/U.lean imports P, against the package order up -> ." in out and "src/P.lean imports" not in out, out[-600:])
+    root = make("srcdir-lean", {"lakefile.lean": 'package p where\n  srcDir := "src"\nlean_lib P\n', "src/P.lean": ""})
+    quiet(do_init, root, ".")
+    expect("init: a lakefile.lean's package srcDir is read", packages(root) == {"P": "src"}, str(packages(root)))
+
+    root = make("text", {"lakefile.lean": '/- outer /- nested -/\nlean_lib Gone\n-/\n-- lean_lib Also\npackage «my-pkg»\n@[default_target]\n'
+                                          'lean_lib «my-lib»\n@[default_target]\nlean_lib Many where\n  roots := #[`Many, `«two-b», `Many.Sub]\n',
+                         "my-lib.lean": "", "Many.lean": "", "two-b.lean": ""})
+    name, libs = lake_libs(root)
+    expect("lakefile.lean: nested comments dropped, «quoted» names and roots read whole",
+           name == "my-pkg" and [(x["name"], x["roots"]) for x in libs] == [("my-lib", ["my-lib"]), ("Many", ["Many", "two-b", "Many.Sub"])], str(libs))
+    expect("lakefile.lean: a root with dots binds under its first part", list(lake_roots(root)[1]) == ["my-lib", "Many", "two-b"], str(lake_roots(root)[1]))
+
+    root = make("bare", {"lakefile.toml": 'name = "p"\n[[require]]\nname = "inner"\npath = "inner"\n',
+                         "inner/lakefile.toml": 'name = "inner"\n' + lib("P") + '[[require]]\nname = "twin"\npath = "twin"\n', "inner/P.lean": "",
+                         "inner/twin/lakefile.toml": 'name = "twin"\n' + lib("P"), "inner/twin/P.lean": ""})
+    text = render_probe(probe(root))
+    expect("probe: the workspace's own package with no library is said to take no manifest",
+           "the workspace's own package: no library, so no manifest" in text, text)
+    _, out = quiet(do_init, root, ".")
+    expect("init: a root two packages declare is bound once, and the other is said", packages(root) == {"P": "inner"}
+           and "a second package declares it, at inner/twin/" in out, out)
+
+    root = make("unrequired", {"lakefile.lean": '/-\nrequire example from "example"\n-/\npackage p\nlean_lib P\n', "P.lean": "",
+                               "example/lakefile.toml": 'name = "example"\n' + lib("E"), "example/E.lean": ""})
+    text = render_probe(probe(root))
+    computed = make("computed", {"lakefile.lean": 'package p\nrequire example from (here ++ "/example")\nlean_lib P\n', "P.lean": "",
+                                 "example/lakefile.toml": 'name = "example"\n' + lib("E"), "example/E.lean": ""})
+    before = render_probe(probe(computed))
+    (computed / "lake-manifest.json").write_text('{"version": "1.2.0", "packages": [{"type": "path", "name": "example", "dir": "./example"}, {"type": "git", "name": "x"}]}')
+    expect("probe: a package whose path the lakefile computes is taken where lake-manifest.json records it, and is left out where nothing read does",
+           "library E left out" in before and "library E left out" not in render_probe(probe(computed)), render_probe(probe(computed)))
+    (computed / "lake-manifest.json").write_text('["not a manifest"]')
+    expect("probe: a lake-manifest.json that is none of Lake's is passed over", "library E left out" in render_probe(probe(computed)))
+    quiet(do_init, root, ".")
+    cfg = Config(root)
+    gen = [x for x in probe(root)["proposals"] if x["item"] == "manifest of ."][0]["commands"]
+    expect("probe: a package under the workspace that it does not require is left out, since Lake cannot build it from there",
+           "library E left out: no path the workspace is read to require leads to its package" in text and "package example at example/: no library taken, so no manifest" in text
+           and packages(root) == {"P": "."} and gen[1] == "lake build P", f"{text} {gen}")
+
+    # a requires b through m, and b requires c through n: m and n have no library; `..` / `x` is a path written in parts
+    root = make("through", {"lakefile.lean": 'package p\nrequire a from "a"\nlean_lib P\n', "P.lean": "",
+                            "a/lakefile.lean": 'package a\nrequire m\n  from ".." / "m"\nlean_lib A\n', "a/A.lean": "",
+                            "m/lakefile.toml": 'name = "m"\n[[require]]\nname = "b"\npath = "../b"\n',
+                            "b/lakefile.toml": 'name = "b"\n' + lib("B") + '[[require]]\nname = "n"\npath = "../n"\n', "b/B.lean": "",
+                            "n/lakefile.toml": 'name = "n"\n[[require]]\nname = "c"\npath = "../c"\n',
+                            "c/lakefile.toml": 'name = "c"\n' + lib("C"), "c/C.lean": ""})
+    quiet(do_init, root, ".")
+    cfg = Config(root)
+    expect("init: the package order follows a requirement through a package with no library, which has no place in it",
+           [d.relative_to(root).as_posix() for d in cfg.package_order] == ["c", "b", "a", "."], str(cfg.package_order))
+
+    # umbrellas = true, the root under srcDir: a module the package declares as a library root of its own stands outside the umbrella
+    root = make("umbrella-src", {"lakefile.toml": 'name = "p"\nsrcDir = "src"\n' + lib("P") + lib("Own", 'roots = ["P.Own"]\n'),
+                                 "src/P.lean": "", "src/P/Own.lean": "", "src/P/Left.lean": ""})
+    quiet(do_init, root, ".")
+    (root / "formal.toml").write_text((root / "formal.toml").read_text(encoding="utf-8").replace("umbrellas = false", "umbrellas = true"), encoding="utf-8")
+    (root / "scripts" / "decls.txt").write_text("# own roots: P\nmodule P 0\nmodule P.Left 0\nmodule P.Own 0\n", encoding="utf-8")
+    _, out = quiet(do_check, Config(root))
+    expect("check: with umbrellas = true, a root under srcDir reads its package's lakefile for the roots that stand outside",
+           "P.lean does not import P.Left" in out and "does not import P.Own" not in out, out[-600:])
+
+    # a root two libraries share is bound where the library of that very name has it, whichever is declared first
+    root = make("shared", {"lakefile.toml": 'name = "p"\n' + lib("Tests", 'roots = ["P.Tests"]\nsrcDir = "t"\n') + lib("P"), "P.lean": "", "t/P.lean": ""})
+    expect("probe: a library rooted at `P` binds it before one rooted at `P.Tests`", lake_roots(root)[1] == {"P": "."}, str(lake_roots(root)[1]))
+
+    # a directory of one package that package_order names, with no lakefile of its own, keeps its own rank
+    root = make("ordered-dirs", {"ws/lakefile.toml": 'name = "p"\n', "ws/low/Low.lean": "import Top\n", "ws/Top.lean": "",
+                                 "scripts/decls.txt": "# own roots: Low Top\nmodule Low 0\nmodule Top 0\n",
+                                 "formal.toml": '[workspace]\ndir = "ws"\npackage_order = ["low", "."]\n[manifest]\nfiles = ["scripts/decls.txt"]\n'
+                                                '[packages]\nLow = "low"\nTop = "."\n'})
+    _, out = quiet(do_check, Config(root))
+    expect("check: a directory package_order names ranks its root, with no lakefile of its own", "low/Low.lean imports Top, against the package order" in out, out[-600:])
+
+    root = make("whole", {"lakefile.toml": 'name = "p"\n' + lib("P"), "P.lean": "", "AGENTS.md": "# every session's\n", "papers/a.md": ""})
+    _, out = quiet(do_init, root, "./")
+    text = (root / "formal.toml").read_text(encoding="utf-8")
+    cfg = Config(root)
+    four = ('instructions = "PROVER.md"', 'scan = ["**/*.lean"]', 'ship = ["."]', 'exclude = ["PROVER.md", "formal.toml"]')
+    expect("init at the root: PROVER.md for the prover's rules, paths with no ./, formal.toml left out of what ships",
+           all(f"\n{ln}" in text for ln in four) and 'dir = "."' in text and '"./' not in text, text)
+    expect("init at the root says what it chose, and makes the manifests' directory",
+           "instructions is PROVER.md, a file of its own" in out and "exclude names formal.toml too" in out
+           and "The prover workspace is the project root" in out and (root / "scripts").is_dir(), out)
+    draft = "<prompt session=fresh>\nT\nRead papers/a.md.\nRefute first: n = 1.\nCommissioned: `foo`.\n</prompt>\n"
+    expect("handoffcheck in a root workspace takes a path from the root as it is",
+           not any("root-relative path" in x for x in check_handoff(draft, cfg)[0]), str(check_handoff(draft, cfg)[0]))
+    git_ = lambda *a: subprocess.run(["git", *a], cwd=root, capture_output=True, text=True)
+    if shutil.which("git") and git_("init", "-q").returncode == 0:
+        (root / "formal.toml").write_text(text.replace("sanctioned = []\n", 'sanctioned = []\n[[register.class]]\nname = "v"\npatterns = [\'\\bsecretword\\b\']\n'), encoding="utf-8")
+        git_("add", "-A")
+        code, out = quiet(do_register, Config(root))
+        expect("register at the root passes over formal.toml, whose patterns match their own text", code == 0, out[-300:])
 
 
 def resolve_scenarios(root, expect):
@@ -1656,7 +1827,7 @@ def selftest_cases():
         expect("probe reports formal.toml absent, no lean server, no hook, and no item on the flow's evidence",
                by["formal.toml"]["need"] == "absent" and "flow.toml [evidence]" not in by and not by["prover language server (.mcp.json)"]["ok"] and not by["formal-check hook"]["ok"])
         gen = [p for p in rep["proposals"] if p["item"] == "manifest of ws"]
-        expect("probe proposes the generate command with the roots found", gen and "--roots ALT,Guards --out ../scripts/decls.txt" in gen[0]["commands"][1])
+        expect("probe proposes the generate command with the roots found", gen and gen[0]["commands"][1] == "lake build ALT Guards" and "--roots ALT,Guards --out ../scripts/decls.txt" in gen[0]["commands"][2])
         def lsp_commands(path):
             was = os.environ.get("PATH")
             os.environ["PATH"] = path
@@ -1698,7 +1869,7 @@ def selftest_cases():
         (root / "lib" / "deep" / "base").mkdir(parents=True)
         (root / "lib" / "deep" / "base" / "lakefile.toml").write_text('name = "base"\n\n[[lean_lib]]\nname = "Base"\nroots = ["Base"]\n', encoding="utf-8")
         with open(root / "ws" / "lakefile.toml", "a", encoding="utf-8") as f:
-            f.write('\n[[require]]\nname = "base"\npath = "../lib/deep/base"\n')
+            f.write('\n[[require]]\nname = "base"\npath = "../lib/deep/base"\n[[require]]\nname = "inner"\npath = "inner"\n')
         rep = probe(root)
         ws = {w["dir"]: w for w in rep["workspaces"]}
         pk = {p["dir"]: p for p in ws.get("ws", {}).get("packages", [])}
@@ -1706,15 +1877,15 @@ def selftest_cases():
                set(ws) == {"ws", "other"} and set(pk) == {".", "inner", "../lib/deep/base"} and pk["inner"]["roots"] == ["Inner"], str(pk))
         gen = [p for p in rep["proposals"] if p["item"] == "manifest of ws"][0]["commands"]
         expect("probe proposes the generator once, in the workspace, one command per package, the default --own left to it",
-               len(gen) == 4 and not any("--own" in c for c in gen) and "--roots Inner --out" in gen[3]
-               and "--out ../scripts/inner-decls.txt" in gen[3], str(gen))
+               len(gen) == 5 and gen[1] == "lake build ALT Guards base/Base inner/Inner" and not any("--own" in c for c in gen)
+               and "--roots Inner --out" in gen[4] and "--out ../scripts/inner-decls.txt" in gen[4], str(gen))
         (root / "ws" / "DeclManifest.lean").write_text("-- an older release's generator\n", encoding="utf-8")
         rep = probe(root)
         ws = {w["dir"]: w for w in rep["workspaces"]}
         expect("probe names a generator that differs from the skill's copy as stale, with the copy as a proposal",
                ws["ws"]["generator"] and ws["ws"]["generator_stale"] and "STALE" in render_probe(rep)
                and any(p["item"] == "generator of ws" and "copy the land skill's scripts/DeclManifest.lean over ws/DeclManifest.lean" in p["commands"][0]
-                       and len(p["commands"]) == 4 and "--roots ALT,Guards" in p["commands"][1] for p in rep["proposals"])
+                       and len(p["commands"]) == 5 and "--roots ALT,Guards" in p["commands"][2] for p in rep["proposals"])
                and not any(p["item"] == "manifest of ws" for p in rep["proposals"]))
         (root / "ws" / "DeclManifest.lean").write_bytes((Path(__file__).resolve().parent / "DeclManifest.lean").read_bytes())
         rep = probe(root)
@@ -1725,17 +1896,17 @@ def selftest_cases():
         rep = probe(root)
         gen = [p for p in rep["proposals"] if p["item"] == "generator of ws"][0]["commands"]
         expect("probe's generator proposal prints the bound commands as bound, and none naming a default file",
-               gen[1:] == ["gen-one", "gen-two"] and not any("decls.txt" in c for c in gen[1:]), str(gen))
+               gen[2:] == ["gen-one", "gen-two"] and not any("decls.txt" in c for c in gen[2:]), str(gen))
         (root / "formal.toml").write_text('[manifest]\nfiles = ["scripts/mine.txt"]\ngenerate = "gen-one"\n', encoding="utf-8")
         rep = probe(root)
         expect("probe's generator proposal prints a bound command written as one string, as `formal init` writes it for one package",
-               [p for p in rep["proposals"] if p["item"] == "generator of ws"][0]["commands"][1:] == ["gen-one"])
+               [p for p in rep["proposals"] if p["item"] == "generator of ws"][0]["commands"][2:] == ["gen-one"])
         (root / "formal.toml").write_text('[manifest]\nfiles = ["scripts/mine.txt"]\ngenerate = ["gen-one", "gen-two"]\n', encoding="utf-8")
         (root / "ws" / "DeclManifest.lean").unlink()
         rep = probe(root)
         gen = [p for p in rep["proposals"] if p["item"] == "manifest of ws"][0]["commands"]
         expect("probe's manifest proposal prints the bound commands as bound, and none naming a default file",
-               gen[1:] == ["gen-one", "gen-two"] and not any("decls.txt" in c for c in gen[1:]), str(gen))
+               gen[2:] == ["gen-one", "gen-two"] and not any("decls.txt" in c for c in gen[2:]), str(gen))
         (root / "formal.toml").unlink()
         quiet(do_init, root, "ws")
         cfg = Config(root)
@@ -1857,5 +2028,7 @@ def selftest_cases():
                 os.environ["CLAUDE_CONFIG_DIR"] = saved
     with tempfile.TemporaryDirectory() as tmp:
         init_scenarios(Path(tmp), expect)
+    with tempfile.TemporaryDirectory() as tmp:
+        lake_scenarios(Path(tmp).resolve(), expect)
     print(f"formal selftest: {'OK' if not bad else str(len(bad)) + ' FAILED: ' + '; '.join(bad)}")
     return 1 if bad else 0

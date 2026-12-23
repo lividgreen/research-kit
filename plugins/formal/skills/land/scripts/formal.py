@@ -87,8 +87,9 @@ instructions = "{instructions}"   # the prover session's standing rules, read fi
 # The package directories (relative to the workspace) from the lowest, the workspace's own last: no
 # module of a package imports a module of a package after it.  Empty: the direction is not checked.
 package_order = {order}
-# Each root's `<Root>.lean` imports every module under `<Root>/`, the umbrella `formal check` reads.
-umbrellas = true
+# true: `formal check` also asks that each root's `<Root>.lean` imports every module under `<Root>/` itself.  A module no
+# root reaches is missing from the manifest and fails the check either way.
+umbrellas = {umbrellas}
 
 [manifest]
 # The declaration manifests, one per package, in the row grammar `formal --help` prints; this
@@ -99,8 +100,8 @@ files = {files}
 generate = {generate}
 
 [packages]
-# library root = the package directory it sits in, relative to the workspace: `<Root>.lean`
-# and `<Root>/` are there.  One line per root.
+# library root = the directory it sits in (the package's, or its `srcDir`), relative to the workspace:
+# `<Root>.lean` and `<Root>/` are there.  One line per root.
 {packages}
 
 [documents]
@@ -149,8 +150,8 @@ sanctioned = []
 # allow = ['^Mathlib/', '^Average\\.lean$']
 
 [handoff]
-# The project's own directories (its documents, its scripts) a handoff may name: a path into one
-# arrives `../`-prefixed, since the prover session runs from the workspace.
+# The project's own directories (its documents, its scripts) a handoff may name.  The prover session runs from the
+# workspace, so a path into one arrives `../`-prefixed where the workspace is a directory of the project.
 root_dirs = ["papers", "docs"]
 # Phrases a handoff never carries (material the prover session must not learn of).
 banned = []
@@ -164,7 +165,7 @@ id_prefixes = {id_prefixes}
 meta_names = {meta_names}
 key_patterns = {key_patterns}
 """
-INIT_DEFAULTS = {"files": '["scripts/decls.txt"]', "packages": '# Lib = "."', "order": "[]",
+INIT_DEFAULTS = {"umbrellas": "false", "files": '["scripts/decls.txt"]', "packages": '# Lib = "."', "order": "[]",
                  "generate": '"lake env lean --run DeclManifest.lean --roots <Root> --out ../scripts/decls.txt"',
                  "records": "[]", "id_prefixes": "[]", "meta_names": "[]", "key_patterns": "[]"}
 
@@ -885,7 +886,7 @@ def check_handoff(text, cfg):
     # a path's FIRST segment only, `./` allowed: an absolute path, `~/…`, a URL and a path under another
     # directory are not under the project root by these names, and `../papers/` is the right form
     first = r"(?<![\w./~:\\-])(?:\./)?"
-    if cfg.root_dirs:
+    if cfg.root_dirs and cfg.workspace_name.strip("./"):  # a workspace that is the root names them as they are
         root_rel = re.compile(first + r"(" + "|".join(re.escape(d) for d in cfg.root_dirs) + r")/")
         for m in root_rel.finditer(body):
             problems.append(f"line {line_of(text, off + m.start())}: root-relative path `{m.group(0)}…` — paths are "
@@ -2566,6 +2567,13 @@ def own_problems(cfg, tree, regen, read, imports=None):
     return problems
 
 
+def package_dir(cfg, d):
+    """The directory of the package a root's directory lies in: the nearest one at or above it that has a lakefile or that
+    [workspace] package_order names, since a library under `srcDir` sits below its package; the directory itself where none does."""
+    named = {pd.resolve() for pd in cfg.package_order}
+    return next((p for p in (d.resolve(), *d.resolve().parents) if p in named or has_lakefile(p)), d.resolve())
+
+
 def structure_problems(cfg, read):
     """The manifests' modules against the tree, each root's umbrella, the roots each manifest read as own, and the
     import direction between packages; `read` is {manifest: (its text, its rows)}."""
@@ -2579,7 +2587,8 @@ def structure_problems(cfg, read):
     regen = cfg.generate or "the command formal.toml binds in [manifest] generate"
     if missing or extra:
         problems.append(f"the manifests' modules are not the tree's (missing: {', '.join(missing) or '-'}; extra: "
-                        f"{', '.join(extra) or '-'}) — regenerate them in the workspace: {regen}")
+                        f"{', '.join(extra) or '-'}) — regenerate them in the workspace: {regen}"
+                        + ("; one that stays missing is imported by no root of [packages]" if missing else ""))
     if unbound:
         problems.append(f"the manifests count modules under roots [packages] does not bind: {', '.join(unbound)}")
     problems += own_problems(cfg, tree, regen, read, imports)
@@ -2590,7 +2599,7 @@ def structure_problems(cfg, read):
                 continue
             own = {m for m in tree if m.startswith(root + ".")}
             # a module a lakefile declares as a library root of its own stands outside the umbrella
-            libs = {r for r in lake_lib_modules(d) if r != root}
+            libs = {r for r in lake_lib_modules(package_dir(cfg, d)) if r != root}
             imported = {m for m in imports_of(umbrella) if m.startswith(root + ".")}
             rel = umbrella.relative_to(cfg.root).as_posix()
             for m in sorted(own - imported - libs):
@@ -2600,8 +2609,9 @@ def structure_problems(cfg, read):
     if cfg.package_order:
         rank = {}
         for root, d in cfg.packages.items():
+            held = package_dir(cfg, d)
             for i, pd in enumerate(cfg.package_order):
-                if d.resolve() == pd.resolve():
+                if held == pd.resolve():
                     rank[root] = i
         for pd in cfg.package_order:
             if not pd.is_dir():
@@ -2668,35 +2678,59 @@ def do_init(root, workspace, force=False):
     fill = dict(INIT_DEFAULTS)
     notes = []
     ws = (root / workspace).resolve()
-    found = [f for f in ("AGENTS.md", "CLAUDE.md") if (ws / f).is_file()]
-    instructions = f"{workspace}/{found[0] if found else 'AGENTS.md'}"
+    whole = ws == Path(root).resolve()  # the project is the workspace: its AGENTS.md is every session's, and not the prover's rules
+    instructions, found = init_instructions_file(root, workspace)
     if found:
-        notes.append(f"[workspace] instructions is the {found[0]} the workspace has")
+        notes.append(f"[workspace] instructions is the {found} the workspace has")
+    if whole:
+        workspace = "."
+        notes.append(f"[workspace] instructions is {instructions}, a file of its own: the workspace is the project's root, whose AGENTS.md or CLAUDE.md every session reads")
     w = next((w for w in probe(root)["workspaces"] if (root / w["dir"]).resolve() == ws), None) if has_lakefile(ws) else None
     if w and any(p["roots"] for p in w["packages"]):
         files, cmds = manifest_commands(Path(root).resolve(), ws, w["packages"])
         fill["files"] = json.dumps(files)
         fill["generate"] = json.dumps(cmds[0]) if len(cmds) == 1 else "[\n" + "".join(f"  {json.dumps(c)},\n" for c in cmds) + "]"
-        if len(w["packages"]) > 1:
-            order, left = [], list(w["packages"])
+        made = [p["dir"] for p in w["packages"] if p["roots"]]
+        for f in files:  # the generator writes into a directory that stands
+            (Path(root) / f).parent.mkdir(parents=True, exist_ok=True)
+        if len(made) > 1:
+            order, left = [], list(w["packages"])  # over all: a requirement may pass through a package with no library
             while left:  # a package another requires comes before it; a cycle, which Lake refuses, is left unordered
                 ready = sorted([p for p in left if all(r in order for r in p["requires"])] or left, key=lambda p: p["dir"] == ".")
                 order += [ready[0]["dir"]]
                 left.remove(ready[0])
-            fill["order"] = json.dumps(order)
-        fill["packages"] = "\n".join(f"{r if re.fullmatch(r'[A-Za-z0-9_-]+', r) else json.dumps(r)} = {json.dumps(p['dir'])}"
-                                     for p in w["packages"] for r in p["roots"])
+            fill["order"] = json.dumps([d for d in order if d in made])
+        bound = {}  # a root two packages declare is one key: the first binds it, and the other is said
+        for p in w["packages"]:
+            for r in p["roots"]:
+                if bound.setdefault(r, p["root_dirs"][r]) != p["root_dirs"][r]:
+                    notes.append(f"[packages] binds the root {r} at {bound[r]}/; a second package declares it, at {p['root_dirs'][r]}/")
+        fill["packages"] = "\n".join(f"{r if re.fullmatch(r'[A-Za-z0-9_-]+', r) else json.dumps(r)} = {json.dumps(d)}" for r, d in bound.items())
     handoff, read = handoff_bindings(root)
     fill.update(handoff)
     if handoff:
         notes.append(f"[handoff] {', '.join(sorted(handoff))} from {' and '.join(read)}")
-    toml.write_text(INIT_TOML.format(ws=workspace, instructions=instructions, **fill), encoding="utf-8")
-    print("wrote formal.toml" + (f", [packages] and [manifest] filled from the lakefiles of {len(w['packages'])} package(s)"
+    text = INIT_TOML.format(ws=workspace, instructions=instructions, **fill)
+    if whole:  # paths of the root, and formal.toml, which holds the register's own patterns, is no file that ships
+        text = text.replace('"./', '"').replace(f'exclude = ["{instructions}"]', f'exclude = ["{instructions}", "formal.toml"]')
+        notes.append("[register] exclude names formal.toml too, whose patterns would match their own text")
+    toml.write_text(text, encoding="utf-8")
+    print("wrote formal.toml" + (f", [packages] and [manifest] filled from the lakefiles of {sum(bool(p['roots']) for p in w['packages'])} package(s)"
                                  if w and any(p["roots"] for p in w["packages"]) else ""))
     for n in notes:
         print(f"  {n}")
     print()
     print(init_instructions(workspace, instructions), end="")
+
+
+def init_instructions_file(root, workspace):
+    """The file `formal init` binds as the prover session's standing rules, from the root, and the one of the workspace's own it is, or
+    None: AGENTS.md, else CLAUDE.md, of a workspace that is a directory of the project; PROVER.md where it is the root itself."""
+    ws = (Path(root) / workspace).resolve()
+    if ws == Path(root).resolve():
+        return "PROVER.md", None
+    found = [f for f in ("AGENTS.md", "CLAUDE.md") if (ws / f).is_file()]
+    return f"{workspace}/{found[0] if found else 'AGENTS.md'}", found[0] if found else None
 
 
 def init_instructions(workspace, instructions):
@@ -2705,7 +2739,7 @@ def init_instructions(workspace, instructions):
             "- `formal …` here is the land skill's script; a session loads the `land` skill before its first formal command,\n"
             "  and the skill gives the script's path, which changes with each release, so no file of the project names it\n"
             "  and the project keeps no wrapper or make target over it.\n"
-            f"- The prover workspace is `{workspace}/`; its standing rules are `{instructions}`, which the\n"
+            f"- The prover workspace is {'the project root' if workspace in ('.', './') else f'`{workspace}/`'}; its standing rules are `{instructions}`, which the\n"
             "  prover session reads first and which the project's root session never overrides but by naming a file.\n"
             "- Lean work ships as a checked handoff prompt (`formal handoffcheck`), and a handback is landed by\n"
             "  reading the tree, never the report (`formal handback`, `formal readback`), before any document moves.\n"
@@ -2721,8 +2755,7 @@ def print_instructions(root, workspace):
     ws = toml_of(Path(root) / "formal.toml").get("workspace", {})
     ws = ws if isinstance(ws, dict) else {}
     workspace = str(ws.get("dir") or workspace)
-    found = [f for f in ("AGENTS.md", "CLAUDE.md") if (Path(root) / workspace / f).is_file()]
-    return init_instructions(workspace, str(ws.get("instructions") or f"{workspace}/{found[0] if found else 'AGENTS.md'}"))
+    return init_instructions(workspace, str(ws.get("instructions") or init_instructions_file(root, workspace)[0]))
 
 
 # --- selftest -------------------------------------------------------------------------------
@@ -2742,27 +2775,74 @@ def selftest():
 # --- probe ----------------------------------------------------------------------------------
 
 PROBE_SKIP = {".git", ".lake", "node_modules", ".venv", "build", "dist"}
-LIB_RE = re.compile(r"lean_lib\s+(?:«([^»]+)»|([A-Za-z_][\w.]*))")
+LEAN_TARGET = re.compile(r"^[ \t]*(@\[[^\]]*\][ \t\n]*)?(lean_lib|lean_exe|package|require|target|script|extern_lib|input_file|input_dir)\b[ \t\n]*"
+                         r"(?:«([^»]+)»|([^\W\d][\w'.]*))?", re.M)
 
 
-def lake_roots(ws):
-    """The library roots a workspace's lakefile declares (lakefile.toml's [[lean_lib]] names, or
-    lakefile.lean's `lean_lib` declarations), and the package name."""
-    toml = ws / "lakefile.toml"
+def lake_libs(ws):
+    """The package's name and the libraries its lakefile declares, each {"name", "roots", "src", "built"}: its root modules, the
+    directory under the package they sit in (`srcDir`, the package's and the library's) and whether a bare `lake build` builds
+    it, being a default target.  A `lakefile.lean` is read from its text, no expression in it evaluated."""
+    toml, lean = ws / "lakefile.toml", ws / "lakefile.lean"
+    join = lambda *ds: Path(os.path.normpath("/".join(d for d in ds if d) or ".")).as_posix()
     if toml.is_file():
         try:
             raw = tomllib.loads(toml.read_text(encoding="utf-8"))
         except (tomllib.TOMLDecodeError, UnicodeDecodeError):
             return None, []
-        roots = [str(r).split(".")[0] for lib in raw.get("lean_lib", []) if lib.get("name")
-                 for r in (lib.get("roots") or [lib["name"]])]
-        return raw.get("name"), list(dict.fromkeys(roots))
-    lean = ws / "lakefile.lean"
-    if lean.is_file():
-        text = lean.read_text(encoding="utf-8", errors="replace")
-        m = re.search(r"package\s+(?:«([^»]+)»|([A-Za-z_][\w.]*))", text)
-        return (m.group(1) or m.group(2)) if m else None, [a or b for a, b in LIB_RE.findall(text)]
-    return None, []
+        # a target may name its package (`pkg/Lib`, `@pkg/Lib`) and a facet (`Lib:shared`)
+        default = {str(t).rsplit("/", 1)[-1].split(":")[0].lstrip("@") for t in raw.get("defaultTargets", [])}
+        return raw.get("name"), [{"name": str(lib["name"]), "roots": [str(r) for r in lib.get("roots") or [lib["name"]]],
+                                  "src": join(raw.get("srcDir"), lib.get("srcDir")), "built": lib["name"] in default}
+                                 for lib in raw.get("lean_lib", []) if lib.get("name")]
+    if not lean.is_file():
+        return None, []
+    text = strip_comments(lean.read_text(encoding="utf-8", errors="replace"))
+    found = list(LEAN_TARGET.finditer(text))
+    name, src, libs = None, None, []
+    for m, nxt in zip(found, found[1:] + [None]):
+        body = text[m.end():nxt.start() if nxt else len(text)]
+        d = re.search(r'\bsrcDir\s*:=\s*"([^"]+)"', body)
+        if m.group(2) == "package":
+            name, src = m.group(3) or m.group(4), d.group(1) if d else None
+        elif m.group(2) == "lean_lib" and (m.group(3) or m.group(4)):
+            r = re.search(r"\broots\s*:=\s*#\[([^\]]*)\]", body)
+            listed = [x.replace("«", "").replace("»", "") for x in re.findall(r"`+((?:«[^»]*»|[\w'.])+)", r.group(1))] if r else []
+            libs.append({"name": m.group(3) or m.group(4), "roots": listed or [m.group(3) or m.group(4)],
+                         "src": d.group(1) if d else None, "built": "default_target" in (m.group(1) or "")})
+    for lib in libs:
+        lib["src"] = join(src, lib["src"])
+    return name, libs
+
+
+def lake_roots(ws):
+    """The package's name, the library roots a manifest is made of as {root: the directory its files sit in, under the package},
+    the names of their libraries, and the libraries left out, each with why.  Where a bare `lake build` builds some libraries,
+    one it does not build (a test, a tool) is left out; and the generator imports a root module, so one with no such file is."""
+    name, libs = lake_libs(ws)
+    some, taken, names, left = any(lib["built"] for lib in libs), [], [], []
+    for lib in libs:
+        mods = [r for r in lib["roots"] if (ws / lib["src"] / f"{r.split('.')[0]}.lean").is_file()]
+        why = None
+        if some and not lib["built"]:
+            why = "no default target of the lakefile"
+        elif not mods and has_lean(ws / lib["src"]):
+            main = Path(os.path.normpath(f"{lib['src']}/{lib['roots'][0].split('.')[0]}.lean")).as_posix()
+            why = f"no root module {main}; a file {main} importing its modules would give it one"
+        if why:
+            left.append({"library": lib["name"], "why": why, "roots": lib["roots"]})
+        else:
+            names.append(lib["name"])
+            taken += [(r, lib["src"]) for r in mods or lib["roots"]]
+    roots = {}
+    for r, src in sorted(taken, key=lambda t: "." in t[0]):  # a library rooted at `Lib` binds it before one at `Lib.Tests`
+        roots.setdefault(r.split(".")[0], src)
+    return name, roots, names, left
+
+
+def has_lean(d):
+    """Whether a directory holds a `.lean` file of a library: a workspace with none yet is set up by what its lakefile declares."""
+    return any(True for f in lean_files(d) if f.name != "lakefile.lean" and f.name != "DeclManifest.lean")
 
 
 def lake_lib_modules(ws):
@@ -2775,6 +2855,14 @@ def lake_lib_modules(ws):
     return [str(r) for lib in raw.get("lean_lib", []) if lib.get("name") for r in (lib.get("roots") or [lib["name"]])]
 
 
+def build_command(packages, commands):
+    """The build that makes every root module the generate commands import, by the libraries' names: a bare `lake build` builds the
+    default targets of the workspace's own package alone.  A library left out that a bound command's `--roots` names is built too."""
+    named = {r.split(".")[0] for c in commands for v in re.findall(r"--roots[ =]+(\S+)", c) for r in v.split(",")}
+    libs = [(p, n) for p in packages for n in p["libraries"] + [x["library"] for x in p["left_out"] if named & {r.split(".")[0] for r in x["roots"]}]]
+    return " ".join(["lake build", *dict.fromkeys(f"{p['package']}/{n}" if p["dir"] != "." and p["package"] else n for p, n in libs)])
+
+
 def lake_requires(ws):
     """The directories a workspace's lakefile requires by path."""
     toml, lean = ws / "lakefile.toml", ws / "lakefile.lean"
@@ -2785,9 +2873,20 @@ def lake_requires(ws):
             return []
         return [(ws / req["path"]).resolve() for req in raw.get("require", []) if isinstance(req.get("path"), str)]
     if lean.is_file():
-        text = lean.read_text(encoding="utf-8", errors="replace")
-        return [(ws / p).resolve() for p in re.findall(r'^\s*require\s+[^\n]*?\bfrom\s+"([^"]+)"', text, re.M)]
+        text = strip_comments(lean.read_text(encoding="utf-8", errors="replace"))
+        parts = re.findall(r'^\s*require\s+[^\n]*?\s+from\s+("[^"]*"(?:\s*/\s*"[^"]*")*)', text, re.M)  # `".." / "lib"` too
+        return [ws.joinpath(*re.findall(r'"([^"]*)"', p)).resolve() for p in parts]
     return []
+
+
+def lake_locked(ws):
+    """The directories Lake itself last recorded as required by path, in the workspace's lake-manifest.json: every package of the
+    workspace, one whose path a lakefile computes among them; [] where the file is not there or is not read."""
+    try:
+        raw = json.loads((ws / "lake-manifest.json").read_text(encoding="utf-8"))
+        return [(ws / p["dir"]).resolve() for p in raw["packages"] if p.get("type") == "path" and isinstance(p.get("dir"), str)]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return []
 
 
 def has_lakefile(d):
@@ -2805,6 +2904,7 @@ def manifest_commands(root, ws, packages):
     the generator's default reading a condition defined in another package of the workspace as a named one
     and writing the roots it took, which `formal check` holds against [packages]."""
     files, cmds = [], []
+    packages = [p for p in packages if p["roots"]] or packages[:1]
     for p in packages:
         rel = "scripts/" + ("decls.txt" if len(packages) == 1 else f"{p['package'] or Path(p['dir']).name}-decls.txt")
         out = Path(os.path.relpath(root / rel, ws)).as_posix()
@@ -3161,7 +3261,8 @@ def probe(root):
                 found.append(d)
                 queue.append(d)
     # a lakefile under another's directory, or required by path by it, is a package of that workspace
-    inner = {b for a in found for b in found if b != a and (b.is_relative_to(a) or b in lake_requires(a))}
+    # (a package that requires the one it lies in, as a docs build does, is inside it and never the reverse)
+    inner = {b for a in found for b in found if b != a and (b.is_relative_to(a) or b in lake_requires(a) and not a.is_relative_to(b))}
     workspaces = []
     for ws in sorted(set(found) - inner):
         rel = ws.relative_to(root)
@@ -3172,10 +3273,23 @@ def probe(root):
                 if b not in members and b != a and (b.is_relative_to(a) or b in lake_requires(a)):
                     members.append(b)
                     queue.append(b)
+        queue = [ws, *lake_locked(ws)]
+        required = set(queue)  # Lake, run in the workspace, builds these packages and no other
+        while queue:
+            new = [b for b in lake_requires(queue.pop()) if b not in required]
+            required.update(new)
+            queue += new
         packages = []
         for d in members:
-            name, roots = lake_roots(d)
-            packages.append({"dir": Path(os.path.relpath(d, ws)).as_posix(), "package": name, "roots": roots,
+            name, roots, libs, left = lake_roots(d)
+            if d not in required:
+                why = "no path the workspace is read to require leads to its package, and Lake builds no other from there"
+                left += [{"library": n, "why": why, "roots": []} for n in libs]  # no roots: no build names it
+                roots, libs = {}, []
+            at = Path(os.path.relpath(d, ws)).as_posix()
+            packages.append({"dir": at, "package": name, "roots": list(roots), "libraries": libs,
+                             "root_dirs": {r: Path(os.path.normpath(f"{at}/{src}")).as_posix() for r, src in roots.items()},
+                             "left_out": left,
                              "requires": [Path(os.path.relpath(r, ws)).as_posix() for r in lake_requires(d) if r in members]})
         tc = (ws / "lean-toolchain").read_text(encoding="utf-8", errors="replace").strip() if (ws / "lean-toolchain").is_file() else None
         instr = [f for f in ("CLAUDE.md", "AGENTS.md") if (ws / f).is_file()]
@@ -3238,13 +3352,13 @@ def probe(root):
             cmds = bound_generate(root) or manifest_commands(root, root / w["dir"], w["packages"])[1]
             proposals.append({"item": f"manifest of {w['dir']}", "need": "required",
                               "commands": [f"copy DeclManifest.lean from the land skill into {w['dir']}/ (once, in the workspace, "
-                                           "never in a package inside it), then in the workspace after a build:"] + cmds})
+                                           "never in a package inside it), then in the workspace:"] + [build_command(w["packages"], cmds)] + cmds})
         elif w["generator_stale"]:
             cmds = bound_generate(root) or manifest_commands(root, root / w["dir"], w["packages"])[1]
             proposals.append({"item": f"generator of {w['dir']}", "need": "required",
                               "commands": [f"copy the land skill's scripts/DeclManifest.lean over {w['dir']}/DeclManifest.lean, which differs from it "
                                            "(a release changed the generator, unless the difference is the project's own edit, kept on purpose), "
-                                           "then in the workspace after a build:"] + cmds})
+                                           "then in the workspace:"] + [build_command(w["packages"], cmds)] + cmds})
     return {"root": str(root), "environment": env, "workspaces": workspaces, "project": proj, "proposals": proposals}
 
 
@@ -3264,12 +3378,18 @@ def render_probe(rep):
         lines.append("  none; the formal plugin needs a Lean workspace")
     for w in rep["workspaces"]:
         gen_word = "STALE, differs from the land skill's copy" if w.get("generator_stale") else "present" if w["generator"] else "absent"
-        lines.append(f"  {w['dir']}: package {w['package'] or 'UNNAMED'}; roots {', '.join(w['roots']) or 'NONE DECLARED'}; toolchain {w['toolchain'] or 'NO lean-toolchain'}; "
+        none = "NONE TAKEN" if w["packages"][0]["left_out"] else "NONE DECLARED"
+        lines.append(f"  {w['dir']}: package {w['package'] or 'UNNAMED'}; roots {', '.join(w['roots']) or none}; toolchain {w['toolchain'] or 'NO lean-toolchain'}; "
                      f"lake-manifest.json {'present' if w['manifest_lock'] else 'absent'}; DeclManifest.lean {gen_word}; "
                      f"instructions {', '.join(w['instructions']) or 'none (CLAUDE.md or AGENTS.md in the workspace)'}")
-        for p in w["packages"][1:]:
-            lines.append(f"    package {p['package'] or 'UNNAMED'} at {p['dir']}/: roots {', '.join(p['roots']) or 'NONE DECLARED'}; "
-                         "Lake runs from the workspace, never from this directory")
+        for i, p in enumerate(w["packages"]):
+            if i:
+                lines.append(f"    package {p['package'] or 'UNNAMED'} at {p['dir']}/: " + (f"roots {', '.join(p['roots'])}" if p["roots"] else f"no library{' taken' if p['left_out'] else ''}, so no manifest")
+                             + "; Lake runs from the workspace, never from this directory")
+            elif not p["roots"] and any(q["roots"] for q in w["packages"]):
+                lines.append(f"    the workspace's own package: no library{' taken' if p['left_out'] else ''}, so no manifest")
+            for x in p["left_out"]:
+                lines.append(f"    library {x['library']} left out: {x['why']}")
     lines += ["", "project"]
     for it in rep["project"]:
         lines.append(f"  {status(it)}  {it['item']} [{it['need']}]: {it['detail']}")
