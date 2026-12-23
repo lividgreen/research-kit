@@ -57,10 +57,14 @@ exactly that.  A constant defined in a package module is counted unless it is
   generated lazily and never reach the aux-recursor table, so the name test
   backs up the structural one;
 * a helper generated *for* a definition — a name `d.s` whose parent `d` is a
-  declaration and whose last component `s` is one of `definitionHelpers` below,
+  declaration (of this module, or, for a `private` `d`, of the module that declares it) and whose last component `s` is one of `definitionHelpers` below,
   or one of the numbered families `eq_1, eq_2, …` (equation lemmas), `match_1`,
   `match_1_1`, `match_1.splitter`, … (matchers and their splitters), `proof_1, …`
-  (extracted proof terms).
+  (extracted proof terms);
+* any other helper Lean made: a name under another declaration's (`d.s`, `d` a
+  declaration) for which Lean recorded no source range (`declRangeExt`), such as
+  `foo.match_1.congr_eq_1`, `T.brecOn.go` or `foo.unsafe_1`.  An axiom is counted
+  with or without a range.
 
 Every test is structural where the environment knows the answer, and every
 name-shaped test carries a witness — the parent it hangs off must really exist,
@@ -190,8 +194,11 @@ fields' types stand.  Each constant found is mapped to the counted declaration i
 environment and never by the shape of its name: a structure projection to its structure
 (`getProjectionFnInfo?`, so `L.missCount`, an inherited field, a class method and `toParent` all
 reach a structure), a constructor or a recursor to its inductive type, and a helper Lean generated
-(`casesOn`, `injEq`, `match_1`, `eq_1`, `_proof_1`, …) to the counted declaration it hangs off, by the
-counting rule above; a constant outside the own roots (an upstream name: `Nat.succ`, `Fintype.card`)
+(`casesOn`, `injEq`, `eq_1`, …) to the counted declaration it hangs off, by the counting rule above, a
+helper of a `private` or a public declaration that another mangled name stands under included.  A
+matcher and a proof set apart are shared by declarations that need the same one, so a reference to
+either stands for what it refers to, and a set-apart proof in a statement for what it states
+(`unshared`); a sparse `casesOn`, shared the same way, stands for its inductive type.  A constant outside the own roots (an upstream name: `Nat.succ`, `Fintype.card`)
 is dropped.  A definition also takes the constants its generated helpers refer to (a `match`
 compiles to a matcher, whose arms live in the helper), a structure those of its fields' default
 values (`getDefaultFnForField?`), and a theorem takes none: the helpers of a theorem are its
@@ -199,10 +206,25 @@ proof.  A declaration's reference to itself is dropped.  The section lists a
 declaration under its source-level name, a `private` one included.
 
 What it does not say: a dependency on a theorem by name in a proof, which is a proof and not a
-statement; an instance the elaborator synthesizes for a binder that is not written in the statement
+statement and stands in the proof section; an instance the elaborator synthesizes for a binder that is not written in the statement
 and appears only in a value.  The line `# uses rows: N` in the header says the section was written,
 so a package whose declarations refer to none of each other is not mistaken for a manifest of an
 older generator.
+
+## The proof section
+
+A trailing `proof <module> <declaration> <constant>` row names, for a counted declaration, one
+project declaration a PROOF of it refers to and no `uses` row of it does.  `formal closure` and
+`formal unused` walk these rows beside the `uses` rows, and `formal decl` shows them.
+
+The rule, mechanically.  A theorem's proof is read off `Expr.getUsedConstants` of its value; so are
+the helpers Lean made for it (`foo._f`, where the proof of a recursive theorem sits, `foo.match_1`,
+`foo._proof_1`), their types with them; and so is every proof set apart as a theorem among any other
+declaration's helpers (`foo._proof_1` of a definition).  Each constant is mapped to the counted
+declaration it stands for as in the uses section, the declaration itself is dropped, and so is a
+constant one of its `uses` rows names.  A tactic that leaves no name in the term, such as a rewrite
+closed by unfolding, leaves no row.  The line `# proof rows: N` in the header says the section was
+written.
 
 ## The axiom section
 
@@ -234,7 +256,7 @@ Where the parent is anything else the name is fair game — a module may author 
 def inductiveHelpers : List String :=
   ["recOn", "casesOn", "below", "ibelow", "brecOn", "binductionOn",
    "noConfusion", "noConfusionType", "injEq", "inj", "sizeOf_spec", "sizeOf_inj",
-   "ctorIdx", "toCtorIdx", "ofNat"]
+   "ctorIdx", "toCtorIdx", "ctorElimType", "ctorElim", "ofNat"]
 
 /-- Helper names the equation compiler and the attribute machinery generate for a
 definition.  Dropped when the parent is a declaration. -/
@@ -253,6 +275,16 @@ def numberedForm (prefix' s : String) : Bool :=
 `_private.Mod.0.foo`, and it is the source-level name the counting rule reads. -/
 def userName (n : Name) : Name := (privateToUserName? n).getD n
 
+/-- Each `private` constant's source-level name and the mangled ones it stands under, over the whole environment: built once. -/
+abbrev PrivateNames := Std.HashMap Name (Array Name)
+
+def privateNames (env : Environment) : PrivateNames := Id.run do
+  let mut out : PrivateNames := {}
+  for data in env.header.moduleData do
+    for n in data.constNames do
+      if let some u := privateToUserName? n then out := out.insert u ((out.getD u #[]).push n)
+  return out
+
 /-- Is `n` an inductive type or one of its constructors? -/
 def isTypeLike (env : Environment) (n : Name) : Bool :=
   match env.find? n with
@@ -267,17 +299,32 @@ and guesses about names drop authored declarations.
 
 The parent is sought under both the raw and the source-level name: a private
 definition's matcher hangs off the mangled parent, while a *public* matcher's
-equation lemmas are themselves private and hang off the unmangled one. -/
-def isGeneratedName (env : Environment) (raw user : Name) : Bool :=
+equation lemmas are themselves private and hang off the unmangled one; and the lemmas of a
+private definition of another module are mangled by the module that asked for them, so a
+private helper's parent is sought under every module's mangling. -/
+def isGeneratedName (env : Environment) (privs : PrivateNames) (raw user : Name) : Bool :=
   match user with
   | .str _ s =>
+      if !(inductiveHelpers.contains s || definitionHelpers.contains s || numberedForm "eq_" s
+            || numberedForm "match_" s || numberedForm "proof_" s) then false else
       let parent (p : Name → Bool) := p raw.getPrefix || p user.getPrefix
+        || (raw != user && (privs.getD user.getPrefix #[]).any p)
       (parent (isTypeLike env ·) && inductiveHelpers.contains s)
         || (parent (env.contains ·)
               && (definitionHelpers.contains s
                     || numberedForm "eq_" s || numberedForm "match_" s
                     || numberedForm "proof_" s))
   | _ => true
+
+/-- A helper Lean made, whatever its name: it hangs under a declaration, sought as `isGeneratedName` seeks a parent, and
+Lean recorded no source range for it, as it does for every declaration a source writes and for the instances a `deriving`
+clause asks for.  An axiom is never taken for one. -/
+def isUnwritten (env : Environment) (privs : PrivateNames) (raw : Name) (ci : ConstantInfo) : Bool :=
+  let user := userName raw
+  !(ci matches .axiomInfo _)
+    && (declRangeExt.find? (level := .server) env raw).isNone
+    && (env.contains raw.getPrefix || env.contains user.getPrefix
+          || (raw != user && (privs.getD user.getPrefix #[]).any (env.contains ·)))
 
 /-- A structure projection `S.f` (including parent projections `S.toFoo`). -/
 def isProjection (env : Environment) (n : Name) : Bool :=
@@ -288,9 +335,10 @@ def isProjection (env : Environment) (n : Name) : Bool :=
 /-- The counting rule: does this constant count as a declaration?  The
 name-shaped tests read the source-level name, so that a `private` declaration is
 counted while the helpers Lean generates *for* it still are not. -/
-def counts (env : Environment) (n : Name) (ci : ConstantInfo) : Bool :=
+def counts (env : Environment) (privs : PrivateNames) (n : Name) (ci : ConstantInfo) : Bool :=
   !((userName n).isInternal
-    || isGeneratedName env n (userName n)
+    || isGeneratedName env privs n (userName n)
+    || isUnwritten env privs n ci
     || isAuxRecursor env n
     || isNoConfusion env n
     || (match ci with | .ctorInfo _ | .recInfo _ => true | _ => false)
@@ -300,10 +348,10 @@ def counts (env : Environment) (n : Name) (ci : ConstantInfo) : Bool :=
 citable-but-not-counted names of the field section: exactly the projections
 `counts` excludes, minus anything internal or generated (a projection is neither,
 but the rule states what it means rather than relying on that). -/
-def isField (env : Environment) (n : Name) : Bool :=
+def isField (env : Environment) (privs : PrivateNames) (n : Name) : Bool :=
   isProjection env n
     && !(userName n).isInternal
-    && !isGeneratedName env n (userName n)
+    && !isGeneratedName env privs n (userName n)
 
 /-- Is `n` a name Lean's `private` mangling hides — the visibility half of the
 manifest, orthogonal to the identity half `userName` already handles: a
@@ -392,43 +440,48 @@ def inOwn (own : List Name) (env : Environment) (n : Name) : Bool :=
       | none => false
   | none => false
 
+/-- The constants a helper's name may hang under, its prefix first; where the module that asked for a helper of a
+`private` or a public declaration mangled it (`_private.Asker.0.foo.eq_1`), the declaration of that source-level name. -/
+def parentNames (env : Environment) (privs : PrivateNames) : Name → Array Name
+  | .str p _ | .num p _ =>
+      if env.contains p then #[p]
+      else if env.contains (userName p) then #[userName p]
+      else privs.getD (userName p) #[]
+  | .anonymous => #[]
+
 /-- The counted declaration a constant stands for, if it stands for one under the own roots — see
 the module docstring's "uses section".  A structure projection stands for its structure (read from
 the environment's projection info, a constructor's inductive type), a constructor or a recursor for
 its inductive type, a counted declaration for itself, and a generated helper for the declaration it
 hangs off. -/
-partial def standsFor (own : List Name) (env : Environment) (c : Name) : Option Name :=
+partial def standsFor (own : List Name) (env : Environment) (privs : PrivateNames) (c : Name) : Option Name :=
   if !inOwn own env c then none else
   match env.find? c with
   | none => none
   | some ci =>
+      -- a sparse `casesOn` is shared by the matches of several declarations, under the name of the first: its inductive
+      if let some info := Lean.Meta.getSparseCasesOnInfoCore env c then standsFor own env privs info.indName else
       match env.getProjectionFnInfo? c with
       | some info =>
           match env.find? info.ctorName with
-          | some (.ctorInfo cv) => standsFor own env cv.induct
+          | some (.ctorInfo cv) => standsFor own env privs cv.induct
           | _ => none
       | none =>
           match ci with
-          | .ctorInfo cv => standsFor own env cv.induct
-          | .recInfo rv => standsFor own env rv.getMajorInduct
+          | .ctorInfo cv => standsFor own env privs cv.induct
+          | .recInfo rv => standsFor own env privs rv.getMajorInduct
           | _ =>
-              if counts env c ci then some c
-              else
-                match c with
-                | .str p _ | .num p _ => standsFor own env p
-                | .anonymous => none
+              if counts env privs c ci then some c
+              else (parentNames env privs c).findSome? (standsFor own env privs)
 
 /-- The declaration a helper Lean generated hangs off: for a constant the counting rule leaves
 out that is no projection, constructor or recursor, the counted declaration its name's parents
 reach (`foo.match_1` → `foo`, `foo._proof_1` → `foo`); `none` for a counted declaration. -/
-def hangsOff (own : List Name) (env : Environment) (n : Name) (ci : ConstantInfo) : Option Name :=
-  if counts env n ci || (env.getProjectionFnInfo? n).isSome then none else
+def hangsOff (own : List Name) (env : Environment) (privs : PrivateNames) (n : Name) (ci : ConstantInfo) : Option Name :=
+  if counts env privs n ci || (env.getProjectionFnInfo? n).isSome then none else
   match ci with
   | .ctorInfo _ | .recInfo _ => none
-  | _ =>
-      match n with
-      | .str p _ | .num p _ => standsFor own env p
-      | .anonymous => none
+  | _ => (parentNames env privs n).findSome? (standsFor own env privs)
 
 /-- The constants a declaration (or a helper of it) refers to: its type, its value when it is
 a definition, the types of its constructors when it is an inductive type. -/
@@ -458,10 +511,40 @@ def defaultConstants (env : Environment) (n : Name) : Array Name :=
     | some d => acc ++ (usedConstants env d)
     | none => acc
 
+/-- What a reference to `c` is a reference to.  Lean shares a matcher among the declarations that match alike, and a
+proof it set apart among those that need the same one, both under the name of the first.  So a matcher, or a name under
+one (`foo.match_1.splitter`), stands for what the matcher itself refers to, and a set-apart proof (a theorem under an
+internal name) for what it states, and in a proof (`inProof`) for what proves it too: never for `foo`. -/
+partial def unshared (own : List Name) (env : Environment) (privs : PrivateNames) (inProof : Bool) (c : Name) : Array Name :=
+  if !inOwn own env c then #[] else  -- an upstream constant names nothing of ours, and is not opened
+  let opened (ci : ConstantInfo) (value : Bool) : Array Name :=
+    (ci.type.getUsedConstants ++ (if value then ((ci.value? (allowOpaque := true)).map (·.getUsedConstants)).getD #[] else #[]))
+      |>.flatMap (unshared own env privs inProof)
+  let matcher? := if Lean.Meta.isMatcherCore env c then some c else (parentNames env privs c).find? (Lean.Meta.isMatcherCore env)
+  match matcher? >>= env.find? with
+  | some ci => opened ci true
+  | none =>
+      match env.find? c with
+      | some ci@(.thmInfo _) => if (userName c).isInternal then opened ci inProof else #[c]
+      | _ => #[c]
+
 /-- The counted declarations a declaration's statement refers to, own roots only, the declaration
 itself left out. -/
-def usesOf (own : List Name) (env : Environment) (self : Name) (ci : ConstantInfo) : Array Name :=
-  (usedConstants env ci ++ defaultConstants env self).filterMap (standsFor own env)
+def usesOf (own : List Name) (env : Environment) (privs : PrivateNames) (self : Name) (ci : ConstantInfo) : Array Name :=
+  (usedConstants env ci ++ defaultConstants env self).flatMap (unshared own env privs false) |>.filterMap (standsFor own env privs)
+    |>.filter (· != self)
+
+/-- The constants the proof of a theorem refers to; none for any other constant. -/
+def proofConstants (ci : ConstantInfo) : Array Name :=
+  match ci with | .thmInfo v => v.value.getUsedConstants | _ => #[]
+
+/-- The counted declarations a proof refers to for `self`, own roots only, `self` left out: the proof of a theorem, the
+helpers Lean made for a theorem (`foo._f`, `foo.match_1`), and the proofs it set apart as helpers of any declaration
+(`foo._proof_1`), a helper's statement counted with it.  What `self` has a
+`uses` row for is taken out at the end, when all its `uses` rows are known. -/
+def proofUsesOf (own : List Name) (env : Environment) (privs : PrivateNames) (self : Name) (ci : ConstantInfo) : Array Name :=
+  let own' := if ci.name == self then #[] else usedConstants env ci  -- a helper: its statement is part of the proof
+  (own' ++ proofConstants ci).flatMap (unshared own env privs true) |>.filterMap (standsFor own env privs)
     |>.filter (· != self)
 
 /-- Is this constant an axiom in the compiled environment? -/
@@ -479,10 +562,10 @@ class)` triple a PUBLIC theorem's instance binders carry (see "the instance
 section"); and every `(module, declaration, constant)` triple of the declarations a counted
 declaration's elaborated statement refers to (see "the uses section"); and every `(module,
 declaration)` pair of the counted declarations that are axioms (see "the axiom section"). -/
-def packagePairs (roots own : List Name) (env : Environment) :
+def packagePairs (roots own : List Name) (env : Environment) (privs : PrivateNames) :
     Array (Name × Name) × Array (Name × Name) × Array (Name × Name) × Array Name ×
       Array (Name × Name × Name) × Array (Name × Name × Name) × Array (Name × Name × Name) ×
-      Array (Name × Name) := Id.run do
+      Array (Name × Name) × Array (Name × Name × Name) := Id.run do
   let mods := env.header.moduleNames
   let data := env.header.moduleData
   let mut pubPairs := #[]
@@ -493,13 +576,14 @@ def packagePairs (roots own : List Name) (env : Environment) :
   let mut insts := #[]
   let mut uses := #[]
   let mut axioms := #[]
+  let mut proofs := #[]
   for i in [0 : mods.size] do
     let m := mods[i]!
     if inRoots roots m then
       seen := seen.push m
       for n in data[i]!.constNames do
         if let some ci := env.find? n then
-          if counts env n ci then
+          if counts env privs n ci then
             if isAxiomDecl ci then
               axioms := axioms.push (m, userName n)
             if isPrivateDecl n then
@@ -511,23 +595,37 @@ def packagePairs (roots own : List Name) (env : Environment) :
                   hyps := hyps.push (m, userName n, cond)
                 for cls in theoremInstances ci.type do
                   insts := insts.push (m, userName n, cls)
-          else if isField env n then
+          else if isField env privs n then
             fields := fields.push (m, userName n)
           -- the declarations this one's statement refers to, and those its generated
           -- helpers do for it (a theorem's helpers are its proof, which is no statement)
-          if counts env n ci then
-            for c in usesOf own env n ci do
+          if counts env privs n ci then
+            for c in usesOf own env privs n ci do
               uses := uses.push (m, userName n, userName c)
-          else if let some o := hangsOff own env n ci then
+            for c in proofUsesOf own env privs n ci do
+              proofs := proofs.push (m, userName n, userName c)
+          else if let some o := (hangsOff own env privs n ci).filter (env.getModuleIdxFor? · == env.getModuleIdxFor? n) then
+            -- a helper another module asked for (`foo.eq_1`) says nothing `o`'s own module does not
+            -- a theorem's helpers are all its proof, a definition among them (`foo._f`, where a recursive proof sits);
+            -- of another declaration's, the theorems are
+            if ci matches .thmInfo _ || env.find? o matches some (.thmInfo _) then
+              -- the `uses` rows of `o` may stand under its own module, where this helper's is another
+              let said := match env.find? o with | some oi => usesOf own env privs o oi | none => #[]
+              for c in proofUsesOf own env privs o ci do
+                unless said.contains c do
+                  proofs := proofs.push (m, userName o, userName c)
             -- only a definition takes its helpers' references: the helpers of an inductive
             -- type are the recursors' machinery, which refer to nothing its constructors do not
             if let some (.defnInfo _) := env.find? o then
-              for c in usesOf own env o ci do
+              for c in usesOf own env privs o ci do
                 uses := uses.push (m, userName o, userName c)
             else if let some (.opaqueInfo _) := env.find? o then
-              for c in usesOf own env o ci do
+              for c in usesOf own env privs o ci do
                 uses := uses.push (m, userName o, userName c)
-  return (pubPairs, privPairs, fields, seen, hyps, insts, uses, axioms)
+  -- a constant that is a `uses` row of the same declaration has no `proof` row
+  let stated : Std.HashSet (Name × Name × Name) := uses.foldl (fun s r => s.insert r) {}
+  proofs := proofs.filter (!stated.contains ·)
+  return (pubPairs, privPairs, fields, seen, hyps, insts, uses, axioms, proofs)
 
 /-- Sort the lines and drop adjacent duplicates. -/
 def sortedNub (xs : Array String) : Array String := Id.run do
@@ -562,12 +660,12 @@ would silently stop filtering rather than fail. -/
 unsafe def scanRoots (roots own : List Name) :
     IO (List Name × Array (Name × Name) × Array (Name × Name) × Array (Name × Name) × Array Name ×
       Array (Name × Name × Name) × Array (Name × Name × Name) × Array (Name × Name × Name) ×
-      Array (Name × Name)) := do
+      Array (Name × Name) × Array (Name × Name × Name)) := do
   enableInitializersExecution
   let env ← importModules (roots.toArray.map ({ module := · })) {} (loadExts := true)
   let own ← if own.isEmpty then workspaceRoots env roots else pure own
   IO.eprintln s!"named conditions: the Prop-valued definitions under {own}"
-  return (own, packagePairs roots own env)
+  return (own, packagePairs roots own env (privateNames env))
 
 /-- `--roots A,B --out PATH [--own A,B,C]`, in any order. -/
 def parseArgs : List String → Except String (List Name × System.FilePath × List Name)
@@ -596,7 +694,7 @@ unsafe def main (args : List String) : IO Unit := do
     unless ← dir.pathExists do
       throw <| IO.userError s!"output directory does not exist: {dir}"
 
-  let (own, pubPairs, privPairs, fields, mods, hyps, insts, uses, axioms) ← scanRoots roots own
+  let (own, pubPairs, privPairs, fields, mods, hyps, insts, uses, axioms, proofs) ← scanRoots roots own
 
   let pubDeclLines := sortedNub <| pubPairs.map fun (m, n) => s!"{m} {n}"
   let privDeclLines := sortedNub <| privPairs.map fun (m, n) => s!"{m} {n}"
@@ -606,6 +704,7 @@ unsafe def main (args : List String) : IO Unit := do
   let instLines := sortedNub <| insts.map fun (m, thm, cls) => s!"{m} {thm} {cls}"
   let useLines := sortedNub <| uses.map fun (m, d, c) => s!"{m} {d} {c}"
   let axiomLines := sortedNub <| axioms.map fun (m, n) => s!"{m} {n}"
+  let proofLines := sortedNub <| proofs.map fun (m, d, c) => s!"{m} {d} {c}"
 
   -- The combined public+private set, kept purely for counting: module counts
   -- and the header total must not move when a declaration is privatized,
@@ -629,6 +728,7 @@ unsafe def main (args : List String) : IO Unit := do
   let usesLine := s!"# uses rows: {useLines.size}"
   -- likewise for the axiom section: no axiom is no older generator's manifest
   let axiomLine := s!"# axiom rows: {axiomLines.size}"
+  let proofLine := s!"# proof rows: {proofLines.size}"
   let moduleLines := counted.map fun (m, c) => s!"module {m} {c}"
   let fieldSection := fieldLines.map fun l => s!"field {l}"
   let privSection := privDeclLines.map fun l => s!"private {l}"
@@ -636,11 +736,12 @@ unsafe def main (args : List String) : IO Unit := do
   let instSection := instLines.map fun l => s!"instance {l}"
   let usesSection := useLines.map fun l => s!"uses {l}"
   let axiomSection := axiomLines.map fun l => s!"axiom {l}"
+  let proofSection := proofLines.map fun l => s!"proof {l}"
   IO.FS.writeFile out <|
     String.intercalate "\n"
-      (header :: ownLine :: usesLine :: axiomLine :: (moduleLines ++ pubDeclLines ++ fieldSection ++ privSection
-                    ++ hypSection ++ instSection ++ usesSection ++ axiomSection).toList) ++ "\n"
+      (header :: ownLine :: usesLine :: axiomLine :: proofLine :: (moduleLines ++ pubDeclLines ++ fieldSection ++ privSection
+                    ++ hypSection ++ instSection ++ usesSection ++ axiomSection ++ proofSection).toList) ++ "\n"
 
   IO.eprintln s!"wrote {out}: {modules.size} modules, {declLines.size} declarations \
     ({privDeclLines.size} private), {fieldLines.size} fields, {hypLines.size} hypothesis rows, \
-    {instLines.size} instance rows, {useLines.size} uses rows, {axiomLines.size} axiom rows"
+    {instLines.size} instance rows, {useLines.size} uses rows, {axiomLines.size} axiom rows, {proofLines.size} proof rows"
