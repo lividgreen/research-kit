@@ -526,12 +526,6 @@ def main():
             r = subprocess.run(["bash", "-e"], input=block, capture_output=True, text=True, cwd=proj, env=env, timeout=120)
             check(f"{where} block {n} runs after the ones before it", r.returncode == 0, (r.stdout + r.stderr).strip()[-300:])
 
-    print("the README's How to use and the site's Try it agree")
-    table = lambda text, heading: [l for l in text.split(heading, 1)[-1].split("\n## ", 1)[0].splitlines() if l.startswith("|")]
-    shown = table(readme, "## How to use\n")
-    check("the README's How to use table is the site home page's Try it table, row for row",
-          len(shown) > 2 and shown == table((ROOT / "docs/index.md").read_text(encoding="utf-8"), "## Try it\n"))
-
     print("the project card www.livid.work copies at each release")
     card = (ROOT / "docs/project-card.md").read_text(encoding="utf-8")
     head = re.match(r"---\n(.*?)\n---\n(.*)", card, re.S)
@@ -564,7 +558,10 @@ def main():
         check("og.png is a 1200x630 PNG", png[:8] == b"\x89PNG\r\n\x1a\n" and struct.unpack(">II", png[16:24]) == (1200, 630))
     check("no .gitattributes line leaves the logo out of the tag's tarball",
           not (ROOT / ".gitattributes").is_file() or "export-ignore" not in (ROOT / ".gitattributes").read_text(encoding="utf-8"))
-    check("the README shows docs/assets/logo/logo.svg", "](docs/assets/logo/logo.svg)" in readme)
+    shown = re.findall(r'\bsrc(?:set)?="([^"]+)"', readme)
+    check("the README shows docs/assets/logo/logo.svg", "docs/assets/logo/logo.svg" in shown)
+    gone = [f for f in shown if not (ROOT / f).is_file()]
+    check("every picture the README shows is a file of the repository", not gone, ", ".join(gone))
 
     print("the documentation is true of the tools")
     with tempfile.TemporaryDirectory() as tmp:

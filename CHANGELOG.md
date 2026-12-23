@@ -4,6 +4,13 @@ Each release is a tag; the version is read from the tag and the version fields `
 
 ## Unreleased
 
+**Upgrading**: move the plugins and the hooks' `rev` as [Install](docs/install.md#following-the-releases) says and restart; no record changes, and the index is the same.
+A project with the `formal` plugin then takes the probe's proposal `generator of DIR`, after the pins have moved, since an older `formal check` refuses a manifest with the new `proof` rows: copy `DeclManifest.lean`, build, run the generate commands, and commit the manifests by themselves.
+Their counts fall where helpers Lean makes were counted, so a document that quotes a count is read again, and a `formal handback` whose base is the older manifest lists those names as removed.
+`formal.toml` stays as it is.
+A project whose document globs already name `.tex` files has them read from now on: run `formal cite`, `flow check` and `library check` once and settle what they name.
+`library check` fails, L15, a quotation from a TeX source with a wrong figure between dollar signs, or with words between two formulas that are not the text's, both of which it passed over before: correct the quotation.
+
 The `research` plugin:
 
 - `flow report whatsnext` names its list of ranked cards that are blocked or parked for what it is, `Ranked, and blocked or parked:`; it called them passed over at the refill, which a refill that filled the hand higher up never reached.
@@ -41,6 +48,10 @@ The `formal` plugin:
 - `formal cite` and `formal handback` read LaTeX documents, a leanblueprint among them: each name of a `\lean{…}` is held against the manifests, failing `formal cite` where its statement is marked `\leanok` and counted as planned where it is not yet; a statement of Mathlib is marked `\mathlibok`, or its name goes in `[documents] upstream`, since `formal cite` fails it otherwise.
 - A name in `\texttt`, `\verb`, `\lstinline` or `\mintinline` is read as a backticked one is in Markdown.
 - `formal anchors` refuses a numbered `[Key] §N` into a LaTeX document, whose label is cited instead (no check reads it), and `formal probe` names the LaTeX documents it finds.
+
+The repository:
+
+- The README is rewritten: what the kit is for and how to install it come first, then what it is like to use, a finding with the check that fails on it, what it holds up to, and the dashboard's picture in light and dark; its table is shorter than the site's.
 
 ## v0.17.4 — 2026-12-23
 

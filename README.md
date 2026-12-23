@@ -1,77 +1,24 @@
 # research-kit
 
-![research-kit logo](docs/assets/logo/logo.svg)
+<img align="right" width="104" alt="research-kit logo" src="docs/assets/logo/logo.svg">
 
-**A kit for doing research with a coding agent: two plugins for Claude Code and for any agent that reads Agent Skills.**
-It keeps a project's ideas, questions, tasks, findings and cited works as checked Markdown in the repository.
+**Your agent forgets. Your research shouldn't.**
 
 [![tests](https://github.com/lividgreen/research-kit/actions/workflows/tests.yml/badge.svg)](https://github.com/lividgreen/research-kit/actions/workflows/tests.yml)
 [![release](https://img.shields.io/github/v/release/lividgreen/research-kit?display_name=tag)](https://github.com/lividgreen/research-kit/releases)
-[![docs](https://img.shields.io/badge/docs-research--kit.livid.work-blue)](https://research-kit.livid.work)
-[![Claude Code plugin](https://img.shields.io/badge/Claude_Code-plugin-D97757?logo=claude&logoColor=white)](docs/install.md#claude-code)
-[![Agent Plugins 1.0](https://img.shields.io/badge/Agent_Plugins-1.0-4B5563)](https://agent-plugins.org)
-[![Agent Skills](https://img.shields.io/badge/Agent_Skills-compatible-4B5563)](https://agentskills.io)
-[![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-3776AB)](docs/install.md#requirements)
 [![licence Apache-2.0](https://img.shields.io/badge/licence-Apache--2.0-blue)](LICENSE)
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.23664863.svg)](https://doi.org/10.5281/zenodo.23664863)
 
-A coding agent starts every session cold.
-It asks again about things settled weeks before, a notes file drifts from what the project did, and a paper cites a work nobody read past the abstract.
-With research-kit, a session starts from a ranked list, a record changes state only through the tool, and a citation stands on how far the work was read.
-[Why research-kit](docs/why.md) tells how each failure became a check.
+research-kit turns a coding agent into a research partner that shows its work.
+Your questions, findings and sources live in your own repository as plain Markdown, beside papers in Markdown or LaTeX: a finding names its evidence, a source says how far it was read, and a commit fails when a record does not hold together.
+It is for one person working with one agent on a question that takes weeks: a study of the literature, a series of experiments, a library of Lean 4 proofs.
 
-## Documentation
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/hands-dark.webp">
+  <img alt="The dashboard of a small project on its first day: one task in the person's hand, two questions in the agent's, and room for two more" src="docs/assets/screenshots/hands-light.webp">
+</picture>
 
-The full documentation is at **[research-kit.livid.work](https://research-kit.livid.work)**, and [every page](docs/README.md) is listed there.
-[Scope](docs/scope.md) says what the kit assumes, what the agent may do without asking, and what it is not.
-[What goes online](docs/network.md) names the commands that use the network and the hosts they call.
-
-## How to use
-
-Ideas, questions and tasks are cards, each waiting in a deck or held in a hand, the few cards its owner is working on now.
-A session ends with a freeze, which saves what it found and commits the work.
-You talk to the agent as you already do, and the skills fold the kit into that conversation:
-
-| You say | What happens |
-| --- | --- |
-| "Set up research-kit in this project." | The project is probed, what is missing proposed, and on your word the records, the library and the hooks are written. |
-| "At yesterday's talk someone claimed A might imply B. Keep that." | An idea record appears, with its source. |
-| "Let's look into it." | The idea is drawn into the agent's hand and worked: the questions and tasks it holds are minted from it, a goal or a direction it holds is put to you, and the idea is closed once folded. |
-| "What's next? Let's focus on the proofs." | What you left in the inbox is read and a record proposed for each item, the ranked list is refreshed under that focus, the reasons going in the log entry, and the agent's hand is refilled from the top of it. |
-| "Add Stuart and Humphries (1996) to the library; I read chapter 2." | A card for the book records how far it was read, and a citation of it is checked against that. |
-| "Show me the dashboard." | The table of hands, goals and directions, decks and piles opens as a read-only page on localhost, the records laid as cards. |
-| "Where were we?" | The session summary is printed, and the work goes on from the agent's hand. |
-| "Let's freeze here." | What the session found and did not record is saved to the records, the checks run, and the work is committed for the next session. |
-
-![The dashboard's table on a project's first day: the person's hand holds a task, the agent's hand two questions, and below them the open goal and the open direction](docs/assets/screenshots/dashboard-table.webp)
-
-In Claude Code each skill is also a slash command: `/research:research-init`, `/research:whatsnext`, `/research:freeze`, `/research:flow`, `/research:library` and the rest.
-[How to use](docs/how-to-use.md) follows a whole research thread, the prover's part included, and [Getting started](docs/research/getting-started.md) shows the commands the agent runs and the files they write.
-
-## What is in the kit
-
-The [`research` plugin](plugins/research/README.md), for any research project:
-
-- **Research records.** Ideas, questions that say what would answer them, tasks and findings, one Markdown file each, moved through their states by the `flow` command, with a ranked list of what to do next.
-- **A reference library.** One card per cited work, recording how far it was read and what may be claimed from it.
-- **Checks on every commit.** A hand-edited state, a broken link, a reference to a work with no card or to one nobody read: each fails the commit.
-- **A dashboard.** The table of hands, goals and directions, decks and piles and the records as cards, a read-only page on localhost.
-- **Reviews.** An audit of the documents against one another, scrutiny of one argument, and each claim about a named external result held to its primary source.
-- **Working rules.** Review, terminology, documents, evidence and working with the owner, design before building, and debugging to the root cause.
-
-The [`formal` plugin](plugins/formal/README.md), for a project with a Lean 4 library:
-
-- **A checked handoff.** The prompt a prover session gets is checked before it is sent.
-- **A verified landing.** What the session reports is checked against the built library before any document changes.
-- **Checks on the documents.** Every Lean name a document cites resolves, every section a Lean file cites exists, and what ships carries none of the project's internal vocabulary, each a pre-commit hook.
-
-Each plugin has a setup skill that proposes what the project needs and writes it on your word.
-Every tool is a single Python 3.11 script with no dependencies, and all the data is plain Markdown you can read without the kit.
-
-## Install
-
-The `research` plugin needs Python 3.11 or later and git; the `formal` plugin needs a Lean 4 project with `lean` and `lake` as well.
-[Requirements](docs/install.md#requirements) lists them with what else is worth installing.
+## Quick start
 
 In Claude Code:
 
@@ -79,6 +26,70 @@ In Claude Code:
 /plugin marketplace add lividgreen/research-kit#latest
 /plugin install research@research-kit
 ```
+
+Then open your project and tell the agent: *"Set up research-kit in this project."*
+It looks at what is there, proposes what is missing, and installs nothing before you answer.
+
+It needs Python 3.11 or later and git.
+For Codex, GitHub Copilot, Cursor and the others, see [Install in other agents](#install-in-other-agents).
+
+## What it is like to use
+
+You talk to the agent as you already do.
+
+| You say | What happens |
+| --- | --- |
+| "At yesterday's talk someone claimed A might imply B. Keep that." | The idea is recorded, with the talk as its source. |
+| "Let's look into it." | The idea becomes questions, each saying what would answer it, and tasks. |
+| "Add Stuart and Humphries (1996) to the library; I read chapter 2." | The book gets a card saying you read chapter 2, and a citation of it is checked against that. |
+| "What's next?" | The open work is ranked, with the reasons, and the agent takes the top of the list. |
+| "Let's freeze here." | What the session found is saved, the checks run, and the work is committed for the next session. |
+
+What it leaves in the repository is a file you can read, grep and diff.
+This finding, shortened here, comes from [a small project](https://www.livid.work/blog/research-kit-by-example/) that looks for the best local LLM for an old laptop:
+
+```yaml
+id: finding-0002
+state: standing
+title: This machine's CPU reads RAM at about 38 GB/s, 89% of the memory's 42.7 GB/s ceiling
+evidence:
+- statistical:results/membw.md
+references:
+- question-0009
+```
+
+Rename the result it rests on, and the check on the next commit fails:
+
+```text
+records/findings/finding-0002-….md: V6 evidence statistical:results/membw.md:
+results/membw.md is not in the tree
+```
+
+## Why it exists
+
+A coding agent starts every session cold.
+It asks again about things settled weeks before, a notes file drifts from what the project did, and a paper cites a work nobody read past the abstract.
+Each of these happened in one research project, a series of papers with a Lean 4 library, and each became a check: [Why research-kit](docs/why.md) tells the stories.
+
+## What is in it
+
+The [`research` plugin](plugins/research/README.md), for any project:
+
+- **Records** of ideas, questions, tasks and findings, one file each, and a ranked list of what to do next.
+- **A library** with a card for each cited work: how far it was read, and what may be claimed from it.
+- **Checks on every commit**: a state edited by hand, a broken link, a citation of a work nobody read.
+- **A dashboard**, the read-only page pictured above, on localhost.
+- **Reviews**: the documents against one another, one argument in depth, each claim about an outside result against its source.
+
+The [`formal` plugin](plugins/formal/README.md), for a project with a Lean 4 library:
+
+- **What a proof session reports is checked against the built library** before any document changes: what landed, what went missing, which new axiom came in.
+- **The prompt it gets is checked** before it is sent.
+- **Every Lean name your documents cite** has to exist.
+
+Each tool is one Python script with no dependencies, and the data stays readable without the kit.
+
+## Install in other agents
 
 In Codex:
 
@@ -94,21 +105,31 @@ copilot plugin marketplace add lividgreen/research-kit#latest
 copilot plugin install research@research-kit
 ```
 
-Install `formal` the same way for a project with a Lean library.
-Then ask the agent to set research-kit up in the project (`/research:research-init` in Claude Code).
+[Install](docs/install.md) has Cursor, Grok Build, Factory Droid and every agent that reads [Agent Skills](https://agentskills.io), and the pre-commit hooks.
+The `formal` plugin installs the same way, `formal` for `research`, and needs `lean` and `lake`.
 
-The agent needs a shell, since each skill runs its script with Python.
-[Install](docs/install.md) has every other agent and the pre-commit hooks.
+## Does it hold up?
 
-The kit is before 1.0, so a release may change the records' model.
-Each release's **Upgrading** paragraph in the [changelog](CHANGELOG.md) says how a project moves, and `/research:research-init` names the steps a project still needs.
-[Following the releases](docs/install.md#following-the-releases) says how to keep the plugins on them.
+It runs a real research programme, whose three Lean 4 libraries are public: [classical theorems](https://github.com/lividgreen/lean-classical-upstream), [elementary cellular automata](https://github.com/lividgreen/lean-elementary-cellular-automata) and [reflective subsystems](https://github.com/lividgreen/lean-reflective-subsystems).
 
-## Licence and citation
+- **It keeps thousands of records in shape.** That project has over 2,000 records and 700 sources, and checking every record takes about two seconds.
+- **A session starts light.** It opens with a summary of a few pages, not with the nine million characters behind it.
+- **The papers and the proofs stay in step.** They mention Lean names more than 13,000 times, and every one exists in the built library.
 
-Apache License 2.0; see [LICENSE](LICENSE) and [NOTICE](NOTICE).
-To cite the kit, use [CITATION.cff](CITATION.cff) or the concept DOI [10.5281/zenodo.23664863](https://doi.org/10.5281/zenodo.23664863), which resolves to the latest version; a paper on the method is in preparation.
-Issues and pull requests are welcome; [CONTRIBUTING.md](CONTRIBUTING.md) says what a change carries and how it is tested.
-A vulnerability is reported privately, as [SECURITY.md](SECURITY.md) says, never in a public issue.
+What it does for the research itself is measured next: how many planted errors the checks catch, and the same work done with and without the kit.
+The kit is young: it serves one person with one agent, and until 1.0 a release may change the format of the records, with the steps to move in the [changelog](CHANGELOG.md).
+
+[Scope](docs/scope.md) says what the agent may do without asking, and how the kit compares with an issue tracker, a reference manager, a notes vault and a Lean blueprint.
+[What goes online](docs/network.md) names every command that uses the network.
+
+## Documentation
+
+**[research-kit.livid.work](https://research-kit.livid.work)** has all of it; start with [Getting started](docs/research/getting-started.md) for a first project step by step, or [How to use](docs/how-to-use.md) for a whole research thread.
+
+## Contributing, citing, licence
+
+Issues and pull requests are welcome; [CONTRIBUTING.md](CONTRIBUTING.md) says what a change carries, and [SECURITY.md](SECURITY.md) how to report a vulnerability in private.
+To cite the kit, use [CITATION.cff](CITATION.cff) or the DOI [10.5281/zenodo.23664863](https://doi.org/10.5281/zenodo.23664863), which resolves to the latest version.
+The licence is Apache 2.0 ([LICENSE](LICENSE), [NOTICE](NOTICE)).
 
 research-kit is not related to Apple's ResearchKit, a framework for medical studies on iOS.
