@@ -8,10 +8,13 @@ It runs on its own: with no research setup the handoff and the landing work from
 Required, since a handoff or a landing does not run without it:
 
 - a Lean workspace under the project root with its lakefile, `lean` and `lake` on PATH;
-- `formal.toml`, written by `formal init --workspace DIR`, its `[packages]` naming each library root the probe found, one manifest per package and `[manifest] generate` the command that writes each;
+- `formal.toml`, written by `formal init --workspace DIR`, its `[packages]` naming each library root the probe found, one manifest per package with a library and `[manifest] generate` the command that writes each;
 - `DeclManifest.lean` in the workspace, copied from the `land` skill's `scripts/`, and the manifest it writes after a build, since `formal check` and the landing read it, and `formal resolve`, which the flow asks, answers from it ([The landing](land.md) has the generator and the manifest's grammar);
 - the prover session's standing instructions at the path `formal.toml` names, written from the `handoff` skill's template with its slots filled ([The handoff](handoff.md));
-- the `formal-check` hook beside the flow's and the library's, and `formal-cite`, `formal-anchors` and `formal-register` where their bindings are filled.
+- the `formal-check` hook beside the flow's and the library's, and `formal-cite`, `formal-anchors` and `formal-register` where their bindings are filled;
+- of each library to bind, that `lake build` builds it and that a main file, `Name.lean`, imports its modules, directly or through one another, since the generator imports that file.
+
+The last is the `formal` plugin's, for the manifest; the `research` plugin asks none of it.
 
 Recommended: the prover's language server registered in the project's `.mcp.json`, since the prover agent uses whatever prover tools are registered and works blind without them; `elan`, which installs `lean` and `lake` at the workspace's pin.
 
@@ -22,10 +25,16 @@ Recommended: the prover's language server registered in the project's `.mcp.json
    It asks with one retry after a timeout; where the latest release cannot be read, offline or refused, the item says so and compares the pins among themselves, against the newest of them; a pin file with uncommitted changes is named, since a clone reads its committed pin.
    The item `flow.toml` appears where the research setup is absent, as information and never a refusal; the marker `[kit] release` is the research setup's, read by its own probe, and the two plugins are kept at one version by the pins.
    A lakefile under a workspace's directory, or one it requires by path, is a package of that workspace and never a workspace of its own: the generator goes into the workspace once and runs there for every package.
+   So is a package that requires its workspace, as a documentation build does; one with no library takes no manifest.
+   Each library left out is named with its reason: the lakefile does not build it by default, or it has no root module, and then the file to write is named.
+   With no default target at all, every library is taken.
+   The libraries of a package under the workspace that the workspace does not require are left out too, since Lake cannot build them from there.
 2. Plans in one message and asks once, through the agent's question tool where it has one and in the turn otherwise: which workspace to bind where the probe found several, which proposals to install, and the slots of the instructions the probe cannot fill (the commands that re-verify a module, the build time, where the audit modules live).
 3. Installs what was chosen and probes again.
-4. Writes `formal.toml` where it is absent, `[packages]` and the package order filled from the lakefiles, the instructions file, the manifests and the handoff's record bindings taken from the workspace, `flow.toml` and `library.toml` only where they exist and say them (left empty otherwise, and proposed for filling on a later run when the files have come), and binds `[documents]`, `[anchors]` and `[register]` from the project's own gates where it has them.
+4. Writes `formal.toml` where it is absent, `[packages]` (each root at its package's directory and `srcDir`) and the package order filled from the lakefiles, the directory the manifests go to made, the instructions file, the manifests and the handoff's record bindings taken from the workspace, `flow.toml` and `library.toml` only where they exist and say them (left empty otherwise, and proposed for filling on a later run when the files have come), and binds `[documents]`, `[anchors]` and `[register]` from the project's own gates where it has them.
+   In a workspace that is the project's root the prover's rules are a file of their own, `PROVER.md`, the paths carry no `./`, and `[register] exclude` names `formal.toml` beside it, whose patterns would match their own text.
 5. Places the generator in the workspace where it is absent, never into a package inside it, and leaves the manifests to the prover's first run after a genuine build.
+   The proposed commands begin with that build, the libraries named, since a bare `lake build` builds the default targets alone.
    Where the probe reports the generator stale, it replaces it with the `land` skill's copy on your word, as the proposal `generator of DIR` shows, and regenerates each manifest with the project's `[manifest] generate` commands, run in the workspace after a build, since a manifest written by the older generator lacks what the new one writes.
    A difference that is your own edit, kept on purpose, stays when you say so.
 6. Writes the instructions file from the template where the file `formal.toml` names is absent, and where it exists re-reads it against the template, adding what it lacks on your word; the paragraphs for the project's own instructions file are compared with what `formal init --print-instructions` prints for `formal.toml` as it stands, which writes nothing; they say that a session loads the `land` skill and runs its script by the path the skill gives, so no file of the project names it and the project keeps no wrapper or make target over it.
@@ -40,8 +49,8 @@ A workspace never learns of the project's records through the setup: the instruc
 
 `formal init --workspace lean` writes the bindings file at the project root, with the bindings filled in and the optional ones commented; it is the schema, with every binding explained where it stands, and the kit's tests hold this page to what `init` writes.
 The file below is written for a workspace `lean/` with no lakefile yet, in a project whose `flow.toml` and `library.toml` are as their own `init` writes them with the log `WORKLOG.md`.
-Where the workspace has its lakefiles, `init` fills `[packages]` with every root of the workspace and of each package under it or required by path, one manifest and one command per package, and the package order from the requirements.
-It takes what the project already says rather than a default: the instructions file the workspace has (`AGENTS.md`, else `CLAUDE.md`), the manifests, `scripts/decls.txt` for one package and `scripts/<package>-decls.txt` for several, with the generate commands writing them, and `[handoff]`'s `records`, `id_prefixes` and `meta_names` from `flow.toml`'s `[paths]` and `[prefixes]` and `key_patterns` from `library.toml`'s cite prefix, each only where that file exists and binds it, and empty otherwise.
+Where the workspace has its lakefiles, `init` fills `[packages]` with the roots of the libraries of the workspace and of each package under it or required by path, those the probe leaves out aside, one manifest and one command per package that has one, and the package order from the requirements.
+It takes what the project already says rather than a default: the instructions file a workspace in a directory of the project has (`AGENTS.md`, else `CLAUDE.md`), the manifests, `scripts/decls.txt` for one package and `scripts/<package>-decls.txt` for several, with the generate commands writing them, and `[handoff]`'s `records`, `id_prefixes` and `meta_names` from `flow.toml`'s `[paths]` and `[prefixes]` and `key_patterns` from `library.toml`'s cite prefix, each only where that file exists and binds it, and empty otherwise.
 
 ```toml
 # formal.toml — the prover side's bindings for THIS project.  Every path is relative to this
@@ -54,8 +63,9 @@ instructions = "lean/AGENTS.md"   # the prover session's standing rules, read fi
 # The package directories (relative to the workspace) from the lowest, the workspace's own last: no
 # module of a package imports a module of a package after it.  Empty: the direction is not checked.
 package_order = []
-# Each root's `<Root>.lean` imports every module under `<Root>/`, the umbrella `formal check` reads.
-umbrellas = true
+# true: `formal check` also asks that each root's `<Root>.lean` imports every module under `<Root>/` itself.  A module no
+# root reaches is missing from the manifest and fails the check either way.
+umbrellas = false
 
 [manifest]
 # The declaration manifests, one per package, in the row grammar `formal --help` prints; this
@@ -66,8 +76,8 @@ files = ["scripts/decls.txt"]
 generate = "lake env lean --run DeclManifest.lean --roots <Root> --out ../scripts/decls.txt"
 
 [packages]
-# library root = the package directory it sits in, relative to the workspace: `<Root>.lean`
-# and `<Root>/` are there.  One line per root.
+# library root = the directory it sits in (the package's, or its `srcDir`), relative to the workspace:
+# `<Root>.lean` and `<Root>/` are there.  One line per root.
 # Lib = "."
 
 [documents]
@@ -116,8 +126,8 @@ sanctioned = []
 # allow = ['^Mathlib/', '^Average\.lean$']
 
 [handoff]
-# The project's own directories (its documents, its scripts) a handoff may name: a path into one
-# arrives `../`-prefixed, since the prover session runs from the workspace.
+# The project's own directories (its documents, its scripts) a handoff may name.  The prover session runs from the
+# workspace, so a path into one arrives `../`-prefixed where the workspace is a directory of the project.
 root_dirs = ["papers", "docs"]
 # Phrases a handoff never carries (material the prover session must not learn of).
 banned = []

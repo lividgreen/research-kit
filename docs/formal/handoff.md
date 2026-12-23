@@ -13,7 +13,7 @@ The [`handoff`](../../plugins/formal/skills/handoff/SKILL.md) skill, `/formal:ha
 - Target-specific warnings only — a known trap of the workspace, a refactor's byte-identical set, the docstring-register warning wherever a record is named as a source — since the standing rules live in the workspace's instructions and load in every prover session.
 - The close, a `Refute first:` line naming the smallest parameters at which the commissioned statement can be computed, and a `Commissioned:` line listing every declaration the prompt commissions, which the landing looks up in the manifests.
 
-It assigns no work on the root's side, restates no standing rule, carries none of the phrases `formal.toml` bans, writes every path relative to the workspace (`../papers/x.md`), and names the drawn task's id nowhere, since a session cites what it was given; a record it names as a source carries the docstring-register warning.
+It assigns no work on the root's side, restates no standing rule, carries none of the phrases `formal.toml` bans, writes every path relative to the workspace (`../papers/x.md` where the workspace is a directory of the project), and names the drawn task's id nowhere, since a session cites what it was given; a record it names as a source carries the docstring-register warning.
 The turn has two parts and nothing after them: first the records, the gates and the commit; then the draft, its check and the dispatch, or the prompt emitted as the turn's last output.
 Where the research plugin is set up, the work is among the records, in the flow, as the prover's task in the agent's hand: where the hand already holds the task it is handed over as it is, and where the hand holds the question the task is minted into the agent's deck (`flow task "…" --summary "…" --body FILE --ref Q --tag research --for agent`), the question is blocked on it (`flow block Q --on T --reason "its next step is the prover's task"`), which returns the question to its deck with its rank kept, and the task is drawn into the slot the question left (`flow draw T --owner agent`).
 The question waits on the task and is not held beside it, so the draw takes no slot the hand did not have and is no deviation; the landing closes the task, which ends the block, and the next refill draws the question back by its rank.
@@ -40,7 +40,7 @@ A pass does not replace re-reading the prompt against the current text it quotes
 - one `<prompt session=fresh>` or `<prompt session=continue>` block, closed, with nothing after the closing tag, and a `continue` that states its reason;
 - none of the phrases `formal.toml` bans;
 - a record named as a source — a path under `[handoff] records`, a record id, a file of `meta_names`, a key of `key_patterns` — carries the docstring-register warning;
-- paths relative to the workspace, the project's own directories written `../`; an absolute path, or one under a directory the project does not name, is left alone;
+- paths relative to the workspace, the project's own directories written `../` where the workspace is a directory of the project; an absolute path, or one under a directory the project does not name, is left alone;
 - a `Refute first:` line and a `Commissioned:` line naming the declarations (or `none —` and why);
 - a bundle of two or more pieces with a `Bundle shape:` line and a sentence keeping its own words out of the docstrings.
 

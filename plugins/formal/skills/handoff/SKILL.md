@@ -46,7 +46,7 @@ It assigns no work on the root's side — no document edit, no record, no packag
 The root session may go on working beside a running prover, outside the workspace: the prover's standing instructions tell it to leave what it did not write, a modified record or document among it.
 A file the prover session must touch outside its workspace is named explicitly, which is the only override.
 It restates no standing rule: the build gate, the manifest regeneration, the known traps and the report-back list live in the workspace's instructions (`formal.toml`'s `instructions`, a template in `references/workspace-instructions.md`) and load in every prover session; the prompt carries what is target-specific.
-It carries none of the phrases `formal.toml` bans, and every path is relative to the workspace (`../papers/x.md`, never `papers/x.md`; never the workspace's own name as a prefix).
+It carries none of the phrases `formal.toml` bans, and every path is relative to the workspace (`../papers/x.md`, never `papers/x.md`, where the workspace is a directory of the project; never the workspace's own name as a prefix).
 
 ## Gathering, for each target
 
