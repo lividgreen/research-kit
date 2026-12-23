@@ -35,6 +35,9 @@ Writers (the only writers of key, state, read, related and copy):
                                        a file obtained by hand taken in as the card's copy: under the tracked
                                        kept directory when the project names one, else in the store
 
+  library batch FILE                   many of the writes above in one run, all or none, copies included: FILE, or
+                                       `-`, holds one JSON object a line, {"do": COMMAND, ...}
+
 Online, on demand and never part of `check` (no key needed; `LIBRARY_MAILTO`, `OPENALEX_API_KEY`
 and `SEMANTIC_SCHOLAR_API_KEY` are read from the environment when set, never from a file):
 
@@ -69,12 +72,12 @@ its citation metadata, for a project that cards tools and pages more than papers
 
 Views (one line per card; a card is named by its key or by any of its identifiers):
 
-  library show REF                     the card, its links resolved, its citing sites counted
+  library show REF...                  each card, its links resolved, its citing sites counted
   library find [WORDS...] [--tag T] [--grade G] [--state S] [--kind K] [--id V]
              [--limit N] [--from N]    ranked full-text search; its first line names the rankers
   library find --text WORDS...         the kept text searched: one line per page holding every word
-  library page REF [N]                 the units of a kept copy — a PDF's pages, a TeX source's sections —
-                                       or the text of one
+  library page REF [N|N-M...]          the units of a kept copy — a PDF's pages, a TeX source's sections —
+                                       or the text of each one named, a number or a range
   library related REF                  other cards by link, known-through, tags, cited together
   library cited REF                    where the key is cited, computed from the configured paths
   library entries [--untied]           the documents' reference entries, each with the card it is tied to
@@ -539,6 +542,155 @@ def add_note(card, today, text):
     card.body = body_of(notes, sec.get("Extracts", ""), sec)
 
 
+# --- a batch: many writes in one run, all or none (the row's reader is duplicated byte-identical in flow.py and library.py) ---
+
+BATCH_NAME = re.compile(r"^([+-]?)@([a-z][a-z0-9_-]*)$")
+_BATCH = [None]  # what a running batch holds: `texts`, the text a row gives for an argument that reads a file; None outside one
+
+
+@contextlib.contextmanager
+def batch_signals():
+    """SIGTERM, what an agent's tool sends at a time limit, ends a run as Ctrl-C does, so that what it wrote is undone.
+    Yields the call that holds both off, for the undo itself.  Off the main thread no signal can be taken, and none is."""
+    held = {}
+
+    def hush():
+        for n in held:
+            signal.signal(n, signal.SIG_IGN)
+
+    def stop(num, frame):
+        hush()
+        raise KeyboardInterrupt
+    try:
+        for n in (signal.SIGINT, signal.SIGTERM):
+            if signal.getsignal(n) != signal.SIG_IGN:
+                held[n] = signal.signal(n, stop)
+    except ValueError:
+        pass
+    try:
+        yield hush
+    finally:
+        for n, old in held.items():
+            signal.signal(n, old)
+
+
+def batch_rows(text):
+    """The rows of a batch's file, one JSON object a line: [(the line's number, the row or None, why it is refused or None)]."""
+    out = []
+    for n, line in enumerate(text.removeprefix("\ufeff").split("\n"), 1):  # a JSON string may hold what `splitlines` cuts at
+        if not line.strip():
+            continue
+        twice = []
+
+        def pairs(items):
+            twice.extend(k for i, (k, _) in enumerate(items) if k in dict(items[:i]))
+            return dict(items)
+        try:
+            row = json.loads(line, object_pairs_hook=pairs)
+        except ValueError as e:
+            out.append((n, None, f"not valid JSON ({e})"))
+            continue
+        if not (isinstance(row, dict) and isinstance(row.get("do"), str)):
+            out.append((n, None, 'a row is a JSON object whose "do" names the command: {"do": "note", …}'))
+        else:  # of two values JSON reads the last, and the other would be dropped with no word
+            out.append((n, row, f"the row gives {json.dumps(twice[0])} twice" if twice else None))
+    return out
+
+
+def batch_name(row, given):
+    """The name a row's "as" gives what it makes, or None; refused where it is no name or an earlier row's."""
+    if "as" not in row:
+        return None
+    name = row["as"]
+    if not (isinstance(name, str) and BATCH_NAME.match("@" + name)):
+        raise Refused('"as" is a name of lowercase letters, digits, hyphens and underscores, a letter first')
+    if name in given:
+        raise Refused(f'"as": "{name}" is the name row {given[name]} gave already')
+    return name
+
+
+def batch_args(parser, row, n, may, bulk, texts, ids, names, failed):
+    """The arguments a row's command reads, parsed by that command's own parser.  A key is the argument's name as the command's
+    help gives it, a flag's without its dashes; a list gives an argument several times, `true` a flag alone.  The arguments
+    `bulk` are the command's own forms for many and no row's.  A key of `texts` holds the text itself where the command line
+    takes a file.  Under a key of `ids`, a value `@NAME` (`+@NAME`, `-@NAME`) is the id or the key the row carrying
+    `"as": "NAME"` made (`names`; `failed`, those of the refused rows); under another key it is text, kept as written."""
+    do = row["do"]
+    subs = next(x for x in parser._actions if isinstance(x, argparse._SubParsersAction)).choices
+    if do not in may:
+        raise Refused(f"{do!r} is no command a batch runs: it runs {', '.join(sorted(may))}")
+    sub, positional, flags = subs[do], [], {}
+    for x in sub._actions:
+        if x.dest == "help" or x.dest in bulk:
+            continue
+        if not x.option_strings:
+            positional.append(x)
+        else:
+            flags.update({o[2:]: x for o in x.option_strings if o.startswith("--")})
+    known = [x.dest for x in positional] + sorted(flags)
+    given = {k: v for k, v in row.items() if k not in ("do", "as")}
+    if unknown := [k for k in given if k not in known]:
+        raise Refused(f"{do} has no {', '.join(map(json.dumps, unknown))} here; its keys are {', '.join(known)}")
+
+    def value(k, v):
+        if isinstance(v, bool) or v is None or isinstance(v, (dict, list)):
+            raise Refused(f'"{k}" is a string, a number or a list of them')
+        v = str(v)
+        if "\0" in v or any("\ud800" <= c <= "\udfff" for c in v):  # a command line cannot give one, and no file takes a lone surrogate
+            raise Refused(f'"{k}" holds a NUL or half of a surrogate pair')
+        if k in texts:
+            token = f"row {n}'s {k}"
+            _BATCH[0]["texts"][token] = v
+            return token
+        if k in ids and (m := BATCH_NAME.match(v)):
+            name = m.group(2)
+            if name in failed:
+                raise Refused(f"not tried: @{name} is what a refused row was to make")
+            if name not in names:
+                raise Refused(f'"{k}" names @{name}, which no row above made ("as": "{name}")')
+            return m.group(1) + names[name]
+        return v
+
+    def values(k, x, v):
+        if not isinstance(v, list):
+            return [value(k, v)]
+        if x.nargs in (None, "?") and not isinstance(x, argparse._AppendAction):  # the parser would keep the last alone
+            raise Refused(f'"{k}" takes one value, not a list')
+        return [value(k, i) for i in v]
+
+    argv, tail, rest, absent = [], [], False, None
+    for k, v in given.items():
+        if k not in flags:
+            continue
+        x = flags[k]
+        if x.nargs == 0:
+            if v is not True:
+                raise Refused(f'"{k}" is a flag: true, or the key left out')
+            argv.append(f"--{k}")
+        elif x.nargs in ("+", "*") or isinstance(x.nargs, int):
+            argv += [f"--{k}"] + values(k, x, v if isinstance(v, list) else [v])
+        else:
+            argv += [f"--{k}={i}" for i in values(k, x, v)]
+    for x in positional:
+        if x.dest in given:
+            if absent:  # the value would be read as the absent argument's
+                raise Refused(f'{do} needs "{absent}" where "{x.dest}" is given')
+            tail += values(x.dest, x, given[x.dest])
+            rest = rest or x.nargs == argparse.REMAINDER
+        elif x.nargs == "?":
+            absent = absent or x.dest
+        elif x.nargs not in ("*", argparse.REMAINDER):
+            raise Refused(f'{do} needs "{x.dest}"')
+    said = io.StringIO()
+    try:
+        with contextlib.redirect_stderr(said):
+            a = sub.parse_args(argv + ([] if rest else ["--"]) + tail)
+    except SystemExit:
+        raise Refused(said.getvalue().strip().rsplit("error: ", 1)[-1])
+    a.cmd = do
+    return a
+
+
 def write_whole(path, text):
     """The file replaced in one step: a reader never sees it half-written, and a failure leaves the old file."""
     tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
@@ -599,6 +751,8 @@ def project_lock(cfg, directory, tool):
 def write_card(cfg, card):
     card.body = cfg.reflow(card.body) if card.body else card.body
     card.path.parent.mkdir(parents=True, exist_ok=True)
+    if _BATCH[0]:
+        batch_file(cfg, card.path)
     write_whole(card.path, render(card.fm, card.body))
 
 
@@ -1222,6 +1376,8 @@ def cmd_register(cfg, cards, a, today):
 
 
 def read_file(path):
+    if _BATCH[0] and path in _BATCH[0]["texts"]:  # in a batch, the text the row gives
+        return _BATCH[0]["texts"][path]
     p = Path(path)
     if not p.is_file():
         raise Refused(f"file not found: {path}")
@@ -1459,6 +1615,20 @@ def kept_text_stale(cfg, key, form):
     return made != form or (form == "pdf" and command != list(cfg.text_command))
 
 
+def unit_numbers(c, asked, count):
+    """The units `library page KEY N…` prints, in the order asked, each once: a number, or a range `N-M`."""
+    out = []
+    for x in asked:
+        m = re.fullmatch(r"(\d+)(?:-(\d+))?", x)
+        if not m:
+            raise Refused(f"{x!r} is no unit's number and no range: `library page {c.key} 3 7-9`")
+        lo, hi = int(m.group(1)), int(m.group(2) or m.group(1))
+        if not 1 <= lo <= hi <= count:
+            raise Refused(f"{c.key} has {count} unit(s); there is no {x}")
+        out += range(lo, hi + 1)
+    return list(dict.fromkeys(out))
+
+
 def read_units(cfg, c):
     """The kept text of a card's copy, unit by unit, the one gate every reader of the derived text goes
     through: derived now where the store holds the copy and not yet its text, or where the text has no
@@ -1498,6 +1668,9 @@ def store_copy(cfg, c, data, name, today, source, version):
                       "`--version` saying what it was converted from and the day")
     d, old = (cfg.kept if cfg.kept and not source else cfg.store) / c.key, copy_file(cfg, c)
     f = d / ("copy" + suffix_for(data, name))
+    if _BATCH[0]:
+        for x in {d, cfg.store / c.key} | ({old.parent} if old is not None else set()):
+            batch_hold(cfg, x)
     d.mkdir(parents=True, exist_ok=True)
     tmp = d / ("copy.new" + suffix_for(data, name))
     tmp.write_bytes(data)
@@ -1530,8 +1703,8 @@ def cmd_keep(cfg, cards, a, today):
     """A file obtained by hand taken into the store as the card's copy."""
     c = by_ref(cards, a.ref)
     src = Path(a.file)
-    if not src.is_file():
-        raise Refused(f"file not found: {a.file}")
+    if not src.is_file() or _BATCH[0] and any(src.resolve() == m.resolve() for m in _BATCH[0]["moved"]):
+        raise Refused(f"file not found: {a.file}")  # a batch deletes what a row moved only at its end
     if c["file"]:
         raise Refused(f"{c.key} is an internal document: its tracked file {c['file']} is its copy")
     if isinstance(c["copy"], dict) and not a.replace:
@@ -1545,7 +1718,7 @@ def cmd_keep(cfg, cards, a, today):
         raise Refused(f"--on {a.on!r} is not a date")
     store_copy(cfg, c, src.read_bytes(), src.name, a.on or today, a.source, a.version)
     if a.move and src.resolve() != copy_file(cfg, c).resolve():
-        src.unlink(missing_ok=True)
+        _BATCH[0]["moved"].append(src) if _BATCH[0] else src.unlink(missing_ok=True)
     return [], [c]
 
 
@@ -3382,14 +3555,14 @@ def build_parser():
     p = sp.add_parser("fetch"); p.add_argument("ref"); p.add_argument("--url"); p.add_argument("--version")
     p.add_argument("--pdf", action="store_true"); p.add_argument("--replace", action="store_true")
     p = sp.add_parser("restore"); p.add_argument("refs", nargs="*")
-    p = sp.add_parser("page"); p.add_argument("ref"); p.add_argument("n", nargs="?", type=int)
+    p = sp.add_parser("page"); p.add_argument("ref"); p.add_argument("n", nargs="*", metavar="N|N-M", help="the units printed, each a number or a range; none, the list of them")
     p = sp.add_parser("watch"); p.add_argument("names", nargs="*"); p.add_argument("--add"); p.add_argument("--drop")
     p.add_argument("--list", action="store_true")
     for f in ("citing", "related", "arxiv", "github", "since", "why"):
         p.add_argument("--" + f)
     p = sp.add_parser("candidates"); p.add_argument("--excluded", action="store_true"); p.add_argument("--exclude", nargs="+")
     p.add_argument("--reason")
-    p = sp.add_parser("show"); p.add_argument("ref")
+    p = sp.add_parser("show"); p.add_argument("refs", nargs="+", metavar="REF", help="one card or more, each printed in turn")
     p = sp.add_parser("find"); p.add_argument("words", nargs="*"); p.add_argument("--text", action="store_true")
     for f in ("tag", "grade", "state", "kind", "id"):
         p.add_argument("--" + f)
@@ -3404,6 +3577,8 @@ def build_parser():
     p = sp.add_parser("check", description="the check; it derives a kept copy's text again where the text command bound now is not the one that made it, "
                                            "and says how many copies it did so for (`--json`: `coverage.text_rederived`)")
     p.add_argument("--staged", action="store_true", help="check what a commit will hold, the git index, not the working tree (the commit hook's entry)")
+    p = sp.add_parser("batch", help="many writes in one run, all or none: a file of one JSON object a line, each naming a command and its arguments")
+    p.add_argument("file", metavar="FILE", help='the rows, or `-` for the standard input')
     sp.add_parser("pages")
     p = sp.add_parser("init"); p.add_argument("--dir", default="library"); p.add_argument("--kept", action="store_true")
     p.add_argument("--scan", action="append", help="repeatable"); p.add_argument("--documents", action="append", help="repeatable"); p.add_argument("--internal", action="append", help="repeatable")
@@ -3527,8 +3702,176 @@ def check_staged(root, argv, as_json, bindings):
     return rc
 
 
+BATCH_IDS = ("ref", "via", "a", "b")  # the arguments that take a card, where a row writes `@NAME`
+
+
+def batch_file(cfg, path):
+    """A file a row is about to write, as it stood before the batch's first write to it: (its bytes, its mode), or None where
+    it was not."""
+    if path not in _BATCH[0]["files"]:
+        _BATCH[0]["files"][path] = (path.read_bytes(), path.stat().st_mode) if path.is_file() else None
+
+
+def batch_hold(cfg, d):
+    """A copy's directory as it stood before the batch's first write to it, set aside in the store so that a refused batch puts
+    it back; one that is not there is removed again."""
+    held = _BATCH[0]["dirs"]
+    if d in held or not any(h and h.resolve() in d.resolve().parents for h in (cfg.store, cfg.kept)):
+        return
+    if d.is_symlink():
+        d = d.resolve()
+    if d.is_dir():
+        if not _BATCH[0]["aside"]:
+            cfg.store.mkdir(parents=True, exist_ok=True)  # a fresh clone has a kept copy and no store yet
+            _BATCH[0]["aside"] = Path(tempfile.mkdtemp(prefix=".batch-", dir=cfg.store))
+        aside = _BATCH[0]["aside"] / str(len(held))
+        shutil.copytree(d, aside, symlinks=True)
+    else:
+        aside = None
+    held[d] = aside  # only once the copy is whole: a directory half set aside is never put back
+
+
+def batch_undo():
+    """Every file and every copy's directory as they stood before the batch.  One that cannot be put back stops no other:
+    the first such error is raised at the end."""
+    failed = None
+    for path, old in _BATCH[0]["files"].items():
+        try:
+            if old is None:
+                path.unlink(missing_ok=True)
+            else:
+                path.write_bytes(old[0])
+                path.chmod(old[1])  # a write replaces the file, and the new one has the default mode
+        except OSError as e:
+            failed = failed or e
+    for d, aside in _BATCH[0]["dirs"].items():
+        try:
+            if d.is_dir():
+                shutil.rmtree(d)
+            if aside is not None:
+                shutil.copytree(aside, d, symlinks=True)
+        except OSError as e:
+            failed = failed or e
+    if failed:
+        raise failed
+
+
+def run_batch(cfg, a, rows, today, as_json, quiet):
+    """`library batch FILE`: each row one write, in the file's order, a later row reading what an earlier one wrote; written
+    whole or not at all, copies in the store included, every refused row named, the index once."""
+    out = {"ok": True, "command": "batch", "rows": [], "refused": [], "created": [], "changed": [], "index": None, "problems": []}
+    given, names, failed = {}, {}, set()
+    cards, broken = load_all(cfg)
+    if not quiet:
+        for x in broken:
+            print(f"library: skipped {x['path']}: {x['msg']}", file=sys.stderr)
+    _BATCH[0] = {"texts": {}, "files": {}, "dirs": {}, "moved": [], "aside": None}
+    done = False
+    roots = [d for d in (cfg.cards, cfg.store, cfg.kept, cfg.cand_file.parent) if d]
+    absent = {p for d in roots for p in (d, *d.parents) if not p.exists()}
+    with batch_signals() as hush:
+        try:
+            for n, row, why in rows:
+                do = row["do"] if row else None
+                name = None
+                try:
+                    if row:
+                        name = batch_name(row, given)
+                        if name:
+                            given[name] = n
+                    if why:
+                        raise Refused(why)
+                    args = batch_args(build_parser(), row, n, tuple(WRITERS), (), ("notes",), BATCH_IDS, names, failed)
+                    NOTES.clear()
+                    created, changed = WRITERS[do](cfg, cards, args, today)
+                    if name and not created:
+                        raise Refused(f'"as" names what a row makes, and {do} makes nothing')
+                except Refused as e:
+                    out["refused"].append({"row": n, "do": do, "msg": str(e)})
+                    if name:
+                        failed.add(name)
+                    cards, _ = load_all(cfg)  # a refused write may have touched the ones in memory
+                    continue
+                for c in created + changed:
+                    cards[c.key] = parse(c.path)
+                batch_file(cfg, cfg.cand_file)  # per row, as after a single write: a card's identifiers may change in a later one
+                sync_candidates(cfg, cards)
+                if name:
+                    names[name] = created[0].key
+                out["rows"].append({"row": n, "do": do, "created": [c.key for c in created], "changed": [c.key for c in changed],
+                                    "lines": [f"{w} {line_of(c)}  ({rel(cfg, c.path)})" for w, cs in (("created", created), ("changed", changed)) for c in cs] + list(NOTES)})
+            if not out["refused"]:
+                cards, _ = load_all(cfg)
+                cfg.dir.mkdir(parents=True, exist_ok=True)
+                batch_file(cfg, cfg.index)
+                write_whole(cfg.index, render_index(cfg, cards))
+                out["index"] = rel(cfg, cfg.index)
+                done = True
+        finally:  # an interrupt, or an error that is no refusal, leaves the tree as a refused row does
+            hush()
+            held = _BATCH[0]
+            try:
+                if done:
+                    for src in held["moved"]:
+                        src.unlink(missing_ok=True)
+                else:
+                    batch_undo()
+                if held["aside"]:  # kept where the undo failed: it may hold the one copy
+                    shutil.rmtree(held["aside"], ignore_errors=True)
+                if not done:
+                    for d in sorted(absent, reverse=True):  # made for a file that is now gone
+                        if d.is_dir() and not any(d.iterdir()):
+                            d.rmdir()
+            finally:
+                _BATCH[0] = None
+    if out["refused"]:
+        out.update(ok=False, rows=[], problems=[{"code": "REFUSED", "key": None, "path": None, "msg": f"row {r['row']}: {r['msg']}"}
+                                                for r in out["refused"]])
+    else:
+        out["created"] = [i for r in out["rows"] for i in r["created"]]
+        out["changed"] = [i for i in dict.fromkeys(i for r in out["rows"] for i in r["changed"]) if i not in out["created"]]
+    if as_json and not quiet:
+        print(json.dumps(out, ensure_ascii=False, indent=1))
+    elif not quiet:
+        for r in out["rows"]:
+            for ln in r["lines"]:
+                print(f"row {r['row']}: {ln}")
+        for r in out["refused"]:
+            print(f"row {r['row']}{', ' + r['do'] if r['do'] else ''}: {r['msg']}", file=sys.stderr)
+        print(f"library batch {a.file}: " + (f"{len(out['refused'])} of {len(rows)} row(s) refused, nothing written" if out["refused"] else
+              f"{len(rows)} row(s) written; {len(out['created'])} card(s) created, {len(out['changed'])} changed; index refreshed: {out['index']}"))
+    return (1 if out["refused"] else 0), out
+
+
+def batch_text(source):
+    """The text of a batch's file, `-` the standard input; refused where it is no file or cannot be read."""
+    if source == "-":
+        return sys.stdin.read()
+    p = Path(source)
+    if not p.exists() or p.is_dir():  # a pipe is no regular file
+        raise Refused(f"rows file not found: {source}")
+    try:
+        return p.read_text(encoding="utf-8")
+    except OSError as e:
+        raise Refused(f"rows file cannot be read: {source} ({e.strerror or e})")
+    except UnicodeDecodeError as e:
+        raise Refused(f"{source}: not UTF-8 ({e.reason} at byte {e.start})")
+
+
 def dispatch(cfg, argv, today=None, as_json=False, quiet=False):
     a = build_parser().parse_args(argv)
+    if a.cmd == "batch":
+        today, as_json = today or a.today or dt.date.today().isoformat(), as_json or a.json
+        try:
+            rows = batch_rows(batch_text(a.file))  # read before the lock: a slow pipe holds up no other writer
+            if not rows:
+                raise Refused(f"{'the standard input' if a.file == '-' else a.file} holds no row: nothing was written")
+            with project_lock(cfg, cfg.dir, "library"):
+                return run_batch(cfg, a, rows, today, as_json, quiet)
+        except Refused as e:
+            if not quiet:
+                refused("batch", str(e), as_json)
+            return 1, {"ok": False, "command": "batch", "problems": [{"code": "REFUSED", "key": None, "path": None, "msg": str(e)}]}
     writes = a.cmd in WRITERS or a.cmd in ONLINE or (a.cmd == "index" and not a.check)
     with project_lock(cfg, cfg.dir, "library") if writes else contextlib.nullcontext():
         return _dispatch(cfg, a, today, as_json, quiet)
@@ -3588,18 +3931,22 @@ def _dispatch(cfg, a, today, as_json, quiet):
                 emit(f"index refreshed: {rel(cfg, cfg.index)}")
                 sync_candidates(cfg, cards)
         elif a.cmd == "show":
-            c = by_ref(cards, a.ref)
-            sites = citing_sites(cfg, cards).get(c.key, [])
-            out["records"], out["body"], out["cited"] = [summary_of(cfg, c)], c.body, len(sites)
-            out["sites"] = [{"path": p_, "line": n_, "text": t_} for p_, n_, t_ in sites]
-            emit(rel(cfg, c.path))
-            emit(render(c.fm, c.body).rstrip("\n"))
-            emit("")
-            emit(f"label: {label(c.fm)}")
-            for f, ks in (("via", [c["via"]] if c["via"] else []), ("related", c["related"] or [])):
-                for k in ks:
-                    emit(f"{f}: {k} — {label(cards[k].fm) if k in cards else 'MISSING'}")
-            emit(f"cited at {len(sites)} site(s) in {len({s[0] for s in sites})} file(s)" + (f" — `library cited {c.key}`" if sites else ""))
+            shown, all_sites = [by_ref(cards, r) for r in dict.fromkeys(a.refs)], citing_sites(cfg, cards)  # every ref is found before one is printed
+            for i, c in enumerate(shown):
+                sites = all_sites.get(c.key, [])
+                one = {"body": c.body, "cited": len(sites), "sites": [{"path": p_, "line": n_, "text": t_} for p_, n_, t_ in sites]}
+                out["records"] = out["records"] + [summary_of(cfg, c) if len(shown) == 1 else {**summary_of(cfg, c), **one}]
+                if len(shown) == 1:
+                    out.update(one)
+                if i and not quiet and not as_json:
+                    print()
+                emit(rel(cfg, c.path))
+                emit(render(c.fm, c.body).rstrip("\n"))
+                emit(f"label: {label(c.fm)}")
+                for f, ks in (("via", [c["via"]] if c["via"] else []), ("related", c["related"] or [])):
+                    for k in ks:
+                        emit(f"{f}: {k} — {label(cards[k].fm) if k in cards else 'MISSING'}")
+                emit(f"cited at {len(sites)} site(s) in {len({s[0] for s in sites})} file(s)" + (f" — `library cited {c.key}`" if sites else ""))
         elif a.cmd == "find" and a.text:
             ranker, hits = find_text(cfg, cards, a.words)
             limit = a.limit or cfg.limit
@@ -3616,19 +3963,21 @@ def _dispatch(cfg, a, today, as_json, quiet):
             c = by_ref(cards, a.ref)
             units = read_units(cfg, c)
             cp = c["copy"] if not c["file"] else {"path": c["file"], "text": "yes"}
-            if a.n is None:
+            if not a.n:
                 out["units"] = [{"unit": i, "label": lab, "chars": len(t)} for i, (lab, t) in enumerate(units, 1)]
                 emit(f"{c.key}: {cp['path']} — {len(units)} unit(s)" + ("" if cp.get("text") != "none" else "; NO TEXT in it"))
                 for i, (lab, t) in enumerate(units, 1):
                     emit(f"{i} | {lab} | {len(t)} characters")
             else:
-                if not 1 <= a.n <= len(units):
-                    raise Refused(f"{c.key} has {len(units)} unit(s); there is no {a.n}")
-                lab, t = units[a.n - 1]
-                out.update({"key": c.key, "unit": a.n, "label": lab, "text": t})
-                emit(f"{c.key} {a.n} | {lab}")
-                emit(t.rstrip("\n") if t.strip() else
-                     f"(no text on this page; read it as an image, for one: pdftoppm -r 110 -f {a.n} -l {a.n} -png {cp['path']} OUT)")
+                wanted = unit_numbers(c, a.n, len(units))
+                printed = [{"key": c.key, "unit": n, "label": units[n - 1][0], "text": units[n - 1][1]} for n in wanted]
+                out.update(printed[0] if len(printed) == 1 else {"key": c.key, "pages": printed})
+                for i, x in enumerate(printed):
+                    if i and not quiet and not as_json:
+                        print()
+                    emit(f"{c.key} {x['unit']} | {x['label']}")
+                    emit(x["text"].rstrip("\n") if x["text"].strip() else
+                         f"(no text on this page; read it as an image, for one: pdftoppm -r 110 -f {x['unit']} -l {x['unit']} -png {cp['path']} OUT)")
         elif a.cmd == "find":
             rankers, hits = find(cfg, cards, a)
             limit = a.limit or cfg.limit

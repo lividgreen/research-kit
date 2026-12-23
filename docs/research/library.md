@@ -23,6 +23,7 @@ Online lookups — arXiv, Crossref, OpenAlex and others — fill in a card's fie
 | a copy obtained by hand, its pages, its text searched | `library keep KEY FILE`, `library page KEY`, `library find --text WORDS` |
 | search, links, citing sites | `library find WORDS`, `library show REF`, `library related KEY`, `library cited KEY`, `library claims`, `library entries` |
 | a document's citations against its own references | `library citecheck DOC` |
+| many writes in one run, all or none | `library batch rows.jsonl`, `library batch -` |
 | the check and the index | `library check`, `library index`; `library keys` is what a consumer's check reads |
 
 | Online | Command |
@@ -36,6 +37,32 @@ A card's `--json` carries beside its fields `lines`, the list of `{"label", "tex
 
 ![A work's page on the dashboard: its card at the left, with its authors and what was read of it, and the panel with the notes, the extracts with their pages and the fields](../assets/screenshots/dashboard-library-card.webp)
 The [skill](../../plugins/research/skills/library/SKILL.md) names every flag, and the kit's tests hold it to the script.
+
+`library page KEY 3 7-9` prints the text of each unit named, a number or a range, each once and in the order asked, and `library show KEY KEY` each card whole.
+Under `--json` several units are `pages`, each `{"key", "unit", "label", "text"}`, and several cards carry each its own `body`, `cited` and `sites` in `records`; one unit and one card answer with those keys on the answer itself.
+
+## Many writes in one run
+
+`library batch FILE` runs many of the writes in one process, all or none: FILE, or `-` for the standard input, holds one JSON object a line, `{"do": COMMAND, …}`, its other keys the command's arguments.
+
+```json
+{"do": "register", "as": "w", "title": "A work", "kind": "article", "author": ["Jen, E."], "year": 1990, "read": "full"}
+{"do": "keep", "ref": "@w", "file": "work.txt", "from": "https://example.org/work.txt"}
+{"do": "extract", "ref": "@w", "id": "bound", "at": "p. 2", "quote": "the bound is sharp"}
+```
+
+`do` names one of the offline writes, `register`, `read`, `note`, `extract`, `type`, `relate`, `exclude` or `keep`.
+`library resolve` and `library fetch` are no rows: they go online, where one address that does not answer would throw away the rows that did.
+A row is read by its command's own parser and run by its own code, so it is refused for what the command alone is refused for, a key the command has no argument for, a key given twice and a list where an argument takes one value besides.
+A key is the argument's name in `library COMMAND --help`, a flag's without its dashes; a list gives a repeatable argument several times, `true` a flag that takes no value, and `notes` holds the text itself and no file's path.
+`"as": "NAME"` names the card a `register` makes, `NAME` of lowercase letters, digits, hyphens and underscores, and `"@NAME"` stands for its key in a later row, under `ref`, `via`, `a` and `b`; other text that begins with `@` stays as written.
+The rows run in their order, each reading what the ones above wrote.
+One refused row refuses the run: every row is tried, each refused one is printed with its line's number and its reason, one that needs the card a refused row was to make is said as not tried, and nothing is written.
+That covers the copies: a copy's directory the run made is removed, one it replaced is put back, and a file `move` names is deleted only when every row is written.
+A quotation that does not stand in its copy refuses no row: `library check` says it, as after a single `library extract`.
+The index is rebuilt once, after the last row, and the run holds the lock the single writes hold.
+A run stopped by Ctrl-C or by SIGTERM, which an agent's tool sends at a time limit, is undone as a refused one is; a process killed outright (SIGKILL) may leave part of it written.
+`--json` carries `rows` (each `{"row", "do", "created", "changed", "lines"}`), `refused` (each `{"row", "do", "msg"}`), `created`, `changed` (the cards that stood before and were changed) and `index`, and the exit is 1 where anything was refused.
 
 ## The files it keeps
 

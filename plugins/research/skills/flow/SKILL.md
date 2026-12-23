@@ -157,6 +157,7 @@ The one record written by hand is one imported from before the flow: its whole f
 A body is one sentence per line, and a write that adds a markdownlint violation is reverted where markdownlint is on PATH (with the project's configuration where `flow.toml` binds one or the root keeps one, else a built-in one under which a record's `title:` is the document's title).
 A transition is one shell call, or `&&` stands between transitions, so a refused mint is not read past: the commands that follow it would name a record that does not exist.
 A transition's output is never piped inside such a chain (`flow make … | head -3 && flow finding …`): a pipe exits with its last command's code, so a refusal no longer stops the chain, and the lines cut may be the notice or the notes a mint prints after its first line; where the output is long, the transition is a call of its own.
+Three writes or more that are known together are one `flow batch FILE`, a JSON object a line, written whole or not at all: one run of the linter, one of the index, and every refused row named at once (`references/batch.md`).
 A question's body says what counts as an answer, or points at where that is stated; a goal's body what reached means and how far out it lies; a task's body what done means.
 The script reads none of these: they are the session's practice, and the title is the one field stating a goal or a question, the summary explaining it.
 A body refers to a repository path, a document, a probe, a dataset, by a Markdown link whose target is the path from the project root (`[the theorem](<papers/alpha.md#Theorem 2.1>)`, the angle brackets where the target holds a space), an absolute path or one climbing above the root by `..` being outside the tree and failing V24 as an evidence item's fails V6; a URL, a bare `#anchor` and a path in backticks are prose, so the check never fails on a guess.
@@ -194,7 +195,7 @@ What it cannot see stays the session's, and it prints those steps as a checklist
 
 ## The commands and where the rest is
 
-The rest of this skill is in seven files under `references/` beside this one, each opened when the work reaches it; a session that only reads the state, writes a note and a log entry and runs the checks needs none of them.
+The rest of this skill is in eight files under `references/` beside this one, each opened when the work reaches it; a session that only reads the state, writes a note and a log entry and runs the checks needs none of them.
 Each is read with the agent's file tool at this skill's own path (`${CLAUDE_PLUGIN_ROOT}/skills/flow/references/…` under Claude Code).
 
 | The work | The commands | Read first |
@@ -208,4 +209,5 @@ Each is read with the agent's file tool at this skill's own path (`${CLAUDE_PLUG
 | a record's fields | `flow set`, `flow ref`, `flow serves`, `flow tag` | `references/fields.md` |
 | evidence | `flow evidence`, `flow crosscheck` | `references/evidence.md` |
 | the reports, the log's archive, other prose | `flow report`, `flow log archive`, `flow reflow` | `references/log.md` |
+| many writes in one run | `flow batch` | `references/batch.md` |
 | the project | `flow init`, `flow doctor`, a bulk operation with `--from` or `--plan` | `references/project.md` |

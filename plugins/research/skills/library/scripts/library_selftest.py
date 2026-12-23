@@ -142,6 +142,186 @@ def quotation_selftest(expect):
                not any(pr["code"] == "L15" for pr in problems) and len(made) == 1)
 
 
+def batch_selftest(expect):
+    """`library batch`: many writes in one run, all or none, copies included; several units and several cards in one view."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "lib"
+        root.mkdir()
+        (root / "library.toml").write_text(SELFTEST_TOML.replace('store = "library/.store"', 'store = "library/.store"\nkept = "library/kept"'))
+        cfg, today = Config(root), "2026-10-13"
+        cfg.cards.mkdir(parents=True)
+        rows = Path(tmp) / "rows.jsonl"
+        tree = lambda: {x.relative_to(root).as_posix(): x.read_bytes() for x in sorted(root.rglob("*")) if x.is_file()}
+
+        def batch(lines, as_json=False):
+            rows.write_text("".join(x + "\n" if isinstance(x, str) else json.dumps(x) + "\n" for x in lines), encoding="utf-8")
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                rc, p = dispatch(cfg, ["batch", str(rows)], today=today, as_json=as_json, quiet=False)
+            return rc, p, out.getvalue() + err.getvalue()
+
+        def said(*argv, as_json=False):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+                rc, p = dispatch(cfg, list(argv), today=today, as_json=as_json, quiet=False)
+            return rc, p, out.getvalue()
+
+        src = lambda name, text: (root / name).write_text(text, encoding="utf-8") and str(root / name)
+        a = src("a.txt", "The value is 42 units.\n\fSecond page: the bound is sharp.\n\fThird page.\n")
+        counts, real_index = [], render_index
+        globals()["render_index"] = lambda *x: (counts.append(1), real_index(*x))[1]
+        try:
+            rc, p, out = batch([{"do": "register", "as": "w", "title": "A work", "kind": "article", "author": ["Jen, E."], "year": 1990, "read": "full", "notes": "@first"},
+                                {"do": "keep", "ref": "@w", "file": a, "from": "https://example.org/a.txt"},
+                                {"do": "extract", "ref": "@w", "id": "value", "at": "p. 1", "quote": "The value is 42 units."},
+                                {"do": "extract", "ref": "@w", "id": "bound", "at": "p. 2", "quote": ["the bound is sharp"], "caveat": "@one case"},
+                                {"do": "register", "as": "v", "title": "Another", "kind": "article", "author": ["Ng, B."], "year": 1992, "read": "full", "via": "@w"},
+                                {"do": "relate", "a": "@w", "b": "@v"},
+                                {"do": "note", "ref": "@w", "note": "Read whole.", "tag": "batch"}])
+        finally:
+            globals()["render_index"] = real_index
+        cards = load_all(cfg)[0]
+        expect("library batch: a source registered, copied, extracted from and noted, `@NAME` naming the card a row made, is written, the index rendered once",
+               rc == 0 and len(counts) == 1 and p["created"] == ["jen1990", "ng1992"] and p["changed"] == [] and "7 row(s) written; 2 card(s) created" in out
+               and cards["jen1990"]["copy"]["pages"] == 3 and cards["ng1992"]["via"] == "jen1990" and cards["jen1990"]["related"] == ["ng1992"]
+               and "@first" in cards["jen1990"].body and "@one case" in cards["jen1990"].body
+               and not any(pr["code"] == "L15" for pr in validate(cfg, cards, [], today)[0]))
+
+        b, b2 = src("b.txt", "Another text.\n"), src("b2.txt", "Another text.\n")
+        before = tree()
+        rc, p, out = batch([{"do": "register", "as": "n", "title": "New", "kind": "article", "author": ["New, B."], "year": 2002, "read": "full"},
+                            {"do": "keep", "ref": "@n", "file": b, "from": "https://example.org/b.txt", "move": True},
+                            {"do": "keep", "ref": "jen1990", "file": b2, "replace": True, "redistributable": True},
+                            {"do": "keep", "ref": "ng1992", "file": b2, "from": "https://example.org/b.txt"},
+                            {"do": "extract", "ref": "@n", "id": "Bad Id", "at": "p. 1", "quote": "Another"}], as_json=True)
+        expect("planted: one refused row leaves cards, index and copies as they were: a new copy's directory removed, a replaced copy put back, a file `move` names still there, no copy set aside left",
+               rc == 1 and [r["row"] for r in p["refused"]] == [5] and p["created"] == [] and tree() == before and not list(root.rglob(".batch-*"))
+               and not (cfg.store / "new2002").exists() and json.loads(out)["refused"] == p["refused"])
+        rc, p, out = batch([{"do": "register", "as": "x", "title": "No kind", "kind": "nothing"},
+                            {"do": "note", "ref": "@x", "note": "n"},
+                            {"do": "resolve", "entry": "x"},
+                            {"do": "note", "ref": "jen1990", "note": ["one"], "notes": ["a", "b"]},
+                            {"do": "note", "ref": "@nobody", "note": "n"},
+                            {"do": "note", "ref": "jen1990", "note": "n", "as": "m"},
+                            '{"do": "note", "ref": "jen1990", "note": "a", "note": "b"}'], as_json=True)
+        why = {r["row"]: r["msg"] for r in p["refused"]}
+        expect("planted: a row of a refused row's card is said as not tried, an online command, a list for one value, a name nobody gave, a name on a row that makes nothing and a key given twice each refused",
+               rc == 1 and sorted(why) == [1, 2, 3, 4, 5, 6, 7] and why[2].startswith("not tried: @x") and "no command a batch runs" in why[3]
+               and "takes one value" in why[4] and "no row above made" in why[5] and "makes nothing" in why[6] and "twice" in why[7] and tree() == before)
+        nothing = [batch(x)[0] for x in ([], ["", "  "])]
+        rows.unlink()
+        rc, p, out = said("batch", str(rows))
+        expect("planted: a batch whose file is empty, holds blank lines alone or does not exist is refused",
+               nothing == [1, 1] and rc == 1 and "rows file not found" in out and tree() == before)
+
+        real = WRITERS["note"]
+
+        def broken(*x):
+            raise OSError("no space left")
+        WRITERS["note"] = broken
+        try:
+            batch([{"do": "keep", "ref": "jen1990", "file": b, "replace": True, "from": "https://example.org/b.txt", "move": True},
+                   {"do": "note", "ref": "jen1990", "note": "n"}])
+            raised = False
+        except OSError:
+            raised = True
+        finally:
+            WRITERS["note"] = real
+        expect("planted: an error that is no refusal inside a row leaves cards and copies as they were", raised and tree() == before and _BATCH[0] is None)
+
+        # a fresh clone: the tracked copy is there and the store is not
+        rc, p, out = batch([{"do": "keep", "ref": "ng1992", "file": a, "redistributable": True}])
+        shutil.rmtree(cfg.store)
+        before = tree()
+        rc2, p2, out2 = batch([{"do": "keep", "ref": "ng1992", "file": b, "replace": True, "redistributable": True}, {"do": "note", "ref": "nobody", "note": "n"}])
+        expect("planted: a refused run over a kept copy with no store yet puts the copy back", rc == 0 and rc2 == 1 and tree() == before)
+
+        rc, p, out = batch([{"do": "keep", "ref": "jen1990", "file": b, "replace": True, "from": "https://example.org/b.txt", "move": True}])
+        expect("a written run deletes the file `move` names", rc == 0 and not Path(b).exists())
+        batch([{"do": "keep", "ref": "jen1990", "file": a, "replace": True, "from": "https://example.org/a.txt"}])
+
+        rc, p, out = said("page", "jen1990", "3", "1-2", "3")
+        rc1, p1, _ = said("page", "jen1990", "2", as_json=True)
+        rc2, p2, _ = said("page", "jen1990", "1-2", as_json=True)
+        expect("`page` prints several units and ranges, each once in the order asked; one unit answers as before",
+               rc == 0 and [ln for ln in out.splitlines() if ln.startswith("jen1990 ")] == ["jen1990 3 | p. 3", "jen1990 1 | p. 1", "jen1990 2 | p. 2"]
+               and p1["unit"] == 2 and "pages" not in p1 and [x["unit"] for x in p2["pages"]] == [1, 2])
+        bad = [said("page", "jen1990", x) for x in ("4", "2-1", "1-99999999999", "one")]
+        expect("planted: a unit that is not there, a range backwards and a word that is no number are refused", all(r[0] == 1 for r in bad))
+        rc, p, out = said("show", "ng1992", "jen1990")
+        rc1, p1, _ = said("show", "jen1990", as_json=True)
+        rc2, p2, _ = said("show", "jen1990", "ng1992", as_json=True)
+        rc3, p3, out3 = said("show", "jen1990", "nobody")
+        expect("`show` prints several cards whole, each with its own body and sites under --json, one card as before, none where one is unknown",
+               rc == 0 and out.index("key: ng1992") < out.index("key: jen1990") and p1["body"] and "sites" in p1 and len(p1["records"]) == 1
+               and [bool(r["body"]) for r in p2["records"]] == [True, True] and "body" not in p2 and rc3 == 1 and "key: jen1990" not in out3)
+
+        # a file a row moved is gone for the rows after it, as after the command alone
+        c = src("c.txt", "A third text.\n")
+        before = tree()
+        rc, p, out = batch([{"do": "keep", "ref": "jen1990", "file": c, "replace": True, "from": "https://example.org/c.txt", "move": True},
+                            {"do": "keep", "ref": "ng1992", "file": c, "replace": True, "redistributable": True}])
+        expect("planted: a row that names a file an earlier row moves is refused", rc == 1 and [r["row"] for r in p["refused"]] == [2]
+               and "file not found" in p["refused"][0]["msg"] and tree() == before)
+
+        # a refused run leaves a card's mode and no directory it made
+        card = cfg.cards / "jen1990.md"
+        card.chmod(0o600)
+        shutil.rmtree(cfg.store)
+        mode = card.stat().st_mode
+        rc, p, out = batch([{"do": "keep", "ref": "jen1990", "file": c, "replace": True, "from": "https://example.org/c.txt"}, {"do": "note", "ref": "nobody", "note": "n"}])
+        expect("planted: a refused run leaves a card's mode as it was, and no store it made", rc == 1 and card.stat().st_mode == mode and not cfg.store.exists())
+        card.chmod(0o644)
+
+        # SIGTERM inside a row, a copy already replaced
+        real, before = WRITERS["note"], tree()
+
+        def killed(*x):
+            signal.raise_signal(signal.SIGTERM)
+            return real(*x)
+        WRITERS["note"] = killed
+        try:
+            batch([{"do": "keep", "ref": "jen1990", "file": c, "replace": True, "from": "https://example.org/c.txt"}, {"do": "note", "ref": "jen1990", "note": "n"}])
+            raised = False
+        except KeyboardInterrupt:
+            raised = True
+        finally:
+            WRITERS["note"] = real
+        expect("planted: SIGTERM inside a row leaves cards and copies as they were", raised and tree() == before and not list(root.rglob(".batch-*")))
+
+        # a candidate leaves the list at the row that makes it a card, whatever a later row types
+        cfg.cand_file.parent.mkdir(parents=True, exist_ok=True)
+        cfg.cand_file.write_text('[[candidate]]\nids = ["doi:10.1/c"]\ntitle = "C"\nstate = "proposed"\n', encoding="utf-8")
+        rc, p, out = batch([{"do": "register", "as": "c", "title": "Cand", "kind": "article", "author": ["Ca, C."], "year": 2003, "read": "full", "doi": "10.1/c"},
+                            {"do": "type", "ref": "@c", "doi": "10.1/d"}])
+        expect("a candidate a row registers leaves the list, as after the command alone", rc == 0 and "10.1/c" not in cfg.cand_file.read_text(encoding="utf-8"))
+
+        rc, p, out = batch([{"do": "note", "ref": "jen1990", "note": "a\ud800"}])
+        expect("planted: half a surrogate pair refuses its row", rc == 1 and "surrogate" in p["refused"][0]["msg"])
+
+        # the lock: held over every row
+        if os.name != "nt":
+            import fcntl
+            held, real = [], WRITERS["note"]
+
+            def watching(*x):
+                fd = os.open(cfg.dir, os.O_RDONLY)
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    held.append(False)
+                except BlockingIOError:
+                    held.append(True)
+                finally:
+                    os.close(fd)
+                return real(*x)
+            WRITERS["note"] = watching
+            try:
+                batch([{"do": "note", "ref": "jen1990", "note": "a"}, {"do": "note", "ref": "ng1992", "note": "b"}])
+            finally:
+                WRITERS["note"] = real
+            expect("a batch holds the writers' lock over every row", held == [True, True])
+
+
 def selftest_run():
     failures = []
 
@@ -407,6 +587,7 @@ def selftest_run():
              "--quote", "human when it reads the inputs closely", "--quote", "and the reviewer is near"])
         expect("a hyphen at a line's end is read as one word and as two, from either side of it", anchored_of(0))
         quotation_selftest(expect)
+        batch_selftest(expect)
         run(["extract", s2, "fuse", "--at", "Theorem 4", "--quote", "the reviewer is nearhuman when it reads", "--replace"])
         expect("the hyphen closed is read too", anchored_of(0))
         run(["extract", s2, "fuse", "--at", "Theorem 4", "--quote", "the reviewer is nearly human when it reads", "--replace"])
