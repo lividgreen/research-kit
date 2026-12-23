@@ -639,7 +639,8 @@ box-shadow:var(--lines),var(--glow),var(--shadow);color:var(--ink);text-decorati
 .hands+.hands{margin-top:36px}
 .zh{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px}.zh h2{margin:0}
 .zh .note{font-size:13px;color:var(--mut)}
-.void{width:240px;max-width:100%;height:336px;display:flex;align-items:center;justify-content:center;padding:16px;border:2px dashed var(--line);border-radius:10px;font-size:13px;text-align:center;color:var(--mut)}
+.void{flex:1 0 88px;max-width:240px;min-height:64px;display:flex;align-items:center;justify-content:center;padding:8px;border:2px dashed var(--line);border-radius:10px;font-size:13px;text-align:center;color:var(--mut)}
+.bare{flex-direction:row;flex-wrap:wrap;gap:8px 32px}
 .row{display:flex;flex-wrap:wrap;align-items:flex-start;gap:16px}
 .pack{width:150px;display:flex;flex-direction:column;gap:10px}
 .pack .note{font-size:12px;color:var(--mut)}.pack a{color:var(--fg);font-size:13px}
@@ -795,6 +796,80 @@ def meter_html(m, i, n, cls):
     return f'<span class="m" title="{esc(m["label"])}: {esc(word)}">{esc(m["label"])} {svg}</span>'
 
 
+def excerpt(md, limit=600):
+    """The first lines of a Markdown body as plain text, for a face whose record has no summary: headings, rules, tables, fenced
+    code, comments and link definitions are passed over, and the marks of what stays are dropped.  The caller escapes it."""
+    span = r"(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)"  # a code span, its backticks paired as Markdown pairs them
+    kept, size, fence, quoted, comment, table, prose = [], 0, "", False, False, False, False
+    for ln in str(md).splitlines():
+        s = ln.strip()
+        q = re.match(r"(?:>\s*)*", s)[0]
+        s = s[len(q):]
+        if fence and not (quoted and not q):  # a fence opened in a quotation ends with it
+            if s.startswith(fence) and set(s) == {fence[0]}:
+                fence = ""
+            continue
+        fence = ""
+        if comment:
+            _, end, s = s.partition("-->")
+            if not end:
+                continue
+            comment = False
+        if "<!--" in s:
+            out, i = [], 0
+            for m in re.finditer(span + r"|<!--", s):
+                if m[1] or m.start() < i:  # a comment quoted in backticks stays
+                    continue
+                out.append(s[i:m.start()])
+                end = s.find("-->", m.end())
+                comment, i = end < 0, len(s) if end < 0 else end + 3
+                if comment:
+                    break
+            s = "".join(out) + s[i:]
+        s = s.strip()
+        under, prose = prose, False  # whether the line over this one is text that was kept
+        if under and re.fullmatch(r"=+|-+", s):  # a setext heading: the line over its underline is its text
+            size -= len(kept.pop())
+            continue
+        if "|" in s and re.fullmatch(r"[|: -]*-[|: -]*", s):  # a table with no leading bar: its head is the line over this one
+            table = True
+            if under:
+                size -= len(kept.pop())
+            continue
+        table = table and "|" in s
+        if table or not s or re.match(r"""#{1,6}(\s|$)|\||(?P<rule>[-*_])(\s*(?P=rule)){2,}$|\[\^[^\]]+\]:|\[[^\]]+\]:\s*\S+(\s+["'(].*)?$""", s):
+            continue
+        s = re.sub(r"^(?:(?:[-*+]|\d{1,2}[.)])(?:\s+|$)(?:\[[ xX]\]\s+)?)+", "", s)
+        mark = re.match(r"(`{3,})(?=[^`]*$)|(~{3,})", s)  # backticks after backticks are a code span, not a fence
+        if mark:
+            fence, quoted = mark[0], bool(q)
+            continue
+        if s:
+            prose = True
+            kept.append(s[:4 * limit])  # one very long line is cut too
+            size += len(kept[-1])
+            if size >= limit:
+                break
+    code = []
+
+    def keep(m):  # what stands between backticks is printed as it is
+        code.append(m[2].strip())
+        return f"\0{len(code) - 1}\0"
+
+    text = re.sub(span, keep, " ".join(kept).replace("\0", ""))
+    text = re.sub(r"\[\^[^\]\s]+\]", "", text)  # a footnote's mark
+    for _ in range(2):  # twice: an image that is a link's text
+        text = re.sub(r"!?\[((?:[^\[\]]|\[[^\[\]]*\])*)\](?:\((?:[^()]|\([^()]*\))*\)|\[[^\]]*\])", r"\1", text)
+    text = re.sub(r"<((?:https?|mailto):[^>\s]+)>", r"\1", text)
+    # a tag as Markdown reads one, so that `a<b and c>d` stays
+    text = re.sub(r"""(?<!\\)(?:<[A-Za-z][\w:-]*(?:\s+[A-Za-z_:][\w.:-]*(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*\s*/?>|</[A-Za-z][\w:-]*\s*>|<![A-Za-z][^<>]*>)""", "", text)
+    text = re.sub(r"(\*\*|__|~~)(?=\S)(.+?)(?<=\S)\1", r"\2", text)
+    text = re.sub(r"(?<![\w\\*])\*(?=\S)(.+?)(?<=[^\s\\])\*(?![\w*])|(?<![\w\\])_(?=\S)(.+?)(?<=[^\s\\])_(?!\w)", lambda m: m[1] or m[2], text)
+    text = html.unescape(re.sub(r"\\([\\`*_{}\[\]()#+\-.!<>|~])", r"\1", text))
+    text = re.sub(r"\0(\d+)\0", lambda m: code[int(m[1])], text)
+    return " ".join(text.split())[:limit]  # cut last, as text: no entity or mark is cut in two
+
+
 def face_parts(spec, rec, faces=None):
     """What a record prints on a face, by the manifest's `card` paths: a dict, the same for a card and for the record's page.
     `faces` is the component's declared faces, as `declare_faces` resolves them."""
@@ -823,9 +898,11 @@ def face_parts(spec, rec, faces=None):
         if m.get("frame"):
             frame = frame_of(i, n)
         meters.append((m, i, n))
-    carried = [spec.get(k) for k in ("id", "title", "summary", "tags", "rank", "label", "place", "lines")] + [spath] + [m["field"] for m, _, _ in meters]
+    summary = dig(rec, spec["summary"]) if spec.get("summary") else None
+    opening = dig(rec, spec["body"]) if spec.get("summary") and spec.get("body") and not summary else None
+    carried = [spec.get(k) for k in ("id", "title", "summary", "body", "tags", "rank", "label", "place", "lines")] + [spath] + [m["field"] for m, _, _ in meters]
     return {"carried": carried, "id": dig(rec, spec["id"]) if spec.get("id") else None, "title": dig(rec, spec["title"]) if spec.get("title") else None,
-            "has_summary": bool(spec.get("summary")), "summary": dig(rec, spec["summary"]) if spec.get("summary") else None,
+            "has_summary": bool(spec.get("summary")), "summary": summary, "excerpt": excerpt(opening) if opening else "",
             "tags": " · ".join(map(str, tags)) if isinstance(tags, list) else (tags or ""),
             "rank": None if rank in (None, "") else rank, "label": lab, "face": face, "standing": standing,
             "place": dig(rec, spec["place"]) if spec.get("place") else None, "lines": lines, "meters": meters, "frame": frame,
@@ -842,7 +919,8 @@ def card_html(spec, rec, faces=None):
     band = f'<span class="band">{pip}{face["sign"] if face else ""}<span class="cid" title="{esc(c["id"])}">{esc(c["id"])}</span></span>'
     plate = f'<span class="plate"><span class="ttl">{esc(c["title"])}</span></span>'
     typeline = f'<span class="tl"><b>{esc(c["word"])}</b><i>{esc(c["tags"])}</i></span>'
-    summary = (f'<span class="sum">{esc(c["summary"])}</span>' if c["summary"] else
+    words = c["summary"] or c["excerpt"]
+    summary = (f'<span class="sum">{esc(words)}</span>' if words else
                '<span class="nos">no summary yet</span>' if c["has_summary"] else "")
     lns = "".join(f'<span class="ln"><b>{esc(ln.get("label"))}</b> {esc(ln.get("text"))}</span>' for ln in c["lines"][:2])
     box = f'<span class="box">{summary}<span class="lns">{lns}</span></span>'
@@ -1134,9 +1212,10 @@ class Site:
         return self.page(title, head + f"<div class='table-wrap'><table><tr>{th}</tr>{''.join(rows)}</table></div>")
 
     def view_table(self, comp, rt, ans, title):
-        """The table: each zone of the answer, its heading and its cards (a hand's with a dashed place for each free one,
+        """The table: each zone of the answer, its heading and its cards (a hand's with one dashed place for its free ones,
         a board zone's, the goals or the directions, face up with no place and no stack, the two in a row of their own
-        after the hands, a deck's behind a stack of backs carrying its count), the piles in one row at the end."""
+        after the hands, a deck's behind a stack of backs carrying its count), the decks with no cards on one line after
+        the others, the piles in one row at the end."""
         spec = comp.manifest.get("card") or {"id": "id", "title": "title"}
         lst = rt.get("list")
 
@@ -1164,7 +1243,7 @@ class Site:
                     out.append(f'<div class="{row}">' + "".join(rows) + "</div>")
                     rows.clear()
 
-        piles = []
+        piles, bare = [], []
         for z in [z for z in dig(ans, rt.get("field", "zones")) or [] if isinstance(z, dict)]:
             kind, count = z.get("kind"), z.get("count") or 0
             if kind == "pile":
@@ -1172,13 +1251,12 @@ class Site:
             elif kind == "deck":
                 flush()
                 if not count:
-                    body = heading(z, "no cards")
-                else:
-                    h = href(z)
-                    more = f'<a href="{esc(h)}">The whole deck</a>' if h else ""
-                    pack = f'<div class="pack">{stack(count)}<span class="note">{esc(z.get("note"))}</span>{more}</div>'
-                    body = f'{heading(z)}<div class="row">{pack}{cards(z)}</div>'
-                out.append(f'<section class="zone sep">{body}</section>')
+                    bare.append(heading(z, "no cards"))
+                    continue
+                h = href(z)
+                more = f'<a href="{esc(h)}">The whole deck</a>' if h else ""
+                pack = f'<div class="pack">{stack(count)}<span class="note">{esc(z.get("note"))}</span>{more}</div>'
+                out.append(f'<section class="zone sep">{heading(z)}<div class="row">{pack}{cards(z)}</div></section>')
             elif kind == "board":
                 body = heading(z, z.get("note") or "no cards") + (f'<div class="cards">{cards(z)}</div>' if z.get("cards") else "")
                 board.append(f'<section class="zone">{body}</section>')
@@ -1186,10 +1264,12 @@ class Site:
                 if board:
                     flush()
                 room = z.get("room") if isinstance(z.get("room"), int) and not isinstance(z.get("room"), bool) else 0
-                row = cards(z) + '<div class="void">room for one more</div>' * max(0, room)
+                row = cards(z) + (f'<div class="void">room for {room} more</div>' if room > 0 else "")  # one narrow place, whatever the room: a hand is its cards
                 body = heading(z, z.get("note")) + (f'<div class="cards">{row}</div>' if row else '<p class="mut">no cards</p>')
                 hands.append(f'<section class="zone">{body}</section>')
         flush()
+        if bare:
+            out.append(f'<section class="zone sep bare">{"".join(bare)}</section>')
         if piles:
             items = ""
             for z in piles:

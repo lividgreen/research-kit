@@ -8,6 +8,8 @@ The `research` plugin:
 
 - `flow report whatsnext` names its list of ranked cards that are blocked or parked for what it is, `Ranked, and blocked or parked:`; it called them passed over at the refill, which a refill that filled the hand higher up never reached.
 - `flow state`'s first line on a project set up by an older release says to run the setup before the records are committed, since a hook pinned at the older release can refuse what the newer script writes.
+- On the dashboard's table a hand's free places are one narrow slot, `room for N more`, in place of an empty card for each, so two hands stand in one row on a narrower screen; the decks with no cards share one line.
+- A goal or a direction with no summary shows the first lines of its body on its card, in place of `no summary yet`; under `--json` such a record now carries its `body` wherever a `flow` command lists it, `flow table`'s cards and `flow find` included.
 
 The `formal` plugin:
 

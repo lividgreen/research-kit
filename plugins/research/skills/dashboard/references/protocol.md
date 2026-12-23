@@ -63,6 +63,7 @@ Every value is a path into a record, but these:
 - `place` is the line after the badge at the card's foot; `lines` is a list of `{"label", "text"}`, of which the card shows the first two at the foot of its text box, one line each, cut with an ellipsis.
 - `link` is the record's page, filled from the record's scalar fields (`{id}`); the whole card is one link to it.
 - `summary`, where the component has one: the card shows it folded to six lines, and `no summary yet` where the record's is empty; a component with no `summary` path shows no such words.
+- `body`, where the component has one: a Markdown string a record carries, of which the card shows the first lines as plain text where the `summary` is empty, in place of `no summary yet`; headings, rules, tables, fenced code and comments are passed over, and a body that leaves no text keeps the words.
 - `meters` are the parameters, each `{"label", "field", "scale", "kinds"}` with `scale` the levels in rising order and `kinds` the values of `label` the meter is shown on (every kind where it is left out).
   The meter with `"frame": true` is drawn as three gems and decides the card's frame, the others as three bars; a field that holds none of the levels is not judged, three empty outlines in grey.
   The frame is none for a card not judged, a plain one for the first level, gold for the last and silver for those between, and the gems or bars fill in proportion where the scale is not three levels long.
@@ -147,8 +148,8 @@ The filter's query is what a zone's link carries: `/flow/list?held=1&owner=ann` 
 
 **The `table` view** renders a list of zones, `{"kind", "owner", "title", "count", "note", "room", "find", "cards"}`, in the answer's order, each card of `cards` laid on the face as the `list` view lays it:
 
-- a `hand` (`kind`): its heading with its `note` beside it, its cards, and one dashed empty place for each of `room` (`null`, no limit, for none);
-- a `deck`: its heading, then a stack of card backs carrying `count`, the `note` under it and a link `The whole deck`, then its cards face up; an empty deck (a `count` of 0) is its heading and `no cards`;
+- a `hand` (`kind`): its heading with its `note` beside it, its cards, and one narrow dashed place, `room for N more`, where `room` is N above zero (`null`, no limit, for none);
+- a `deck`: its heading, then a stack of card backs carrying `count`, the `note` under it and a link `The whole deck`, then its cards face up; an empty deck (a `count` of 0) is its heading and `no cards`, and all the empty decks share one line, after the other decks;
 - a `pile`: the piles together in one row under the heading `Piles`, each a small stack with its `count`, its `title` and its `note`, the whole a link.
 
 A zone's link is the route's `list` path with `find` as its query: a key with a `true` value is a flag set (`held=1`), any other value a parameter.

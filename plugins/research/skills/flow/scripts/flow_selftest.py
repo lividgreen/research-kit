@@ -180,6 +180,17 @@ def section_01():
             expect(f"planted: a mint of {kind_word(bare[0])} with no summary is refused", "needs a summary" in p["problems"][0]["msg"])
         expect("a refused mint writes no file", files() == was)
         expect("a goal and a direction may have no summary", load_all(cfg)[d]["summary"] is None)
+        shown = lambda id_: run(["show", id_])["records"][0]
+        expect("a goal or a direction with no summary is answered with its body, for its card to show the beginning of; a card with a summary is not",
+               shown(d).get("body") == load_all(cfg)[d].body and "body" not in shown(q))
+        files_of = [load_all(cfg)[x].path for x in (q, d)]
+        kept = [f.read_text(encoding="utf-8") for f in files_of]  # by hand, as no command takes a summary away
+        files_of[0].write_text(re.sub(r"(?m)^summary: .*\n", "", kept[0]), encoding="utf-8")
+        files_of[1].write_text(re.sub(r"(?m)^summary:.*\n", "", kept[1]).replace("\ntitle: ", "\nsummary: in a line\ntitle: ", 1), encoding="utf-8")
+        expect("a question that lost its summary is not answered with its body, nor is a direction that has one",
+               "body" not in shown(q) and shown(d)["summary"] == "in a line" and "body" not in shown(d))
+        for f, text in zip(files_of, kept):
+            f.write_text(text, encoding="utf-8")
         p = run(["idea", "x" * 100, "--summary", "s" * 500])
         expect("a title of exactly its limit and a summary of exactly its limit are written, the summary one line of the file",
                p["created"][0] in load_all(cfg) and load_all(cfg)[p["created"][0]]["summary"] == "s" * 500
@@ -4125,7 +4136,7 @@ def section_14():
         expect("the manifest's card: the paths into a record, the faces, the standing, the place and the lines, the link, and the meters built from the bindings",
                card9["id"] == "id" and card9["title"] == "title" and card9["summary"] == "summary" and card9["tags"] == "tags" and card9["rank"] == "rank"
                and card9["label"] == "type" and card9["faces"] == {t: t for t in TYPES} and card9["standing"] == ["standing", "state"]
-               and card9["place"] == "place" and card9["lines"] == "lines" and card9["link"] == "/flow/r/{id}"
+               and card9["body"] == "body" and card9["place"] == "place" and card9["lines"] == "lines" and card9["link"] == "/flow/r/{id}"
                and card9["meters"] == [{"label": "value", "field": "value", "scale": ["low", "medium", "high"], "kinds": ["idea", "question", "task", "finding"], "frame": True},
                                        {"label": "effort", "field": "size", "scale": ["small", "medium", "large"], "kinds": ["question", "task"]}])
         (r9 / "flow.toml").write_text((r9 / "flow.toml").read_text(encoding="utf-8").replace('values = ["low", "medium", "high"]', 'values = ["a", "b", "c", "d"]')
