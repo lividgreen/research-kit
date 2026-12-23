@@ -4,6 +4,11 @@ Each release is a tag; the version is read from the tag and the version fields `
 
 ## Unreleased
 
+The `research` plugin:
+
+- `flow report whatsnext` names its list of ranked cards that are blocked or parked for what it is, `Ranked, and blocked or parked:`; it called them passed over at the refill, which a refill that filled the hand higher up never reached.
+- `flow state`'s first line on a project set up by an older release says to run the setup before the records are committed, since a hook pinned at the older release can refuse what the newer script writes.
+
 ## v0.17.4 — 2026-12-23
 
 **Upgrading**: move the plugins and the hooks' `rev` as [Install](docs/install.md#following-the-releases) says and restart; no record changes, and two checks read what they passed over before.

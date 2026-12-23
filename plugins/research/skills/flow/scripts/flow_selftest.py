@@ -2043,6 +2043,8 @@ def section_04():
         txt = text_of(cfg, ["draw", "--refill", "--owner", "agent"])
         expect("a hand already full draws nothing and says so, exit 0", p["drawn"] == [] and p["changed"] == [] and p["hand"]["room"] == 0
                and "nothing drawn: agent's hand is full" in txt and "agent's hand: 4 of 4, full" in txt)
+        expect("whatsnext's report names the ranked cards that are blocked or parked as that, after a refill that reached none of them",
+               p["skipped"] == [] and f"- Ranked, and blocked or parked: `{tp}`, parked; `{tb}`, blocked on 2099-01-01\n" in text_of(cfg, ["report", "whatsnext"]))
         p = go(["draw", "--refill", "--owner", "owner"], ok=False)
         expect("a refill is refused for a hand with no limit, the way to draw named", "no limit" in said(p) and "flow draw ID" in said(p))
         p = go(["draw", i1, "--refill", "--owner", "agent"], ok=False)
@@ -2714,7 +2716,8 @@ def section_08():
             c3 = at('release = "v1.1.0"')
             rc, pl = answer(c3, ["state"])
             expect("an older [kit] release has `flow state` say so first, and `flow check` say nothing",
-                   rc == 0 and pl["lines"][0] == "the setup was last brought to v1.1.0; this is v1.2.0: run `/research:research-init`"
+                   rc == 0 and pl["lines"][0] == "the setup was last brought to v1.1.0; this is v1.2.0: run `/research:research-init` before the records are committed, "
+                   "since a hook pinned at the older release can refuse what this one writes"
                    and answer(c3, ["check"])[0] == 0 and "v1.1.0" not in text_of(c3, ["check"]))
             expect("the same release asks nothing", answer(at('release = "v1.2.0"'), ["state"])[1]["kit_behind"] is None)
             c3 = at("")
@@ -5521,7 +5524,7 @@ def section_24():
             empty = txt13(["report", "whatsnext"], c=c13)
             expect("whatsnext's report in a project with no commit says which comparison it did not make, exits 0, and prints every section, an empty one as one short line",
                    "Not compared: git is absent, or" in empty and "- Inbox: empty" in empty and "- Due: none" in empty
-                   and "- Passed over at the refill: none" in empty and "No ranked card stands outside a hand." in empty
+                   and "- Ranked, and blocked or parked: none" in empty and "No ranked card stands outside a hand." in empty
                    and "**Owner's hand: 0 held**" in empty and "Owner's deck: empty" in empty and empty.rstrip().endswith("Work the hand."))
             gitc = ["git", "-c", "user.name=flow", "-c", "user.email=flow@selftest", "-c", "commit.gpgsign=false"]
             git13 = lambda *argv: subprocess.run(gitc + list(argv), cwd=r13, capture_output=True, text=True).stdout.strip()
@@ -5775,7 +5778,7 @@ def section_24():
                    len(two["next"]) == 2 and two["next_rest_count"] == len(allnext) - 2 and f"{len(allnext) - 2} more ranked cards" in txt13(["report", "whatsnext", "--top", "2"]))
             rc, bad = js13(["report", "whatsnext", "--top", "0"])
             expect("planted: --top 0 is refused", rc == 1 and "--top 0" in bad["problems"][0]["msg"])
-            expect("Watching prints the ranked cards the refill passes over with why, and the due dates; the agent's two lines are marked",
+            expect("Watching prints the ranked cards that are blocked or parked with why, and the due dates; the agent's two lines are marked",
                    f"`{q2}`, parked" in wtxt and f"`{t_['blk']}`, blocked on `{q3}`" in wtxt and f"`{t_['due']}` Reply to the reviewer, 2026-12-07 (in 2 days)" in wtxt
                    and wtxt.count("- AGENT: ") == 2)
             expect("Housekeeping prints the inbox's count and whether the log's top entry was added since the base, the checks left to the agent",

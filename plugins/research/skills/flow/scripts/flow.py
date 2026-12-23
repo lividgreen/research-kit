@@ -299,7 +299,8 @@ def kit_behind(cfg):
     mine, theirs = release_key(cfg.script_version), release_key(cfg.kit_release)
     if not mine or not theirs or theirs >= mine:
         return None
-    return f"the setup was last brought to {cfg.kit_release}; this is {cfg.script_version}: run `/research:research-init`"
+    return (f"the setup was last brought to {cfg.kit_release}; this is {cfg.script_version}: run `/research:research-init` before the records are "
+            "committed, since a hook pinned at the older release can refuse what this one writes")
 
 
 # --- configuration -----------------------------------------------------------
@@ -6422,7 +6423,7 @@ def report_whatsnext(cfg, recs, a, today):
     else:
         L += ["No ranked card stands outside a hand.", ""]
     L += [f"**Needs you:** {REPORT_MARK} what needs the person, or nothing", "", "**Watching**", ""]
-    L += ["- Passed over at the refill: " + ("; ".join(f"{tick(x['id'])}, {x['why']}" for x in passed) if passed else "none")]
+    L += ["- Ranked, and blocked or parked: " + ("; ".join(f"{tick(x['id'])}, {x['why']}" for x in passed) if passed else "none")]
     L += [f"- Due: {tick(x['id'])} {x['title']}, {x['due']} ({x['when']})" for x in due] or ["- Due: none"]
     L += [f"- {REPORT_MARK} what was found and not fixed, or nothing", f"- {REPORT_MARK} what the agent decided alone, or nothing", "",
           "**Housekeeping**", "", f"- Inbox: {data['housekeeping']['inbox_line']}"]

@@ -79,7 +79,7 @@ Owner's deck:
 
 **Watching**
 
-- Passed over at the refill: `question-0006`, blocked on `question-0004`
+- Ranked, and blocked or parked: `question-0006`, blocked on `question-0004`
 - Due: `task-0021` Reply to the reviewer, 2026-03-09 (in 4 days)
 - Decided alone: `task-0015` ranked above the upkeep.
 

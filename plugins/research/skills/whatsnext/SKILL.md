@@ -88,7 +88,7 @@ The report, in this order:
 3. `Owner's hand: N held`, the same table; then the owner's deck as a table of card, title and status, the status the script's (`passed now`, `new`, its standing) which the agent completes with what was proposed and what the person answered;
 4. `Next by rank`, the script's: the first five cards in no hand, each with its rank, title, standing and change (`new`, `up from 8`, `down from 1`, `unchanged`), then one line counting the rest;
 5. `Needs you`, the agent's;
-6. `Watching`, a list: the ranked cards the refill passes over with why, and the due dates, the script's, then what was found and not fixed and what the agent decided alone, the agent's;
+6. `Watching`, a list: the ranked cards that are blocked or parked, each with why, and the due dates, the script's, then what was found and not fixed and what the agent decided alone, the agent's;
 7. `Housekeeping`, one line each: the inbox's count and whether the log's top entry was added since the base, the script's, and the checks by exit code (`flow check` and the project's offline gates), the agent's;
 8. `Work the hand.`, the script's: the go-word the person types to have the session work the agent's hand.
 
