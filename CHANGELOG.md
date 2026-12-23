@@ -2,7 +2,7 @@
 
 Each release is a tag; the version is read from the tag and the version fields `docs/development.md` names, and each release's section is headed by its tag and date; a change not yet released goes under an `## Unreleased` heading above them, which becomes the tag and the date at the release.
 
-## Unreleased
+## v0.18.0 — 2026-12-23
 
 **Upgrading**: move the plugins and the hooks' `rev` as [Install](docs/install.md#following-the-releases) says and restart; no record changes, and the index is the same.
 A project with the `formal` plugin then takes the probe's proposal `generator of DIR`, after the pins have moved, since an older `formal check` refuses a manifest with the new `proof` rows: copy `DeclManifest.lean`, build, run the generate commands, and commit the manifests by themselves.
