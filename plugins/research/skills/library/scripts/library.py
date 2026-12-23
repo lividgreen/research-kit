@@ -2033,10 +2033,50 @@ def render_extract(e):
 HYPHEN = "\x01"  # in a text's words, the place of a hyphen that closed a line: its two readings both stand
 
 
-def text_words(t, tex):
+# What a formula holds where it is a number alone, a sign, a separator of thousands, a percent sign or an escaped dollar
+# sign (marked by then) with it: a figure of the text, and no formula.
+FIGURE = re.compile(r"\s*\x02?\s*([+-]?\d(?:[\d.,]|\{,\}|\\,)*)(?:\s|~|\\,)*(?:\\?%)?\s*")
+MATH = re.compile(r"\$\$(.*?)\$\$|\$([^$]*)\$|\\\(([^)]*)\\\)|\\\[([^\]]*)\\\]", re.S)
+
+
+def lone_figure(body):
+    """The figure a formula's body is where it is a number alone (`FIGURE`), its separators of thousands as commas; else None."""
+    f = FIGURE.fullmatch(body)
+    return f[1].replace("{,}", ",").replace("\\,", ",") if f else None
+
+
+# The other commands whose argument a reader of the printed page never sees as written: a reference's and a label's
+# name, the files read in, an environment's name, a link's address, what a blueprint says of its Lean.  A link's text and
+# what `\url` prints are words of the text.  The citing commands are `TEX_CITE`'s.
+TEX_UNPRINTED = re.compile(
+    r"\\(?:[cC]refrange\*?(?:\s*\{[^{}]*\}){2}"
+    r"|(?:(?:[cC]|eq|[aA]uto|page|name|[vV]|labelc)?ref\*?|label|input|include(?:graphics)?\*?|bibliography(?:style)?"
+    r"|add(?:bibresource|globalbib|sectionbib)|begin|end|href|uses|lean|proves)(?:\s*\[[^\]]*\])*\s*\{[^{}]*\}"
+    r"|hyperref\s*\[[^\]]*\])")
+
+
+def tex_printed(t):
+    """A TeX text without the citing commands and those of `TEX_UNPRINTED`, their arguments with them."""
+    out, at = [], 0
+    for m in TEX_CITE.finditer(t):
+        if m.start() < at:
+            continue
+        end = m.end()
+        while g := TEX_ARGS.match(t, end):
+            end = g.end()
+            if not m["many"]:
+                break
+        out.append(t[at:m.start()] + " ")
+        at = end
+    return TEX_UNPRINTED.sub(" ", "".join(out) + t[at:])
+
+
+def text_words(t, tex, figures=False, keys=False):
     """A text as the anchor check compares it: lowercase words, diacritics folded; a TeX source loses its
     mathematics, its commands and its braces first (an escaped dollar sign is the figure's own text, read
-    before any mathematics is cut), and a PDF's line-end hyphen is marked, not closed: see `in_words`."""
+    before any mathematics is cut, and an escaped underscore parts two words, as in a quotation; `figures` keeps a number
+    that stands alone as a formula), and a PDF's line-end hyphen is marked, not closed: see `in_words`.  The keys, labels
+    and other arguments the printed page does not show go with their commands (`tex_printed`) unless `keys` keeps them."""
     if tex:
         # the source's own macros of no argument stand for words: they are put back before the commands go
         macros = dict(re.findall(r"\\(?:re)?newcommand\*?\{?\\([a-zA-Z]+)\}?\{((?:[^{}]|\{[^{}]*\})*)\}", t))
@@ -2044,8 +2084,13 @@ def text_words(t, tex):
         for _ in range(2):
             for name, body in macros.items():
                 t = re.sub(r"\\%s(?![a-zA-Z])" % name, lambda m: " " + body + " ", t)
-        t = t.replace("\\\\", "\x03").replace("\\$", "\x02")
-        t = re.sub(r"\$\$.*?\$\$|\$[^$]*\$|\\\([^)]*\\\)|\\\[[^\]]*\\\]", " ", t, flags=re.S)
+        t = t.replace("\\\\", "\x03").replace("\\$", "\x02").replace("\\_", " ")
+        if not keys:
+            t = tex_printed(t)
+
+        def formula(m):  # the formulas are found in one pass, so that a number between two of them is in neither
+            return f" {(figures and lone_figure(m[m.lastindex])) or ''} "
+        t = MATH.sub(formula, t)
         t = re.sub(r"\\[a-zA-Z]+\*?|\\.", "", t).replace("~", " ").replace("\x02", " ").replace("\x03", " ")
         t = re.sub(r"[{}]", "", t)
     else:
@@ -2069,13 +2114,21 @@ _HELD = r"(?:%s|[^\[\]$`]|(?!%s)[$`])" % (_UNIT, _UNIT)
 TEX_CUT = re.compile(r"\[(?:%s|\[%s*\])*\]|`[^`]*`|\$\$[^$]+\$\$|\$[^$]*\$|…|\.\.\.|\[[^\]]*\]" % (_HELD, _HELD))
 
 
-def quote_pieces(q, tex):
+def quote_pieces(q, tex, keys=False):
     """The stretches of a quotation that must each stand in the copy's words, as words, `tex` saying the copy is a TeX
-    source: none where the quotation holds no word outside what is left out."""
+    source: none where the quotation holds no word outside what is left out.  In a TeX source a number alone between dollar
+    signs is compared, as `text_words` keeps it, unless it stands in brackets, and a command copied from the source goes as
+    there, with the argument the page does not show (`tex_printed`), unless `keys` keeps it."""
     q = q.strip().strip('"“”')
     if tex:
-        q = re.sub(r"[{}]", "", re.sub(r"\\[a-zA-Z]+\*?", "", q.replace("\\$", " ")))
-        parts = TEX_CUT.split(q)
+        def cut(m):  # what is left out parts two stretches; a number alone between dollar signs stays in its stretch
+            math = MATH.fullmatch(m[0])
+            f = math and lone_figure(math[math.lastindex])
+            return f" {f} " if f else "\x00"
+        # a command leaves a mark, so that `$\\approx 5$` is not read as a number alone
+        q = q.replace("\\$", " ")
+        q = TEX_CUT.sub(cut, re.sub(r"\\[a-zA-Z]+\*?", "\x04", q if keys else tex_printed(q)))
+        parts = re.sub(r"[{}\x04]", "", q).split("\x00")
     else:
         parts = QUOTE_CUT.split(q)
     return [x for x in (" ".join(re.findall(r"[^\W_]+", fold(p))) for p in parts) if x]
@@ -2094,6 +2147,33 @@ def in_words(words, piece):
     word = lambda w: (HYPHEN + "?").join(map(re.escape, w)) + (r"\d*" if w.isalpha() else "")
     edge = f"[ {HYPHEN}]"
     return re.search(f"(?<={edge})" + edge.join(word(w) for w in piece.split()) + f"(?={edge})", words) is not None
+
+
+def broken_at(words, piece, reach=60):
+    """Where a quotation's piece stands in the text but for one interruption of at most `reach` words, a page's foot or head or
+    a note's number: the words it breaks after and the ones the text then holds; None where it does not stand so.  Three
+    words of the piece at least stand on each side, fewer being found anywhere; of several places the shortest interruption."""
+    want, found = piece.split(), None
+    n = len(want)
+    if n < 6:
+        return None
+    for join in (" ", "") if HYPHEN in words else (" ",):  # a line-end hyphen read as two words and as one
+        text = words.replace(HYPHEN, join).split()
+        # where the piece's first three words stand, and its last three, each with how many of its words the text goes on
+        # or back with from there: the head and the tail are then matched by their places, however often the words recur
+        heads = {i: next((m for m in range(3, n) if i + m >= len(text) or text[i + m] != want[m]), n)
+                 for i in range(len(text) - 2) if text[i:i + 3] == want[:3]}
+        tails = {e: next((m for m in range(3, n) if m >= e or text[e - 1 - m] != want[-1 - m]), n)
+                 for e in range(3, len(text) + 1) if text[e - 3:e] == want[-3:]} if heads else {}
+        for gap in range(1, reach + 1):  # the shortest interruption first
+            if found and found[0] <= gap:
+                break
+            for i, k in heads.items():
+                head = min(k, n - 3)  # the longest, since the interruption may begin with the very words the piece goes on with
+                if head >= n - tails.get(i + n + gap, 0):
+                    found = (gap, " ".join(want[max(0, head - 4):head]), " ".join(text[i + head:i + head + min(gap, 6)]))
+                    break
+    return found[1:] if found else None
 
 
 def copy_words(cfg, c):
@@ -2117,6 +2197,12 @@ def copy_words(cfg, c):
 
     def readings():
         yield first
+        if tex:  # with the figures: a quotation that gives one must give the work's, and one that left it out stands in the
+            # first; then both with the keys and names the commands hold, which a quotation may give as the source writes them
+            for figures, keys in ((True, False), (False, True), (True, True)):
+                if (figures, keys) not in made:
+                    made[figures, keys] = text_words(text, True, figures, keys)
+                yield made[figures, keys]
         if form == "text" and "bare" not in made:
             bare = MD_LINK.sub(r"\1", text)
             made["bare"] = text_words(bare, False) if bare != text else None
@@ -2143,20 +2229,30 @@ def anchor(cfg, c, e, held=None):
     words = next(readings())
     for q in ex_get(e, "Quote"):
         pieces = quote_pieces(q, tex)
+        if tex:  # a quotation copied out of the source may hold its commands: it stands reduced, as above, or as written
+            forms = [p for p in (pieces, quote_pieces(q, tex, keys=True)) if p]
+            pieces = next((p for p in forms if all(any(in_words(w, x) for w in readings()) for x in p)), forms[0] if forms else [])
         if not pieces:
             said = ", all of it being in brackets" + (", in mathematics" if tex else "") + " or left out"
             return "fail", ("the quotation holds no word to compare" + (said if re.search(r"[^\W_]", q) else "")  # signs alone are neither
                             + ": quote words of the text, or say why the copy cannot bear it out with `--unanchored`")
         lacks = None
-        for w in readings():
-            missing = [x for x in pieces if not in_words(w, x)]
-            if not missing:
-                break
-            lacks = lacks or missing[0]
-        else:
+        if tex:  # the readings of a TeX source differ in figures and command arguments alone: each stretch by itself
+            lacks = next((x for x in pieces if not any(in_words(w, x) for w in readings())), None)
+        else:  # of any other copy, one reading holds the whole quotation
+            for w in readings():
+                missing = [x for x in pieces if not in_words(w, x)]
+                if not missing:
+                    lacks = None
+                    break
+                lacks = lacks or missing[0]
+        if lacks:
+            at = next(filter(None, (broken_at(w, lacks) for w in readings())), None)
             return "fail", f"the quotation is not in the kept text: “{lacks[:70]}”" + (
                 " (a formula this copy prints otherwise is put in brackets in the quotation, or left out by an ellipsis)"
-                if not tex and re.search(r"[$\\`]", q) else "")
+                if not tex and re.search(r"[$\\`]", q) else "") + (
+                f"; its words stand there but for a break after “{at[0]}”, where the text runs on with “{at[1]}”: quote those words, or put an ellipsis there where they are the page's own"
+                if at else "")
     unchecked = 0
     for kind, num in LOC_NUM.findall(e["at"]):
         kind = kind.lower().rstrip(".")

@@ -15,6 +15,10 @@ The `research` plugin:
 - A paper may be written in LaTeX: in a document whose name ends `.tex`, evidence cites a `\label` as `stated:paper.tex#LABEL`, and a comment `% finding-0012` names the record a part states.
 - The library takes the `.bib` entries a LaTeX document cites as its reference entries, each tied to a card, and fails a `\cite` of a key no `.bib` holds; the keys of a hand-written `thebibliography` are counted and not checked.
 - The setup probe names the LaTeX documents it finds, one answer fills the document globs of the three tools, and one that writes a bibliography counts as a document for the instructions' `### Reviews` part.
+- `library check` no longer fails a right quotation from a TeX source for an escaped underscore, `prover\_only`, or for a figure between dollar signs, `$292$`; a quotation that gives that figure, with or without its dollar signs, must give the work's, so one that gave a wrong figure between them now fails.
+- A quotation from a TeX source may run across a citation, a cross-reference or a label: their keys and names, which the printed page does not show, no longer break it; a citation as printed, `[12]`, goes in brackets.
+- Words a quotation from a TeX source holds between two formulas of commands alone, `$\alpha$ now $\beta$`, are compared, where they were skipped with them.
+- A quotation that fails because the text is broken inside it, by a page's foot or a note's number, is told where it breaks and what the text holds there, to be quoted, or left out by an ellipsis where it is the page's own.
 
 The `formal` plugin:
 
