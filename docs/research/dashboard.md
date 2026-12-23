@@ -39,12 +39,12 @@ The flow names the table, `/flow`, and the library none.
 
 **The table** is the flow's home page, the zones of `flow table` in its order, each a heading in the serif, then a row of cards that wraps:
 
-- a hand is its note beside the heading, then its cards and a dashed empty place for each free one where the hand has a limit;
+- a hand is its note beside the heading, then its cards and, where it has a limit and room left, one narrow dashed place, `room for N more`, which lies flat where it wraps under the cards;
 - the goals and the directions are each a row of the open ones face up, the oldest first, with its note beside the heading, no dashed place and no stack, and the two share one wrapping row of their own, right after the hands' and before the decks; one with none set is its heading and its note;
-- a deck is a stack of card backs with the number of its cards on the top one, its note under the stack and a link, *The whole deck*, to the list of all of it, then its top cards face up; an empty deck is its heading and `no cards`;
+- a deck is a stack of card backs with the number of its cards on the top one, its note under the stack and a link, *The whole deck*, to the list of all of it, then its top cards face up; the empty decks, each its heading and `no cards`, share one line after the others;
 - the two piles are one row under *Piles*, each a small stack with its count and its note beside it, the whole a link to its list.
 
-![The table of a project on its first day: the person's hand holds a task, the agent's hand two questions with two free places, and below them the open goal and the open direction](../assets/screenshots/dashboard-table.webp)
+![The table of a project on its first day: the person's hand holds a task, the agent's hand two questions and room for two more, and below them the open goal and the open direction](../assets/screenshots/dashboard-table.webp)
 
 Findings are in no hand and no deck and are reached from the navigation, as cards, listed in the order of their value (`flow find --type finding --by-value`), and so are the goals and the directions that are no longer open.
 
@@ -62,7 +62,7 @@ A component that has not told the dashboard how to lay its records on a card kee
 1. the band, in the kind's colour, with the rank in a white pip where the card has one, the kind's sign and the id;
 2. the title, whole and never cut, on a plate that takes the value's look;
 3. the type line, the kind's word in bold and the tags;
-4. the text box, the summary folded to six lines (a folded summary does not unfold in place, the page having no script), and at its foot the first two of the card's `lines`, one line each, with `no summary yet` where the card has a summary field and it is empty;
+4. the text box, the summary folded to six lines (a folded summary does not unfold in place, the page having no script), and at its foot the first two of the card's `lines`, one line each; where the summary is empty, a goal or a direction shows the first lines of its body in its place, as plain text with headings, tables, fenced code and comments passed over, and any other card with a summary field, or one whose body leaves no text, says `no summary yet`;
 5. the parameters where the kind has them, the value as three gems and the effort as three bars, each filled to its level, a parameter not judged three empty outlines in grey; an idea and a finding show value alone (a finding's value is optional, and one not judged shows three empty outlines), and a goal, a direction and a work show none;
 6. the foot, the standing as a badge, then the place.
 

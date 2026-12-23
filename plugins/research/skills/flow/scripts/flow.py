@@ -7079,7 +7079,7 @@ def pages_manifest(cfg):
               for n in ["type", "state", "tag", "owner", "value", "deck", "pile", "grep"] + (["form"] if cfg.has("finding") else []) + ["refers"]]
     flags = ["ranked", "ready", "held", "parked", "blocked", "deep"]
     link = {"column": "id", "path": "/flow/r/{id}"}
-    card = {"id": "id", "title": "title", "summary": "summary", "tags": "tags", "rank": "rank", "label": "type",
+    card = {"id": "id", "title": "title", "summary": "summary", "body": "body", "tags": "tags", "rank": "rank", "label": "type",
             "faces": {t: t for t in cfg.kinds}, "standing": ["standing", "state"], "place": "place", "lines": "lines", "link": "/flow/r/{id}",
             "meters": [{"label": "value", "field": "value", "scale": list(cfg.values), "kinds": [*CARDS, "finding"], "frame": True},
                        {"label": "effort", "field": "size", "scale": list(cfg.sizes), "kinds": ["question", "task"]}]}
@@ -8521,6 +8521,8 @@ def table_text(zones):
 def summary_of(cfg, r, recs=None, today=None):
     d = with_rank(r)
     d["path"] = rel(cfg, r.path)
+    if r.type not in NEEDS_SUMMARY and not r["summary"] and r.body.strip():  # a goal or a direction with none: its face shows how the body begins
+        d["body"] = r.body
     if r.type == "finding":
         d["forms"] = stat(r)
     if r.type in CARDS and recs is not None and today:  # calculated, never stored: an open card's standing, a closed card's pile

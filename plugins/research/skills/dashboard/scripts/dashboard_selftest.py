@@ -692,12 +692,12 @@ def selftest_run():
                and "Expecting" not in broke + bare_exit + silent_ok)
         expect("a command that prints a JSON object and exits 1 is taken as its answer", answered == {"ok": False, "n": 1})
         code, h = get("/stub/table")
-        names = [esc(n) for n in ("Ann's hand", "Bot's hand", "The goals", "The directions", "Ann's deck", "Bot's deck", "The common deck", "Piles")]
-        expect("table view: the zones in the answer's order, each heading in the serif face with its first letter raised",
+        names = [esc(n) for n in ("Ann's hand", "Bot's hand", "The goals", "The directions", "Bot's deck", "The common deck", "Ann's deck", "Piles")]
+        expect("table view: the zones in the answer's order, an empty deck after the others, each heading in the serif face with its first letter raised",
                code == 200 and all(n in h for n in names) and [h.index(n) for n in names] == sorted(h.index(n) for n in names)
                and h.count("<h2>") == 8 and '<h1 class="vh">Table</h1>' in h)
-        expect("table view: a hand's cards, then a dashed empty place for each free one, and its note beside the heading",
-               h.count('class="void"') == 1 and h.index('class="void"') > h.index("item-003") and '<span class="note">2 of 3</span>' in h
+        expect("table view: a hand's cards, then one dashed place that says its room, and its note beside the heading",
+               h.count('class="void"') == 1 and '<div class="void">room for 1 more</div>' in h and h.index('class="void"') > h.index("item-003") and '<span class="note">2 of 3</span>' in h
                and names[0] in h[h.index('<div class="hands">'):h.index(names[4])] and names[1] in h[h.index('<div class="hands">'):h.index(names[4])])
         hrow = h[h.index('<div class="hands">'):h.index('<div class="hands board">')]
         brow = h[h.index('<div class="hands board">'):h.index('<section class="zone sep">')]
@@ -715,10 +715,24 @@ def selftest_run():
         shelf = _site.view_table(types.SimpleNamespace(manifest={"card": {"id": "id", "title": "title", "label": "type", "faces": KIT_FLOW["faces"]}}, faces={}), {"field": "zones"}, {"zones": _zones}, "T")
         expect("table view: a zone of a kind the dashboard does not know is laid as a hand is, its free places included, in the hands' row",
                shelf.count('<div class="hands">') == 1 and 'hands board' not in shelf and shelf.count('class="void"') == 2 and "A shelf" in shelf and '<span class="note">1 shelved</span>' in shelf)
+        _face = types.SimpleNamespace(manifest={"card": {"id": "id", "title": "title"}}, faces={})
+        _lay = lambda zones: _site.view_table(_face, {"field": "zones"}, {"zones": zones}, "T")
+        _hand = lambda room, n: {"kind": "hand", "title": "a hand", "count": n, "note": "n", "room": room, "find": {}, "cards": [{"id": f"item-00{i}", "title": "t"} for i in range(n)]}
+        many, empty, full = _lay([_hand(4, 1)]), _lay([_hand(4, 0)]), _lay([_hand(0, 2)])
+        expect("table view: a hand's room is one place however large, the only thing in an empty hand, and none in a full one",
+               many.count('class="void"') == 1 and "room for 4 more" in many and empty.count('class="void"') == 1
+               and '<div class="cards"><div class="void">room for 4 more</div></div>' in empty and "no cards" not in empty and 'class="void"' not in full)
+        _deck = lambda name, n: {"kind": "deck", "title": name, "count": n, "note": "", "room": None, "find": {}, "cards": []}
+        bare = _lay([_deck("a deck", 0), _deck("b deck", 3), _deck("c deck", 0), {"kind": "pile", "title": "p", "count": 0, "note": ""}])
+        line = bare.partition('<section class="zone sep bare">')[2].partition("</section>")[0]
+        expect("table view: the decks with no cards share one line, after the decks that hold some and before the piles",
+               bare.count("zone sep bare") == 1 and line.count('<span class="note">no cards</span>') == 2 and "A deck" in line and "C deck" in line and "B deck" not in line
+               and bare.index("B deck") < bare.index("zone sep bare") < bare.index("Piles")
+               and "zone sep bare" not in _lay([_deck("b deck", 3)]))
         expect("table view: a deck is a stack of backs carrying the count, the note under it and The whole deck, then its cards face up",
                h.count('class="stack"') == 2 and "<b>7</b><span>cards</span>" in h and '<span class="note">3 ready</span>' in h
                and 'href="/stub/list?deck=common">The whole deck</a>' in h and h.index('class="stack"') < h.index("item-005"))
-        expect("table view: an empty deck is its heading and `no cards`, with no stack", names[4] + "</h2><span class=\"note\">no cards</span>" in h)
+        expect("table view: an empty deck is its heading and `no cards`, with no stack", names[6] + "</h2><span class=\"note\">no cards</span>" in h)
         expect("table view: a zone's link is the route's list path with the zone's find as its query, a flag as `1`",
                'href="/stub/list?held=1&amp;owner=bot">The whole deck</a>' in h)
         expect("table view: the piles are one row under a heading Piles, each a small stack with its count and its note and a link to its list",
@@ -754,6 +768,32 @@ def selftest_run():
                and "--wait:#e0ddd3" in CSS and ".cd.wt{--p:var(--wait)}" in CSS and "opacity" not in CSS)
         expect("the face: `no summary yet` where the card has a summary path and the record's is empty, the summary otherwise",
                "no summary yet" in chunk(h, "item-002") and "no summary yet" not in chunk(h, "item-001") and "a parked one" in chunk(h, "item-003"))
+        _spec = {"id": "id", "title": "title", "summary": "summary", "body": "body"}
+        _opening = lambda body, summary=None: card_html(_spec, {"id": "k", "title": "t", "summary": summary, "body": body})
+        marked = _opening("## Why\n\nThe **person** said _lean_, see [the page](https://e.org/a_(b)) and `List<T>_x` for snake_case_name, 2 * 3 * 4.\n<!-- unclosed\n")
+        expect("the face: a record with no summary shows the first lines of its body as text, its Markdown marks dropped and its heading and comment passed over",
+               '<span class="sum">The person said lean, see the page and List&lt;T&gt;_x for snake_case_name, 2 * 3 * 4.</span>' in marked and "no summary yet" not in marked)
+        messy = _opening("Title\n=====\n\n> - [ ] quoted <b>bold</b> &amp; <div class=\"x\">\n\n```\ncode here\n```\n| a | b |\n\n[r]: https://e.org\nlast <i\n<!-- gone -->\n~~~\nopen fence")
+        expect("the face: a body's HTML, fences, tables and link definitions never reach the card, and what is left open is escaped",
+               '<span class="sum">quoted bold &amp; last &lt;i</span>' in messy)
+        expect("the face: a body with no text, none at all, or only headings, keeps `no summary yet`; a summary stands before the body",
+               all("no summary yet" in _opening(b) for b in (None, "", " \n", "# One\n\n## Two\n<!-- c -->\n"))
+               and '<span class="sum">s</span>' in _opening("b", "s"))
+        expect("the face: a rule after a blank line drops no paragraph, and a comment's opening quoted in backticks hides nothing",
+               '<span class="sum">First. Mark it &lt;!-- so, then go on.</span>' in _opening("First.\n\n---\n\nMark it `<!--` so, then go on."))
+        expect("the face: a long body is cut to its first lines", len(_opening("\n".join(["word " * 20] * 200))) < 1200)
+        expect("the face: an excerpt is cut to 600 characters as text, so no entity is cut in two",
+               excerpt("word " * 119 + "a &amp; b " * 100) == ("word " * 119 + "a & b " * 100)[:600] and excerpt("x" * 5000) == "x" * 600)
+        expect("the face: backticks that open a code span at a line's start open no fence, and a comment's opening inside a fence hides nothing after it",
+               excerpt("```x``` is the call.\nAnd more.") == "x is the call. And more."
+               and excerpt("Before.\n\n```html\n<!-- c\n```\n\nAfter.") == "Before. After."
+               and excerpt("A <!-- one\ntwo --> b `<!--` c <!-- d --> e.") == "A b <!-- c e.")
+        expect("the face: a line under a heading or a fence is no underline of the paragraph before them",
+               excerpt("Keep.\n\n```\nc\n```\n---\n## H\n- - -\n") == "Keep.")
+        expect("the face: comparisons are no tags, so `a<b` and a later `>` lose nothing, and a tag with `>` in an attribute goes whole",
+               excerpt("If $a<b$ and $c>d$, x<y, then z>0. <div title='a>b'>hi</div>") == "If $a<b$ and $c>d$, x<y, then z>0. hi")
+        expect("the face: a quoted heading, a table with no leading bar, a footnote and a linked image leave only their words",
+               excerpt("> # Head\n> said[^1] [![badge](u)](v).\n\n[^1]: note\n\na | b\n--|--\n1 | 2\n\n> ```\n> code\nafter") == "said badge. after")
         expect("the face: no `no summary yet` where the component's card has no summary path",
                "no summary yet" not in card_html({"id": "id", "title": "title"}, {"id": "k", "title": "t"}))
         expect("the face: the first two lines at the box's foot and no third; the place after the badge",
@@ -902,7 +942,8 @@ def selftest_run():
                and sheet[".cd"].get("border") == "var(--w) solid transparent"
                and sheet[".cd"].get("background") == "linear-gradient(var(--p),var(--p)) padding-box,var(--frame) border-box"
                and sheet[".cd"].get("box-shadow") == "var(--lines),var(--glow),var(--shadow)" and sheet[".cd"].get("overflow") == "hidden"
-               and sheet[".cd .plate"].get("background") == "var(--plate)" and sheet[".void"].get("width") == "240px" and sheet[".void"].get("height") == "336px")
+               and sheet[".cd .plate"].get("background") == "var(--plate)" and sheet[".void"].get("flex") == "1 0 88px" and sheet[".void"].get("max-width") == "240px"
+               and sheet[".void"].get("min-height") == "64px" and "height" not in sheet[".void"])
         gold, silver = style_of(rules, chunk(h, "item-001")), style_of(rules, chunk(h, "item-002"))
         flat0, flat1 = style_of(rules, chunk(h, "item-005")), style_of(rules, chunk(h, "item-003"))
         expect("the look, a gold card (the highest level): a 6px frame of the gold gradient, its dark lines inside and outside it, the gold glow at 16px, the gold plate",
