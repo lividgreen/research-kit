@@ -203,6 +203,100 @@ def quotation_selftest(expect):
         expect("planted: a quotation of signs alone → L15, the failure not saying it is bracketed or left out",
                "no word to compare: quote words" in got.get("symbols", ""))
 
+        tex.write_text("\\documentclass{article}\n\\begin{document}\n\n"
+                       "We solve $292$ of them with the \\texttt{prover\\_only} set, $1{,}000$ samples in $-3.5\\%$ less time.\n"
+                       "Each of $n$ steps takes $292$ms between $a$ 7 $b$ of them, the loss grows as $10^3$ and costs \\(\\$20\\) a run.\n"
+                       "A round of $\\approx 5$ moves and $\\alpha$ then $\\beta$ ends it.\n"
+                       "\n\\end{document}\n")
+        run("register", "Figures", "--kind", "article", "--key", "figs", "--read", "full")
+        run("keep", "figs", str(tex))
+        right = {"underscore": "We solve 292 of them with the prover_only set", "escaped": "with the prover\\_only set",
+                 "no-figure": "We solve of them with the", "thousand": "1,000 samples in -3.5% less time",
+                 "unit": "steps takes 292 ms", "between": "between 7 of them", "price": "and costs $20 a run",
+                 "two-readings": "We solve 292 of them … Each of steps takes", "dollars": "We solve $292$ of them with the",
+                 "dollars-both": "$1{,}000$ samples in $-3.5\\%$ less time", "bracketed": "We solve [$929$] of them with the",
+                 "command": "A round of $\\approx 5$ moves"}
+        wrong = {"figure": "We solve 929 of them with the prover only set", "other-thousand": "2,000 samples in -3.5% less time",
+                 "percent": "samples in -5.3% less time", "one-word": "We solve 292 of them with the proveronly set",
+                 "power": "the loss grows as 103 and costs", "piece": "We solve … 929 ms between",
+                 "dollar-figure": "We solve $929$ of them with the", "between-formulas": "moves and $\\alpha$ now $\\beta$ ends it"}
+        for i, q in {**right, **wrong}.items():
+            run("extract", "figs", i, "--at", "page 1", "--quote", q)
+        cards, broken = load_all(cfg)
+        got = {pr["msg"].split()[1].rstrip(":") for pr in validate(cfg, {"figs": cards["figs"]}, broken, today)[0] if pr["code"] == "L15"}
+        expect("in a TeX source an escaped underscore parts two words and a number alone between dollar signs is a figure, "
+               "given with or without its dollar signs or left out, each stretch of a quotation by itself, a formula that holds a "
+               "command being no figure", not set(right) & got)
+        expect("planted: a wrong figure where the work has one between dollar signs, a formula given as a figure and "
+               "two words joined that the source parts, and in the quotation a wrong figure between dollar signs or a wrong word "
+               "between two formulas → L15", set(wrong) <= got)
+
+        hidden = {"cite": r"~\cite{key}", "citet": r"~\citet{jen1990}", "citep": r"~\citep*[see][p.~3]{ab,cd}",
+                  "autocite": r"~\autocite[5]{k}", "parencite": r"~\parencite{k}", "textcite": r"~\textcite{k}",
+                  "footcite": r"~\footcite{k}", "nocite": r" \nocite{k}", "cites": r"~\autocites[1]{ab}[2]{cd}",
+                  "ref": r"~\ref{thm:main}", "eqref": r"~\eqref{eq:one}", "cref": r"~\cref{sec:a,sec:b}",
+                  "cap-cref": r"~\Cref{lem:x}", "crefrange": r"~\crefrange{eq:a}{eq:b}", "autoref": r"~\autoref{fig:y}",
+                  "pageref": r" \pageref{p:z}", "label": r"\label{lab:q}", "hyperref": r" \hyperref[sec:q]", "input": r" \input{chap/two}",
+                  "include": r" \include{chap}", "graphics": r" \includegraphics[width=2cm]{pics/a}", "begin": r" \begin{itemize}",
+                  "end": r" \end{itemize}", "href": r" \href{http://a.org/b}", "bibliography": r" \bibliography{refs}",
+                  "addbib": r" \addbibresource{refs.bib}", "uses": r" \uses{lem:q}", "lean": r" \lean{Nat.add}"}
+        refs = root / "refs.tex"
+        refs.write_text("\\documentclass{article}\n\\begin{document}\n\n"
+                        + "".join(f"The {name} bound{cmd} holds for $3$ rows.\n" for name, cmd in hidden.items())
+                        + "The mixed bound\\label{lab:m}~\\cite{key} holds.\n"
+                        + "\\begin{corollary}[No forgetting]\nIt stays.\n\\end{corollary}\n"
+                        + "Every map is onto.\n\\begin{proof}\nWe count the fibres at \\url{http://c.org}.\n\\end{proof}\n\n\\end{document}\n")
+        run("register", "Referred", "--kind", "article", "--key", "refd", "--read", "full")
+        run("keep", "refd", str(refs))
+        right = {n: f"The {n} bound holds for 3 rows" for n in hidden}
+        right |= {f"copied-{n}": f"The {n} bound{cmd} holds for $3$ rows" for n, cmd in hidden.items()}
+        right |= {"env-name": "onto. Proof. We count the fibres", "address": "the fibres at http://c.org",
+                  "printed": "The cite bound [12] holds for 3 rows",
+                  "one-of-two": "The mixed bound~\\cite{key} holds",
+                  "title-alone": "\\begin{corollary}[No forgetting]"}
+        wrong = {"author-year": "The cite bound (Jen, 1990) holds for 3 rows"}
+        for i, q in {**right, **wrong}.items():
+            run("extract", "refd", i, "--at", "page 1", "--quote", q)
+        cards, broken = load_all(cfg)
+        got = {pr["msg"].split()[1].rstrip(":") for pr in validate(cfg, {"refd": cards["refd"]}, broken, today)[0] if pr["code"] == "L15"}
+        expect("in a TeX source a citation's keys, a reference's and a label's name and the like are no words of the text, left "
+               "out or copied with their commands; an environment's name and an address may still be quoted", not set(right) & got)
+        expect("planted: a printed author and year, which the source does not hold → L15", set(wrong) <= got)
+
+        filler = lambda n: " ".join(["foot"] * n)
+        page = root / "broken.txt"
+        page.write_text(f"The bound of the first kind {filler(60)} is sharp for every column.\n"
+                        f"A limit of the second kind {filler(61)} is reached by every row.\n"
+                        "We show that the map of the disc is onto 12 is onto the disc.\n"
+                        "The method does not scale to large graphs.\n"
+                        "A third kind of bound holds 1 2 3 4 5 6 7 8 for every tree of the class.\n"
+                        "A third kind of bound holds 9 for every tree of the class.\n"
+                        "The sharpest esti-\nmate of its sort 31 holds on all planar maps.\n")
+        run("register", "Broken", "--kind", "web", "--key", "brk", "--read", "full")
+        run("keep", "brk", str(page))
+        for i, q in (("sixty", "The bound of the first kind is sharp for every column"),
+                     ("longer", "A limit of the second kind is reached by every row"),
+                     ("holds-next", "We show that the map of the disc is onto the disc"),
+                     ("short-end", "The method not scale to large graphs"),
+                     ("hyphened", "The sharpest estimate of its sort holds on all planar maps"),
+                     ("nearest", "A third kind of bound holds for every tree of the class"),
+                     ("ellipsis", "The bound of the first kind … is sharp for every column")):
+            run("extract", "brk", i, "--at", "the page", "--quote", q)
+        got = failing()
+        said = "its words stand there but for a break after “"
+        expect("planted: a quotation broken by at most 60 words of the text → L15, the failure saying where it breaks and what "
+               "the text runs on with, though the break holds words the quotation goes on with",
+               f"{said}of the first kind”, where the text runs on with “{filler(6)}”: quote those words, or put an ellipsis there where they "
+               "are the page's own" in got.get("sixty", "")
+               and f"{said}of the disc is”, where the text runs on with “onto 12 is”" in got.get("holds-next", ""))
+        expect("planted: a break past a word the text hyphens at a line's end is told too → L15",
+               "after “estimate of its sort”, where the text runs on with “31”:" in got.get("hyphened", ""))
+        expect("planted: of two places the quotation stands broken at, the shorter interruption is named → L15",
+               "where the text runs on with “9”:" in got.get("nearest", ""))
+        expect("planted: a break of 61 words, and one within three words of the quotation's end or start, are no break → L15",
+               said not in got.get("longer", "x " + said) and said not in got.get("short-end", "x " + said))
+        expect("the ellipsis put where the failure says makes the quotation stand", "ellipsis" not in got)
+
         run("register", "Restated", "--kind", "article", "--key", "said", "--read", "full")
         pdf.write_bytes(b"%PDF\nTheorem 4 bounds every column\f")
         run("keep", "said", str(pdf))

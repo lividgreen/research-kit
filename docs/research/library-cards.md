@@ -98,7 +98,11 @@ A quotation is compared by its words and whole: an ellipsis, and what stands in 
 So a figure, a price, a word in bold and a word in a code span are compared like any other word, and a Markdown link stands in the text with its address or without it, but not with another one.
 A formula that a PDF's or a page's text prints otherwise is put in brackets in the quotation, `[$x^2 \le 4$]`, or left out by an ellipsis, so the quotation itself shows what was not compared.
 A TeX source is the one exception: there a quotation is cut at its mathematics and its code spans too, the source's own mathematics being dropped before the comparison, its own macros of no argument are put back and its commands dropped, and its numbers are not looked for, being the typesetter's.
-In a TeX source an escaped dollar sign `\$` is the figure's own text.
+In a TeX source an escaped dollar sign `\$` is the figure's own text, and an escaped underscore `\_` parts two words, as in a quotation.
+What the printed page does not show as written is no word of it: the keys of `\cite` and its like, the names in `\ref` and its like and in `\label`, the files of `\input`, `\include`, `\includegraphics` and `\bibliography`, an environment's name, `\href`'s address, and what a blueprint says in `\lean` and `\uses`.
+A quotation may leave them out or copy them with their commands, and one that names them as the source writes them stands too; a printed citation, `[12]` or `(Jen, 1990)`, is not in the source, so it is put in brackets.
+A number that stands alone as a formula there, `$292$`, is a figure and no mathematics: a quotation that gives it, written `292` or `$292$`, must give the work's, and one may leave it out; in brackets, `[$292$]`, it is not compared.
+Where a stretch stands in the text but for one interruption of at most 60 words, a page's foot or head or a note's number, with three words of it at least on each side, the failure says where it breaks and what the text holds there: quote those words, or put an ellipsis there where they are the page's own.
 A PDF's line-end hyphen is read both ways, each place by itself, as one word and as two.
 A quotation's word also matches a word of the text that is it followed by digits alone, as `inputs48` is for `inputs`; this is a heuristic, made for the reference numbers a text command prints fused to the word before them.
 
