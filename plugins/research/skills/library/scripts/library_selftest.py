@@ -17,6 +17,93 @@ text_command = ["PYTHON", "-c", "import sys; sys.stdout.buffer.write(open(sys.ar
 SOURCE = Path(__file__).read_text(encoding="utf-8")
 
 
+def latex_selftest(expect):
+    """A LaTeX document's reference entries, the `.bib` entries it cites, beside a Markdown document that says the same."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root / "library.toml").write_text(SELFTEST_TOML + '[entries]\ndocuments = ["papers/**/*.tex"]\n')
+        papers = root / "papers"
+        (papers / "chapter").mkdir(parents=True)
+        today = "2026-12-23"
+        run = lambda *argv: dispatch(Config(root), list(argv), today=today, as_json=True, quiet=True)
+        for key, title, author, year in (("jen1990", "Aperiodic cellular automata dynamics", "Jen, E.", "1990"),
+                                         ("muller2001", "On the theory of steps", "Müller, K.", "2001"),
+                                         ("mathlib2020", "The Lean mathematical library", "The mathlib Community", "2020")):
+            run("register", title, "--kind", "article", "--key", key, "--author", author, "--year", year, "--read", "skimmed")
+        (root / "strings.bib").write_text('@string{pd = "Physica " # "D"}\n', encoding="utf-8")
+        (root / "refs.bib").write_text(
+            "@comment{ @article{jen1990, title = {Not read}} }\r\n"
+            "@article{jen1990, author = {Jen, Erica}, title = {Aperiodic {cellular} automata dynamics}, journal = pd, year = 1990}\r\n"
+            "@article{jen1990, author = {Other, O.}, title = {A repeated key stands second}, year = 1991}\r\n"
+            '@book(muller2001, author = {M{\\"u}ller, Karl and John von Neumann}, title = "On the theory of {s}teps", date = {2001-03-01})\r\n'
+            "@inproceedings{mathlib2020, author = {{The mathlib Community}}, title = {The {L}ean mathematical library}, year = {2020}}\r\n",
+            encoding="utf-8")
+        (papers / "main.tex").write_bytes(b"\\documentclass{article}\n\\bibliography{strings,refs}\n\\input{chapter/one}\n")
+        (papers / "chapter" / "one.tex").write_text(
+            "\\newcommand{\\see}[1]{\\citet{#1}}\n\\citestyle{authoryear}\n"
+            "As \\citet{jen1990} and \\citep*[see][p.~3]{muller2001,\n mathlib2020} say. % \\cite{nobody}\n"
+            "\\autocites[1]{jen1990}[2]{muller2001} \\verb|\\cite{inverb}| \\url{http://x/%20} \\parencite{jen1990}\n"
+            "\\begin{lstlisting}\n\\cite{inlisting}\n\\end{lstlisting}\n", encoding="utf-8")
+        ents = run("entries")[1]["entries"]
+        expect("a LaTeX document's entries are the .bib entries it cites, in a chapter whose main file names the .bib: @string, "
+               "a repeated key, nested braces, accents, a body's name and @comment read as BibTeX reads them, each tied to its card",
+               sorted((e["doc"], e["keys"][0] if e["keys"] else None, e["year"]) for e in ents)
+               == [("refs.bib", "jen1990", 1990), ("refs.bib", "mathlib2020", 2020), ("refs.bib", "muller2001", 2001)]
+               and any(e["entry"].startswith("Jen, Erica (1990). Aperiodic cellular automata dynamics. Physica D.") for e in ents)
+               and any("Müller, Karl, von Neumann, John (2001)" in e["entry"] for e in ents)
+               and any(e["authors"] == "The mathlib Community" for e in ents))
+        hard = bib_entries('@book{b, author = "Ann Lee AND Bo Ng", title = {{\\OE}uvres}, subtitle = {Vol.~1}, year = 2001}\n'
+                           '@inproceedings{c, title={T}, crossref={p}}\n@proceedings{p, title={Proc}, year={1999}, publisher = {ACM Press.}}\n')
+        entry = bib_entry(hard["b"][2])[0]
+        expect("a .bib's ligature, its subtitle and an AND in capitals are read", entry == "Lee, Ann, Ng, Bo (2001). Œuvres: Vol. 1.")
+        (root / "x.bib").write_text('@inproceedings{c, author={Lee, A.}, title={A title}, crossref={p}}\n@proceedings{p, title={Proc}, year={1999}, publisher={ACM Press.}}\n')
+        (root / "x.tex").write_text("\\bibliography{x}\n\\cites[{see~[3]}]{absent}[p.~2]{c}\n", encoding="utf-8")
+        got = tex_references(Config(root), [root / "x.tex"])["entries"]
+        expect("an entry takes what it does not say from the one it cross-references, a note may hold brackets and \\cites takes each group",
+               [e["entry"] for e in got] == ["Lee, A. (1999). A title. Proc."])
+        (root / "x.bib").unlink()
+        (root / "x.tex").unlink()
+        cited = run("cited", "jen1990")[1]["sites"]
+        expect("library cited lists each line that cites the key, beside the .bib entry, and no comment or verbatim",
+               sorted((s["path"], s["line"]) for s in cited) == [("papers/chapter/one.tex", 3), ("papers/chapter/one.tex", 5), ("refs.bib", 2)])
+        code, out = run("check")
+        expect("the check passes: a comment, \\verb, lstlisting, \\citestyle and a macro's #1 cite nothing", code == 0 and not out["problems"])
+        (root / "library.toml").write_text(SELFTEST_TOML + '[entries]\ndocuments = ["docs/*.md"]\n')
+        (root / "docs").mkdir()
+        (root / "docs" / "a.md").write_text("## References\n\nJen, E. (1990). Aperiodic cellular automata dynamics. Physica D.\n"
+                                            "Müller, K. and von Neumann, J. (2001). On the theory of steps.\n"
+                                            "The mathlib Community (2020). The Lean mathematical library.\n", encoding="utf-8")
+        expect("a Markdown document that says the same ties to the same cards",
+               sorted(e["keys"][0] for e in run("entries")[1]["entries"] if e["keys"]) == sorted(e["keys"][0] for e in ents if e["keys"]))
+        (root / "library.toml").write_text(SELFTEST_TOML + '[entries]\ndocuments = ["papers/**/*.tex"]\n')
+        other = papers / "other"
+        other.mkdir()
+        (other / "own.bib").write_text("@misc{jen1990, author = {Jen, E.}, title = {Another paper of the same key}, year = 1999}\n")
+        (other / "o.tex").write_text("\\addbibresource{own.bib}\n\\cite{jen1990} \\cite{gone}\n\\begin{thebibliography}{9}\n\\bibitem[{A (2)}]{inline} A.\n"
+                                     "\\end{thebibliography}\n\\cite{inline}\n", encoding="utf-8")
+        ents = run("entries")[1]["entries"]
+        expect("a key in two .bib files is read from the one the citing file names, and each entry has its own .bib",
+               {(e["doc"], e["year"]) for e in ents if e["authors"].startswith("Jen")} == {("refs.bib", 1990), ("papers/other/own.bib", 1999)})
+        out = run("check")[1]
+        said = [p["msg"] for p in out["problems"] if "\\cite" in p["msg"]]
+        expect("planted: a key no .bib holds → L12 in words of its own, at its line, and a \\bibitem's key is counted and no problem",
+               said == ["\\cite{gone}: no .bib file the documents name holds this key"] and out["coverage"]["bibitems"] == 1
+               and [p["path"] for p in out["problems"] if "\\cite" in p["msg"]] == ["papers/other/o.tex:2"])
+        for f in (root / "refs.bib", other / "own.bib", root / "strings.bib"):
+            f.unlink()
+        said = [p["msg"] for p in run("check")[1]["problems"] if "\\cite" in p["msg"]]
+        expect("planted: a .tex glob with no .bib → every cited key fails, the missing files named",
+               said and all("is not found" in m and "refs.bib" in m for m in said))
+        (papers / "main.tex").write_text("\\cite{jen1990}\n")
+        (other / "o.tex").write_text("")
+        (papers / "chapter" / "one.tex").write_text("")
+        said = [p["msg"] for p in run("check")[1]["problems"] if "\\cite" in p["msg"]]
+        expect("a document that names no .bib says so", len(said) == 1 and "the documents name no .bib file" in said[0])
+        code, out = run("citecheck")
+        expect("citecheck reads no LaTeX document and does not crash on one", code == 0 and not out["problems"] and out["coverage"]["documents"] == 0)
+        expect("claims reads none", run("claims")[1]["claims"] == [])
+
+
 def quotation_selftest(expect):
     """A quotation against a Markdown copy and against a PDF's text: every stretch of it must stand, the words of a copy
     made once a card."""
@@ -588,6 +675,7 @@ def selftest_run():
         expect("a hyphen at a line's end is read as one word and as two, from either side of it", anchored_of(0))
         quotation_selftest(expect)
         batch_selftest(expect)
+        latex_selftest(expect)
         run(["extract", s2, "fuse", "--at", "Theorem 4", "--quote", "the reviewer is nearhuman when it reads", "--replace"])
         expect("the hyphen closed is read too", anchored_of(0))
         run(["extract", s2, "fuse", "--at", "Theorem 4", "--quote", "the reviewer is nearly human when it reads", "--replace"])

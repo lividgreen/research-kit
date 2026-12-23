@@ -5,6 +5,8 @@ This file holds how the setup writes a project's bindings, its instructions sect
 ## The bindings
 
 `flow init --log LOG` where `flow.toml` is absent; `library init --scan RECORDS --scan LOG --documents GLOB…` where `library.toml` is absent, RECORDS the records directory `flow init` named, the globs those the probe found with a References section, `--kept` only when ruled.
+The LaTeX documents the person chose in step 2 go, as the same globs, into `library init --documents` (or `[entries] documents` of a `library.toml` that stands), into `[documents] globs` of `flow.toml` where labels are wanted (their `must` heads written as LaTeX lines, `'^\\begin\{(theorem|lemma)\}'`) and into `[documents] scan` of `formal.toml` where it stands, beside any Markdown globs; a glob takes the file that names the `.bib` as well as the chapters.
+Where one of the three files binds LaTeX globs already, the question is not asked and the others take the same ones.
 Where the probe proposes dropping `-layout` from `library.toml`'s `text_command`, it is listed with the plan and the file is edited by hand on the person's word, never rewritten by the setup.
 Where the probe proposes `.markdownlint.jsonc`, write it at the root, on the person's word as every proposal, with the text the probe prints (`--json`: `file.text` of the proposal); declined, it is named in the report, to be written later from the probe's text.
 Where `formal.toml` stands (the `formal` plugin is set up), propose running `/formal:formal-init` again, which fills its own `[handoff]` bindings from the files just written; the flow binds nothing of the plugin's manifests, since it asks `formal resolve` for its formal evidence.

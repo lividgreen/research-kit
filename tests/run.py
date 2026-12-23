@@ -28,10 +28,10 @@ SCRIPTS = {"flow": SKILLS / "flow/scripts/flow.py", "library": SKILLS / "library
            "dashboard": SKILLS / "dashboard/scripts/dashboard.py", "formal": PLUGINS["formal"] / "skills/land/scripts/formal.py",
            "setup": SKILLS / "research-init/scripts/setup.py"}
 SHARED = ("_SENT", "BUILTIN_ABBREVIATIONS", "BUILTIN_LOCATORS", "FENCE_RUN", "fence_after", "in_code_span", "_builtin_reflow", "reflow_abbreviations", "project_lock", "unknown_command", "staged_tree", "check_staged",
-          "BATCH_NAME", "_BATCH", "batch_signals", "batch_rows", "batch_name", "batch_args")  # the helpers duplicated into each single-file script
-# the pins' helpers, duplicated into the two setup probes (research's setup.py, formal's `formal probe`)
+          "BATCH_NAME", "_BATCH", "batch_signals", "batch_rows", "batch_name", "batch_args", "tex_bare")  # the helpers duplicated into each single-file script
+# the pins' helpers and the LaTeX documents' globs, duplicated into the two setup probes (research's setup.py, formal's `formal probe`)
 PINS = ("KIT_REPO", "KIT_LATEST", "KIT_FOLLOW", "skill_version", "hooks_pin", "install_record", "kit_installed", "kit_tag", "kit_changelog",
-        "kit_latest", "kit_dirty", "kit_main_tree", "kit_pins", "KIT_ENTRY", "hook_repos", "local_kit_hooks", "hooks_kind")
+        "kit_latest", "kit_dirty", "kit_main_tree", "kit_pins", "KIT_ENTRY", "hook_repos", "local_kit_hooks", "hooks_kind", "latex_globs")
 # the probes ask GitHub for the kit's latest release; nothing these tests run asks the network
 os.environ["RESEARCH_KIT_OFFLINE"] = "1"
 failures = []
@@ -77,8 +77,9 @@ def main():
     a, b = source_of(SCRIPTS["flow"], SHARED), source_of(SCRIPTS["library"], SHARED)
     for n in SHARED:
         check(f"{n} identical in flow.py and library.py", n in a and n in b and a[n] == b[n])
-    c = source_of(SCRIPTS["formal"], ("unknown_command",))
-    check("unknown_command identical in formal.py", c.get("unknown_command") == a.get("unknown_command"))
+    c = source_of(SCRIPTS["formal"], ("unknown_command", "tex_bare"))
+    for n in ("unknown_command", "tex_bare"):
+        check(f"{n} identical in formal.py", c.get(n) == a.get(n))
     loaders = {n: source_of(p, ("selftest",)).get("selftest") for n, p in SCRIPTS.items()}
     check("the loader of the selftest identical in the five scripts, each selftest beside its script",
           None not in loaders.values() and len(set(loaders.values())) == 1 and all(p.with_name(p.stem + "_selftest.py").is_file() for p in SCRIPTS.values()))

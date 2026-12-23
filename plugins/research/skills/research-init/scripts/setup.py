@@ -260,6 +260,20 @@ def documents_item(root):
             "detail": "none: no Markdown file with a numbered statement, and [documents] is unset; set when a project compiles documents from its findings"}
 
 
+def latex_reference_dirs(root):
+    """The directories of the LaTeX documents that write a bibliography, their References section."""
+    out = set()
+    for glob in latex_globs(root):
+        for f in root.glob(glob):
+            try:
+                text = f.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            if re.search(r"^[^%\n]*\\(?:bibliography\s*\{|printbibliography(?![a-zA-Z])|begin\{thebibliography\})", text, re.M):
+                out.add(f.parent.relative_to(root).as_posix())
+    return sorted(out)
+
+
 def instructions_items(root, found, refs):
     """The two project items read from what the instructions file holds, not from its existence alone."""
     parts = instructions_parts(root, found)
@@ -399,6 +413,37 @@ def tracked_item(root):
                       "so a project file that names one is read by the agent and left to the person"}
 
 
+def latex_globs(root):
+    """The globs of the LaTeX documents the tree holds: the folder of each `.tex` file that has a \\documentclass of its own (a
+    `standalone` figure's is none), with its sub-folders where they hold `.tex` files, and `blueprint/src` wherever one stands; [] where
+    there is none.  No tool or hidden directory is read, and no nested repository."""
+    root, held, mains = Path(root), set(), set()
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = sorted(d for d in dirnames if d not in ("node_modules", "venv", "__pycache__", "build", "dist")
+                             and not d.startswith(".") and not (Path(dirpath) / d / ".git").exists())
+        rel = Path(dirpath).relative_to(root)
+        for name in (f for f in filenames if f.endswith(".tex")):
+            held.add(rel)
+            blue = next((i for i in range(len(rel.parts) - 1) if rel.parts[i:i + 2] == ("blueprint", "src")), None)
+            if blue is not None:
+                mains.add(Path(*rel.parts[:blue + 2]))
+                continue
+            try:
+                text = (Path(dirpath) / name).read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            if re.search(r"^[^%\n]*\\documentclass\s*(?:\[[^\]]*\])?\s*\{(?!standalone\})", text, re.M):
+                mains.add(rel)
+    globs = []
+    for d in sorted(mains):
+        if d == Path():  # the root's own files, and each folder below it that is no document's
+            globs.append("*.tex")
+            globs += sorted({f"{x.parts[0]}/**/*.tex" for x in held - {d} if not any(x.is_relative_to(m) for m in mains - {d})})
+        elif not any(m != d and m != Path() and d.is_relative_to(m) for m in mains):
+            globs.append(f"{d.as_posix()}/{'**/' if any(x != d and x.is_relative_to(d) for x in held) else ''}*.tex")
+    return list(dict.fromkeys(globs))
+
+
 def project(root):
     """The project: its repository, its bindings files, its instructions, its documents, a prover."""
     items = []
@@ -426,7 +471,7 @@ def project(root):
     items.append({"item": "instructions file", "need": "present" if found else "absent", "ok": True,
                   "detail": ", ".join(found) if found else "none of " + ", ".join(INSTRUCTION_FILES) + "; the paragraphs `init` prints go into a new one"})
     refs = reference_dirs(root)
-    parts, part_items = instructions_items(root, found, refs)
+    parts, part_items = instructions_items(root, found, cited := sorted({*refs, *latex_reference_dirs(root)}))
     items += part_items
     logs = [f for f in LOG_NAMES if (root / f).is_file()]
     items.append({"item": "log", "need": "present" if logs else "absent", "ok": True,
@@ -434,6 +479,12 @@ def project(root):
     globs = [f"{d}/*.md" if d != "." else "*.md" for d in sorted(refs)]
     items.append({"item": "documents with a References section", "need": "found" if refs else "none", "ok": True,
                   "detail": "; ".join(f"{g} ({len(refs[d])} file(s))" for g, d in zip(globs, sorted(refs))) if refs else "none; `library init --documents` binds them when they exist"})
+    latex = latex_globs(root)
+    if latex:
+        items.append({"item": "LaTeX documents", "need": "found", "ok": True,
+                      "detail": f"{', '.join(latex)} (a .tex file with \\documentclass, or blueprint/src); which of them are the project's documents is "
+                                "one question where none of the three binds them yet, and its answer fills `[entries] documents` of library.toml, `[documents] globs` of flow.toml and "
+                                "`[documents] scan` of formal.toml"})
     items.append(documents_item(root))
     lake = []
     for dirpath, dirnames, filenames in walk(root):
@@ -471,7 +522,7 @@ def project(root):
     items.append(wrappers_item(root, found))
     items.append(tracked_item(root))
     items.append(kit_pins(root, kit_version()))
-    return items, {"globs": globs, "logs": logs, "instructions": found, "lake": lake, "git_root": str(git_root) if git_root else None,
+    return items, {"globs": globs, "cited": cited, "latex": latex, "logs": logs, "instructions": found, "lake": lake, "git_root": str(git_root) if git_root else None,
                    "instructions_parts": parts}
 
 
@@ -1051,8 +1102,8 @@ def upgrade(root, pins, flow=FLOW, facts=None):
              {k: v for k, v in setup.items() if k != "release"}]
     if facts is None:
         found = [f for f in INSTRUCTION_FILES if (root / f).is_file()]
-        facts = {"instructions": found, "globs": sorted(reference_dirs(root)), "instructions_parts": instructions_parts(root, found)}
-    last = instructions_step(facts["instructions"], facts["globs"], facts["instructions_parts"], (root / "flow.toml").is_file())
+        facts = {"instructions": found, "cited": sorted({*reference_dirs(root), *latex_reference_dirs(root)}), "instructions_parts": instructions_parts(root, found)}
+    last = instructions_step(facts["instructions"], facts["cited"], facts["instructions_parts"], (root / "flow.toml").is_file())
     forms = forms_step(root)
     if not (root / "flow.toml").is_file():
         return steps + [{"item": "records", "state": "none", "detail": "no flow.toml; `flow init` writes the current model", "commands": []}, forms, last]

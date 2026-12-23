@@ -34,7 +34,7 @@ CONTRIBUTING.md, SECURITY.md      what a change carries; how a vulnerability is 
 
 Each script is one file on purpose: a per-skill install carries the skill directory and nothing beside it.
 Its selftest is a second file beside it, `flow_selftest.py` for `flow.py`, which `--selftest` runs in the script's own names and no other command reads, since Python compiles the whole of a script at each start.
-The helpers the scripts share (the sentence splitter and the code-fence rule it reads by, the two setup probes' reading of the pins, and the setup probe's copy of the flow's list of markdownlint configuration files) are duplicated and held byte-identical by the tests.
+The helpers the scripts share (the sentence splitter and the code-fence rule it reads by, the two setup probes' reading of the pins and of a tree's LaTeX documents, the reading of a LaTeX source's comments and verbatim blocks that `flow`, `library` and `formal` share, and the setup probe's copy of the flow's list of markdownlint configuration files) are duplicated and held byte-identical by the tests.
 The package build carries the four command scripts, `flow`, `library`, `dashboard` and `formal`, from their skill directories into one package (`pyproject.toml`'s force-include), without their selftests, so the scripts stay where the skills are.
 
 A change is welcome as an issue or a pull request; [CONTRIBUTING.md](../CONTRIBUTING.md) says what a pull request carries, and [SECURITY.md](../SECURITY.md) how a vulnerability is reported privately.

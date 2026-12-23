@@ -454,7 +454,7 @@ Directions are records, not a file: `flow directions` renders the open ones as t
 `flow state` prints, first, one line of the project's parameters read from `flow.toml`, `flow.toml: title ≤ 100 characters, summary ≤ 500; values low, medium, high; evidence forms formal, statistical, …; hands agent 2, human 0 (0 = no limit)` (ending, where the script knows its version, with `; flow script vX.Y.Z`; under `--json` the key `parameters`, with the key `script_version` beside it, `{"title_max", "summary_max", "values", "forms", "hand"}`; not on the pages after the first, nor under `--check`), then, every line with its file and line, the inbox (one line saying so where it holds no item), the index's `Due` (within `[index] due_within` days where that is bound, with a line counting the later ones the index lists), `Goals`, `Directions` (the open ones, one line each with its id and title, and none of the questions serving each, the ranked list carrying each question's `serves`; a section absent where there are none) and `Next (ranked)` sections, then each owner's hand in full with its cards' drawn dates and ages, each owner's deck with every card's standing and the common deck as a count, its ranked cards being on the list above (computed from the records, since the index never reads the day), a line for each due date that has passed and each date a block waits on that has, naming what a block on several still waits on where it holds on the rest, and the log's top entry; the index is what a session reads next.
 After the parameters it prints the day of the newest Freeze paragraph, or says the log holds none, and, where the tree holds uncommitted paths, one line `git: N uncommitted path(s), M of them record(s)`, adding that they came after the freeze where the log's top entry is a frozen one: a session that ended frozen leaves a clean tree, so such a line at a session's start means an earlier session left work behind, which the session reads (`git status`, `flow touched`) before it begins.
 `flow artifacts` lists every repository path the records refer to — a probe, a result, a document, by an evidence item, a body link or a `source` that is a path of the tree — with the records naming each and `MISSING` where it is not in the tree: the artifacts index, generated from the records as `INDEX.md` is, with no register to keep consistent.
-`flow artifacts --uncited PATH` lists, for one Markdown document of the tree, the places in it that no finding's evidence anchors to: each heading (by its anchor), each numbered statement (one of `[evidence] statement_words` then a number opening a line, after optional `**` or `#` marks) and each table row whose first cell matches `[evidence] row_id`.
+`flow artifacts --uncited PATH` lists, for one Markdown document of the tree (a [LaTeX one](#a-document-in-latex) is not read), the places in it that no finding's evidence anchors to: each heading (by its anchor), each numbered statement (one of `[evidence] statement_words` then a number opening a line, after optional `**` or `#` marks) and each table row whose first cell matches `[evidence] row_id`.
 A place is cited by an evidence item of a standing finding, of a form the flow resolves itself (`stated`, `statistical` or `reference`), whose target is `PATH#anchor` and resolves to that place; a heading is cited too when a place in its section, up to the next heading of the same or a higher level, is cited, and a heading that opens a numbered statement is one place, of kind `statement`.
 It prints one line a place not cited, `PATH:LINE: heading|statement|row — its text`, cut at 100 characters, in the file's order, then `N place(s) of PATH no finding cites; M cited; K finding(s) cite the file with no anchor`, a finding citing `PATH` with no anchor citing no place.
 It is a view and exits 0; a path that is not a Markdown file of the tree is refused; `--json` carries `path`, `uncited` (each `{"line", "kind", "anchor", "text"}`), `cited` and `unanchored`, the findings citing the file with no anchor.
@@ -464,7 +464,7 @@ A place whose line is a part of a document `[documents] globs` names, labelled w
 ### Documents compiled from findings
 
 A document of the project states results the records already hold as findings, and never the reverse: a result is minted as a finding, with its evidence, before a document states it.
-A part of a document says which record it states by a label, an HTML comment in the document's source that no output renders, holding exactly one record id, a finding's or a question's: `<!-- finding-0090 -->`, the id as the project's `flow.toml` shapes ids; any other comment is no label.
+A part of a document says which record it states by a label, a comment in the document's source that no output renders, in Markdown `<!-- finding-0090 -->` and in [LaTeX](#a-document-in-latex) `% finding-0090`, holding exactly one record id, a finding's or a question's, the id as the project's `flow.toml` shapes ids; any other comment is no label.
 A label stands outside a code fence and the front matter, alone on a line directly under the line it labels, with no blank line between, the form for a numbered statement under its heading line, or closing a line, after its text, the form for a list item or a table row.
 The part a label names is that one line.
 A table row is tied by the label closing its line; a `stated:DOC#ROW` item ties one only where the project accepts `stated`, and no tie is inferred from declarations the row and a finding share.
@@ -484,6 +484,18 @@ With no globs it prints `no documents bound: [documents] globs in flow.toml` and
 `--json` carries `documents` (each `{"path", "held", "labelled", "other"}`), `parts` (each `{"path", "line", "id", "text", "must"}`), `missing` (each `{"path", "line", "text"}`) and `problems`.
 
 Where a record is stated is read back from the labels: `flow show ID` prints a block `stated in:` after the links, one line a part, `PATH:LINE — the part's line`, and under `--json` the key `stated_in`; `flow find --refers PATH` lists the records a label in the document names beside those naming the path; `flow artifacts` and `flow artifacts --uncited PATH` count the labels as above; and the notice of a state change lists the parts naming the record, `PATH:LINE (a document's part)`, beside the records that refer to it.
+
+### A document in LaTeX
+
+A document whose name ends `.tex` is read as LaTeX and any other as Markdown, with no setting, so a project may have both; the records, the cards and the log stay Markdown.
+This table is what the `flow` and `library` commands read of such a document.
+
+| | Read in a LaTeX document | Not read |
+| --- | --- | --- |
+| evidence | `stated:paper.tex#LABEL`, and `reference:` or `statistical:` likewise, where the document has `\label{LABEL}`; a refusal names the nearest label | the number of a section, a statement or an equation, which the typesetter writes: the label is cited; `flow artifacts --uncited` |
+| labels of records | `% finding-0012`, a comment of its own, alone on the line under the part or closing its line; a `[documents] must` pattern matches the line, as `^\\begin\{theorem\}` | a label inside a longer comment |
+| reference entries of [the library](library.md) | the `.bib` entries the document cites, by `\cite`, `\citet`, `\citep*`, `\autocite`, `\parencite`, `\nocite` and their like; the `.bib` found by `\bibliography` or `\addbibresource`, so the globs take the file that names it too | the `\bibitem` lines of a `thebibliography`, whose keys are counted and not checked; `library claims` and `library citecheck` |
+| the source | each file of the globs, on its own | comments; `verbatim`, `lstlisting`, `minted` and `comment` environments; `\iffalse`; what follows `\end{document}`; what a macro of `\newcommand` stands for; `\input` and `\include`, which are not followed |
 
 ## `flow.toml`
 
@@ -575,7 +587,7 @@ offered = ["formal", "statistical", "peer-reviewed", "stated", "reference"]
 
 [documents]
 # The documents compiled from the records: a part of one names the finding it states, or an open question,
-# by a label in its source, `<!-- finding-0012 -->`, alone on the line under the part or closing its line.
+# by a label in its source, `<!-- finding-0012 -->` (LaTeX: `% finding-0012`), alone on the line under the part or closing its line.
 # globs = ["papers/*.md"]     # the documents read, from the project root; unset, none, and the labels are not checked
 # must = ['^\*\*(Theorem|Proposition|Lemma|Corollary) \d+(\.\d+)*']   # regular expressions: a line one of them
 #                                                                    # matches is a part that must name a finding
@@ -666,7 +678,7 @@ A commit that stages some of a transition's files and not the rest fails, as the
 | V23 | a record cites a library key the library does not hold, or an extract its card does not carry; or the library did not answer |
 | V24 | a live record's body links a repository path that is not in the tree, or one outside it, absolute or climbing above the root by `..` (a Markdown link's target, root-relative; a URL, a bare anchor and a path in backticks are prose) |
 | V25 | a question in the state `answered` names in `answered_by` a finding that was removed; the message carries the two commands, `flow reopen Q --reason R` and, once it is reopened, `flow remove Q --reason R`, and the question is reopened, answered again with a finding that stands, or, where it never was a question, reopened and removed with that reason |
-| D1 | a label in a document `[documents] globs` names, `<!-- ID -->`, names no record of the project, a removed record, or a record that is neither a finding nor a question |
+| D1 | a label in a document `[documents] globs` names, `<!-- ID -->` or in LaTeX `% ID`, names no record of the project, a removed record, or a record that is neither a finding nor a question |
 | D2 | a label names a finding that is not standing, or a question that is not open |
 | D3 | a label is misplaced: alone on its line with a blank line above it, under another label alone on its line, or with nothing above it; or a part carries two labels |
 | D4 | a part that matches a `[documents] must` pattern carries a label that names a question and not a finding |

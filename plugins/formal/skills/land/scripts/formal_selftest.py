@@ -117,6 +117,13 @@ def handback_scenarios(root, expect):
     regenerate(base_manifest)
     code, out = run()
     case("an unchanged landing is clean", code == 0, out[-300:])
+    cfg.scan = ["papers/*.tex"]
+    (root / "papers" / "b.tex").write_text("\\begin{lemma}\n\\lean{foo}\\leanok\n\\end{lemma}\n", encoding="utf-8")
+    regenerate(base_manifest.replace("Lib.A Lib.A.foo\n", "").replace("Lib.Z Lib.Z.foo\n", ""))
+    code, out = run()
+    case("a bare name of a LaTeX document's \\lean that was removed fails, whatever its shape", code == 1 and "papers/b.tex:2" in out and "(REMOVED)" in out, out[-600:])
+    (root / "papers" / "b.tex").unlink()
+    cfg.scan = ["papers/*.md"]
     (root / "ws" / "Lib" / "A.lean").write_text("namespace Lib.A\ntheorem foo_weak (h : False) : True := trivial\nend Lib.A\n", encoding="utf-8")
     t = manifest.stat().st_mtime + 10
     os.utime(root / "ws" / "Lib" / "A.lean", (t, t))
@@ -1975,6 +1982,83 @@ def readback_scenarios(expect):
         expect("a manifest that says it wrote an empty section is not mistaken for an older generator's", Reader(Config(root)).uses == {})
 
 
+LATEX = r"""\documentclass{article}
+\newcommand{\decl}[1]{\lean{#1}}
+\newcommand{\bproof}{\begin{proof}}
+\begin{document}
+\begin{theorem}\label{thm:a}
+  \lean{Lib.A.KB, % Lib.A.commented
+        Lib.A.kb\_le,}
+  \leanok
+  Both ``quoted' words, \texttt{Lib.B.Cond} and \verb|kb_le|, 50\% done. % \lean{Lib.A.commented}
+\end{theorem}
+\begin{theorem}
+  \lean{Lib.A.later}
+  \begin{proof}\leanok x\end{proof}
+\end{theorem}
+\begin{theorem}\lean{Nat.in_mathlib}\mathlibok\end{theorem}
+\begin{verbatim}
+\lean{Lib.A.in_verbatim} \end{theorem} `no_such_decl`
+\end{verbatim}
+\iffalse \lean{Lib.A.in_iffalse}\leanok \texttt{no_such_decl} \fi
+\end{document}
+\texttt{no_such_decl}
+"""
+
+
+def latex_scenarios(root, expect):
+    """A LaTeX document against the manifests, beside a Markdown one that says the same, and an anchor into it."""
+    (root / "papers").mkdir()
+    (root / "scripts").mkdir()
+    (root / "scripts" / "decls.txt").write_text(FIXTURE_MANIFEST, encoding="utf-8")
+    (root / "formal.toml").write_text('[manifest]\nfiles = ["scripts/decls.txt"]\n[documents]\nscan = ["papers/*.tex", "papers/*.md"]\n'
+                                      '[anchors]\nscan = ["Lib/*.lean"]\nP = "papers/p.tex"\n', encoding="utf-8")
+    tex, md = root / "papers" / "p.tex", root / "papers" / "p.md"
+
+    def cite():
+        code, out = quiet(do_cite, Config(root), True)
+        return code, json.loads(out)
+
+    tex.write_bytes(LATEX.replace("\n", "\r\n").encode())
+    md.write_text("`Lib.A.KB`, `Lib.A.kb_le`, `Lib.B.Cond` and `kb_le`.\n", encoding="utf-8")
+    code, res = cite()
+    named = lambda d: sorted({x for r in res["resolved"] if r["doc"] == d for x in r["declarations"]})
+    expect("cite: a LaTeX document and a Markdown one that say the same resolve the same declarations, a \\lean list over lines with a comment "
+           "and a trailing comma among them", code == 0 and named("papers/p.tex") == named("papers/p.md") == ["Lib.A.KB", "Lib.A.kb_le", "Lib.B.Cond"], str(res))
+    expect("cite: a \\lean with \\leanok in the proof alone is planned, a \\mathlibok one Mathlib's, and one in a comment, a verbatim block, "
+           "\\iffalse or a macro's definition is none",
+           res["allowed"] == {"planned": ["Lib.A.later"], "upstream": ["Nat.in_mathlib"]}, str(res["allowed"]))
+    code, out = quiet(do_cite, Config(root))
+    expect("cite: the text counts the blueprint names of a run that reads LaTeX", ", blueprint " in out, out)
+    expect("cite: the text counts the planned apart from the allowlisted", "planned, named by \\lean in no environment marked \\leanok (1): Lib.A.later" in out
+           and ", 1 planned" in out, out)
+    tex.write_text(LATEX.replace("Lib.A.KB,", "Lib.A.gone,"), encoding="utf-8")
+    code, res = cite()
+    expect("cite: a \\leanok name the manifests lack drifts at its line", code == 1 and [d["where"] for d in res["drift"]] == ["papers/p.tex:6"]
+           and "\\lean{Lib.A.gone}" in res["drift"][0]["msg"], str(res["drift"]))
+    lines = document_lines(tex, lean=True)
+    expect("the handback reads the same lines: every line at its number, the \\lean names and the code between backticks, a quotation mark none",
+           len(lines) == LATEX.count("\n") + 1 and "`Lib.A.gone`" in lines[5] and "`Lib.A.kb_le`" in lines[6]
+           and "`Lib.B.Cond`" in lines[8] and "''quoted' words" in lines[8], str(lines[4:10]))
+    tex.write_text("\\begin{theorem}\n\\lean{Lib.A.gone}\n\\leanok\n\\begin{proof}\n\\leanok\n\\end{proof}\n\\end{theorem}\n"
+                   "\\begin{definition}\n\\lean{Lib.A.lost}\\leanok\n\\begin{lemma}\\lean{Nat.in_mathlib}\\mathlibok\\end{lemma}\n\\end{definition}\n"
+                   "\\texttt{Lib.A.\\allowbreak KB} and \\texttt{Lib.A.\\-kb\\_le}.\n", encoding="utf-8")
+    code, res = cite()
+    expect("cite: a statement's marks are its own: a proof inside it, written alike, takes none away, and a statement inside it gives none; "
+           "a place a name may break at is no part of the name",
+           code == 1 and [d["where"] for d in res["drift"]] == ["papers/p.tex:2", "papers/p.tex:9"] and res["allowed"] == {"upstream": ["Nat.in_mathlib"]}
+           and "Lib.A.KB" in {x for r in res["resolved"] if r["doc"] == "papers/p.tex" for x in r["declarations"]}, str(res))
+    (root / "Lib").mkdir()
+    (root / "Lib" / "A.lean").write_text("/- [P] §3, [P] Theorem 1.2, [P] §2 Lemma 2.1 and [P] Appendix A; [P] thm:a -/\n", encoding="utf-8")
+    (root / "papers" / "main.tex").write_text("\\documentclass{article}\n", encoding="utf-8")
+    item = next(it for it in probe(root)["project"] if it["item"] == "documents")
+    expect("probe names the LaTeX documents", "LaTeX documents at papers/*.tex" in item["detail"], item["detail"])
+    code, out = quiet(do_anchors, Config(root))
+    expect("anchors: a number or an appendix into a LaTeX document is refused, cite its label, and a label after the key is a bare key",
+           code == 1 and out.count("is LaTeX, whose numbers are the typesetter's: cite its label, which is not checked") == 4 and "DRIFT (4)" in out
+           and "1 bare [Key]" in out, out)
+
+
 def selftest_cases():
     bad = []
 
@@ -2367,6 +2451,8 @@ def selftest_cases():
                 os.environ.pop("CLAUDE_CONFIG_DIR", None)
             else:
                 os.environ["CLAUDE_CONFIG_DIR"] = saved
+    with tempfile.TemporaryDirectory() as tmp:
+        latex_scenarios(Path(tmp), expect)
     with tempfile.TemporaryDirectory() as tmp:
         init_scenarios(Path(tmp), expect)
     with tempfile.TemporaryDirectory() as tmp:

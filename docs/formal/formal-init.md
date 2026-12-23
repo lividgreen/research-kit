@@ -32,6 +32,7 @@ Recommended: the prover's language server registered in the project's `.mcp.json
 2. Plans in one message and asks once, through the agent's question tool where it has one and in the turn otherwise: which workspace to bind where the probe found several, which proposals to install, and the slots of the instructions the probe cannot fill (the commands that re-verify a module, the build time, where the audit modules live).
 3. Installs what was chosen and probes again.
 4. Writes `formal.toml` where it is absent, `[packages]` (each root at its package's directory and `srcDir`) and the package order filled from the lakefiles, the directory the manifests go to made, the instructions file, the manifests and the handoff's record bindings taken from the workspace, `flow.toml` and `library.toml` only where they exist and say them (left empty otherwise, and proposed for filling on a later run when the files have come), and binds `[documents]`, `[anchors]` and `[register]` from the project's own gates where it has them.
+   Where the probe finds LaTeX documents (a `.tex` file with a `\documentclass`, or `blueprint/src`), `[documents] scan` takes the globs the research bindings already name, else the ones you choose, asked once.
    In a workspace that is the project's root the prover's rules are a file of their own, `PROVER.md`, the paths carry no `./`, and `[register] exclude` names `formal.toml` beside it, whose patterns would match their own text.
 5. Places the generator in the workspace where it is absent, never into a package inside it, and leaves the manifests to the prover's first run after a genuine build.
    The proposed commands begin with that build, the libraries named, since a bare `lake build` builds the default targets alone.
@@ -83,7 +84,7 @@ generate = "lake env lean --run DeclManifest.lean --roots <Root> --out ../script
 [documents]
 # The documents whose cited declaration names (backticked) are read at a landing and by
 # `formal cite`, as globs from the project root.
-scan = ["papers/*.md"]
+scan = ["papers/*.md"]     # Markdown, and LaTeX where the glob ends `.tex`
 # What `formal cite` accepts beside the manifests: names of an upstream library shaped like a
 # declaration, the documents' notation shaped like a name, declarations retired on purpose (which
 # must be absent from the manifests), named targets not yet in the tree, and namespaces or module

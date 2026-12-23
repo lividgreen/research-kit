@@ -75,7 +75,8 @@ A run stopped by Ctrl-C or by SIGTERM, which an agent's tool sends at a time lim
   It is kept with no `--from`, the address answering the page and not these bytes, unless a kept directory is bound and the page may not be redistributed: `--from URL` then keeps the file in the store, and a lost store loses it.
   A converted table is read against the page before it is quoted, and lines retyped or picked out of a page are no copy: they are quoted with `--unanchored "why"`.
 - The watches file and the candidates file, written by `library watch` and `library candidates`: what each watch has already seen, and the works surfaced that nobody has registered.
-- The documents the project binds are read and never written: each entry of their `## References` section is tied to exactly one card at every check.
+- The documents the project binds are read and never written: each entry of their `## References` section, or of a LaTeX document each `.bib` entry it cites, is tied to exactly one card at every check.
+  A `\cite` of a key that no `.bib` file the documents name holds fails too; what else is and is not read of LaTeX is [the flow page's table](flow.md#a-document-in-latex).
 
 Where a key is cited is computed from the files `[cite] scan` names and never stored.
 
@@ -102,14 +103,15 @@ kinds = ["article", "book", "chapter", "preprint", "thesis", "report", "document
 
 [cite]
 # A work is cited by this prefix and its card's key, `lib:jen1990`.  `library cited` and
-# `library related` compute the citing sites from these files and directories (*.md under a
-# directory) and store nothing.
+# `library related` compute the citing sites from these files and directories (*.md and *.tex
+# under a directory) and store nothing.
 prefix = "lib:"
 scan = ["records", "WORKLOG.md"]
 
 [entries]
 # The documents whose `## References` entries are tied to cards; each entry must agree with exactly
-# one card.  Empty where the documents cite by key.
+# one card.  Empty where the documents cite by key.  A LaTeX document (`.tex`) has for entries the
+# `.bib` entries it cites.
 documents = []
 heading = "References"
 
@@ -182,7 +184,7 @@ The hooks' entry is `library check --staged`, because the runner sets aside the 
 - a line under the heading written like an entry and not read as one, which no citation can reach.
 
 Under `--json` each is a problem of code `CITE`; the last line counts the documents, the citations and the entries read.
-It ties no entry to a card, which is `library check`'s L12.
+It ties no entry to a card, which is `library check`'s L12, and it does not read a LaTeX document, whose citations `library check` holds to the `.bib`.
 
 ## What goes online
 
@@ -220,5 +222,5 @@ It is Claude Code's alone: another agent that installs the plugin runs no hook, 
 - **candidate** — a work a watch surfaced and nobody has registered, kept in the candidates file until it is registered or set aside.
 - **seeded** — a card loaded from an older list of works rather than registered for a citation, marked so.
 - **internal document** — a document of the project itself with a card of an internal kind naming its tracked file; cited by key, never from a document's reference entries.
-- **reference entry** — a line of a document's `## References` section, tied to exactly one card by title, first author and year.
+- **reference entry** — a line of a document's `## References` section, or a `.bib` entry a LaTeX document cites, tied to exactly one card by title, first author and year.
 - **author-year citation** — `Jen (1990)` or `(Jen, 1990)` in a document's text, answered by the entry of its references with that first author and date; `library citecheck` holds the two to each other.

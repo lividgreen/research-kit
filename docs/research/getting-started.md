@@ -97,7 +97,8 @@ The library needs no binding: where `library.toml` stands at the root, `flow che
 Where no resolver, register or library is found, formal, probe and peer-reviewed evidence is reported unchecked and the check's coverage line says so.
 
 `library init --documents "papers/*.md"` binds the documents whose reference entries the library ties to cards: each entry is one line under a `## References` heading opening with the authors and the year in parentheses, as `Jen, E. (1990). *Title*. Venue.`, and an entry with no card, or with two, fails the check.
-A project whose documents keep a BibTeX or numbered bibliography binds no documents and cites by key alone.
+A LaTeX document (`--documents "papers/*.tex"`) has for entries the `.bib` entries it cites ([what is read of LaTeX](flow.md#a-document-in-latex)).
+A project whose Markdown documents keep a numbered or a BibTeX bibliography binds no documents and cites by key alone.
 `--kept` turns on the tracked kept directory (`library/kept`) for copies nothing can fetch again; a copy there is redistributed with the repository, so it holds only what the project may redistribute, and `library keep` writes there only with `--redistributable`.
 
 ### What a record looks like
