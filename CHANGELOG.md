@@ -23,6 +23,14 @@ The `formal` plugin:
 - Where the workspace is the project's root, `formal init` binds `PROVER.md` as the prover's standing instructions in place of the root's `AGENTS.md` or `CLAUDE.md`, and keeps `formal.toml` out of what ships.
 - `formal handoffcheck` in such a workspace takes a path into `papers/` or `docs/` as it is, where it asked for a `../` that leads out of the project.
 - A new setup writes `umbrellas = false`, so a main file that imports some modules through others passes `formal check`; a module no root reaches still fails it, and an existing `formal.toml` is read as before.
+- The manifest generator writes a ninth row kind, `proof`: the project's declarations a proof names and the statement does not; the copy in a workspace is to be replaced and the manifests regenerated, and an older `formal check` refuses a manifest with the new rows.
+- `formal closure` prints what named declarations or modules rest on by statement, value and proof, and how much lies outside; `formal unused` lists the declarations no other names, which is where to look and not what to delete.
+- `formal decl` and the dashboard's page of a declaration show what its proof uses and which proofs use it.
+- `formal decl` keeps apart two `private` declarations of one name in two modules, where it listed the other module's users and uses as its own, and `formal decl Path.lean#name` answers that module's.
+- The counting rule no longer counts helpers Lean made that no source writes, such as a `match`'s `congr_eq` lemmas, `ctorElim`, `brecOn.go` or the `default` of a derived `Inhabited`, so counts fall where they were counted.
+- The manifest generator no longer gives a declaration a `uses` row for another it only shares a `match` or an extracted proof with, which put definitions a statement never names into a read-back packet.
+- The manifest generator follows a helper that Lean made under a `private` name, as it does in a `module` file, to its declaration, so the references it held are no longer lost.
+- A `formal readback` packet printed a file's scope lines once, those above its first declaration, so a `variable` line further down was nowhere in the packet; a later declaration of the file now has the lines not yet shown.
 
 ## v0.17.4 — 2026-12-23
 

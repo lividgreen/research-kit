@@ -17,6 +17,9 @@ must not carry, and the words a handoff must not carry.
     formal modules [MODULE] [--grep WORDS] [--json]
                                            each module of the manifests with its package and declaration counts; MODULE: its declarations
     formal decl NAME [--json]              a declaration: kind, axiom, named conditions, instance classes, what it uses and what uses it
+    formal closure TARGET... [--from FILE] [--list] [--outside] [--json]
+                                           what the targets rest on by statement, value and proof, module by module, and how much lies outside
+    formal unused [--list] [--json]        the declarations no other names, counted a module; where to look, not what to delete
     formal pages                           the page manifest the research dashboard mounts the component by (JSON)
     formal rows [--json]                   every row of the manifests with its kind and fields; the one read of them outside the plugin
     formal resolve [--public] [--json] TARGET...
@@ -49,6 +52,8 @@ package and any prover's declaration list may follow:
                                            (a definition's value too); what `readback` follows
     axiom <module> <name>                  a counted declaration that is an axiom in the compiled
                                            environment, beside its own row; what `handback` marks
+    proof <module> <decl> <const>          a project declaration the decl's proof names, and no `uses` row of
+                                           it does; what `closure` and `unused` walk beside `uses`
 
 Exit codes: 0 clean; 1 problems found (each printed with its place); 2 could not run — a
 distinct code, so an exit-code reader never mistakes "did not run" for "clean".
@@ -67,7 +72,7 @@ import tomllib
 import traceback
 import urllib.error
 import urllib.request
-from collections import OrderedDict, defaultdict, namedtuple
+from collections import Counter, OrderedDict, defaultdict, namedtuple
 from pathlib import Path
 
 
@@ -268,7 +273,7 @@ def find_root(start=None):
 
 # --- the manifest grammar -----------------------------------------------------------------
 
-KINDS = ("module", "private", "field", "hypothesis", "instance", "uses", "axiom", "decl")
+KINDS = ("module", "private", "field", "hypothesis", "instance", "uses", "axiom", "proof", "decl")
 Row = namedtuple("Row", "kind module name extra lineno raw")
 # a field of a row: a run of non-space characters, a «…» part kept whole with any spaces inside it
 FIELD = re.compile(r"(?:«[^»]*»|[^\s«])+")
@@ -301,6 +306,8 @@ def rows_from_text(text, name="manifest"):
             yield Row("uses", p[1], p[2], p[3], lineno, raw)
         elif p[0] == "axiom" and len(p) == 3:
             yield Row("axiom", p[1], p[2], None, lineno, raw)
+        elif p[0] == "proof" and len(p) == 4:
+            yield Row("proof", p[1], p[2], p[3], lineno, raw)
         elif len(p) == 2 and p[0] not in KINDS:
             yield Row("decl", p[0], p[1], None, lineno, raw)
         else:
@@ -399,7 +406,8 @@ def private_only(tok, pool, private):
 RESOLVER_PROTOCOL = 1
 # the fields a row carries beside its kind, file, line and module, under the names the grammar in `--help` gives them
 ROW_FIELDS = {"module": ("count",), "decl": ("name",), "private": ("name",), "field": ("name",),
-              "hypothesis": ("theorem", "condition"), "instance": ("theorem", "class"), "uses": ("decl", "const"), "axiom": ("name",)}
+              "hypothesis": ("theorem", "condition"), "instance": ("theorem", "class"), "uses": ("decl", "const"), "axiom": ("name",),
+              "proof": ("decl", "const")}
 ROWS_SCHEMA = 1
 RESOLVE_SCHEMA = 1
 NAME_RX = r"(?:«[^»]*»|[^\s«»#/])+"
@@ -455,7 +463,7 @@ def name_index(all_rows):
     """The names a target can denote, as (the modules a `module` row names, the declarations each dotted suffix of a
     name reaches, the names that are public, the names that are private, the names of each module), the reaches and
     the two kinds in each module and overall (under the key None).  A `decl` or `field` row is public, a `private`
-    row private; a `hypothesis`, `instance`, `uses` or `axiom` row is no declaration."""
+    row private; a `hypothesis`, `instance`, `uses`, `axiom` or `proof` row is no declaration."""
     modules, reach, public, private = set(), defaultdict(lambda: defaultdict(set)), defaultdict(set), defaultdict(set)
     by_module = defaultdict(set)
     for r in all_rows:
@@ -624,7 +632,9 @@ def pages_manifest():
              "fields": "records.0", "hide": ["name"],
              "sections": [{"field": "candidates", "title": "Readings", "as": "refs"},
                           {"field": "uses", "title": "Uses", "as": "refs"},
-                          {"field": "used_by", "title": "Used by", "as": "refs"}]},
+                          {"field": "used_by", "title": "Used by", "as": "refs"},
+                          {"field": "proof_uses", "title": "Proof uses", "as": "refs"},
+                          {"field": "proof_used_by", "title": "Used in proofs by", "as": "refs"}]},
         ],
     }
 
@@ -674,7 +684,8 @@ def declaration_item(decl):
 
 def decl_answer(cfg, name):
     """What `formal decl NAME` answers: the declaration `name` is (the one or more declarations of that full name, else every
-    declaration the name could mean as `formal resolve` reads it), as `records` with `uses` and `used_by` from the `uses` rows.
+    declaration the name could mean as `formal resolve` reads it), as `records` with `uses` and `used_by` from the `uses` rows and
+    `proof_uses` and `proof_used_by` from the `proof` rows, `proofs_read` false where a manifest has none of the latter.
     A name more than one declaration carries answers as `formal resolve --json` does, its `target` and the `readings` (every
     declaration the name could mean, sorted), and `candidates`, a `refs` item for each the page links; a name none carries
     answers `ok` false."""
@@ -684,6 +695,9 @@ def decl_answer(cfg, name):
     if not hits:
         want = set(target_readings(name_index(rs), name))
         hits = [d for d in decls if d["name"] in want]
+    if at := TARGET_DECL.match(name):  # `Path.lean#name` keeps to that module: the way to one of two `private` twins
+        module = at.group(1)[:-len(".lean")].replace("/", ".")
+        hits = [d for d in hits if d["module"] == module] or hits
     if not hits:
         return {"ok": False, "problems": [{"msg": f"declaration `{name}` not found: it is not in the manifest"}]}
     first = {}
@@ -693,21 +707,28 @@ def decl_answer(cfg, name):
         readings = target_readings(name_index(rs), name)
         names = set(readings) | {d["name"] for d in hits}
         return {"ok": True, "ambiguous": True, "target": name, "readings": sorted(names), "records": [{"name": name}],
-                "candidates": [declaration_item(d) for d in decls if d["name"] in names], "uses": [], "used_by": []}
+                "candidates": [declaration_item(d) for d in decls if d["name"] in names], "uses": [], "used_by": [], "proof_uses": [], "proof_used_by": []}
     d = hits[0]
-    uses, used_by = [], []
+    uses, used_by, proof_uses, proof_used_by = [], [], [], []
+    names, me = Names(rs), (d["module"], d["name"])
+    records = {}
+    for x in decls:
+        records.setdefault((x["module"], x["name"]), x)
     for r in rs:
-        if r.kind != "uses":
+        if r.kind not in ("uses", "proof"):
             continue
-        if (r.module, r.name) == (d["module"], d["name"]) and r.extra in first:
-            uses.append(declaration_item(first[r.extra]))
-        elif (r.module, r.name) == (d["module"], d["name"]):
-            uses.append({"id": r.extra, "title": "not a declaration of the manifests", "type": "declaration"})
-        if r.extra == d["name"] and r.name in first:
-            who = next((x for x in decls if (x["module"], x["name"]) == (r.module, r.name)), first[r.name])
-            used_by.append(declaration_item(who))
+        to, by = (uses, used_by) if r.kind == "uses" else (proof_uses, proof_used_by)
+        src = names.meant(r.module, r.name)
+        if me in src or (r.module, r.name) == me:
+            hit = [records[n] for n in names.meant(r.module, r.extra)] or ([first[r.extra]] if r.extra in first else [])
+            to += [declaration_item(x) for x in hit] or [{"id": r.extra, "title": "not a declaration of the manifests", "type": "declaration"}]
+        if r.extra == d["name"] and me in (names.meant(r.module, r.extra) or [me]):
+            by += [declaration_item(records[n]) for n in src]
+    if not (read := not proofless(cfg)):  # some manifest has rows and another none: half an answer is not shown as one
+        proof_uses, proof_used_by = [], []
     dedupe = lambda items: list({i["id"]: i for i in items}.values())
-    return {"ok": True, "ambiguous": False, "records": [d], "uses": dedupe(uses), "used_by": dedupe(used_by)}
+    return {"ok": True, "ambiguous": False, "records": [d], "uses": dedupe(uses), "used_by": dedupe(used_by),
+            "proof_uses": dedupe(proof_uses), "proof_used_by": dedupe(proof_used_by), "proofs_read": read}
 
 
 def pages_failure(as_json, msg, code):
@@ -772,8 +793,194 @@ def do_decl(cfg, name, as_json):
     d = ans["records"][0]
     print(f"{d['name']}\n  module {d['module']}\n  file {d['file']}\n  kind {d['kind']}\n  axiom {'yes' if d['axiom'] else 'no'}")
     print(f"  named conditions: {', '.join(d['conditions']) or 'none'}\n  instance classes: {', '.join(d['instances']) or 'none'}")
-    for key, label in (("uses", "uses"), ("used_by", "used by")):
+    for key, label in (("uses", "uses"), ("used_by", "used by"), ("proof_uses", "proof uses"), ("proof_used_by", "used in proofs by")):
+        if key.startswith("proof") and not ans["proofs_read"]:
+            print("  proof uses: not read, the manifest predates the proof rows")
+            break
         print(f"  {label}: {', '.join(i['title'] if i['id'].startswith('formal:') else i['id'] for i in ans[key]) or 'none'}")
+    return 0
+
+
+# --- the graph of statements, values and proofs ------------------------------------------------
+
+
+def proofless(cfg):
+    """The bound manifests a generator older than the proof rows wrote, from the root."""
+    return [row_file(cfg, m) for m in cfg.manifests if m.is_file() and PROOF_ROWS.search(manifest_text(cfg, m)) is None]
+
+
+class Names:
+    """The counted declarations as (module, name), and which of them a row's name means: Lean holds one public constant to a
+    name, and a `private` one is its own module's, so two modules may each carry one of the same name."""
+
+    def __init__(self, rs):
+        self.nodes, self.public, self.every = {}, defaultdict(list), defaultdict(list)
+        for r in rs:
+            if r.kind in ("decl", "private") and (node := (r.module, r.name)) not in self.nodes:
+                self.nodes[node] = None
+                self.every[r.name].append(node)
+                if r.kind == "decl":
+                    self.public[r.name].append(node)
+
+    def meant(self, module, name):
+        """The declarations `name` means in a row of `module`: the module's own, else the public one, else every one."""
+        if (module, name) in self.nodes:
+            return [(module, name)]
+        return self.public.get(name) or self.every.get(name, [])
+
+
+ROWS_SAID = re.compile(r"^# (uses|proof) rows: (\d+)\s*$", re.M)
+
+
+def graph_rows(cfg):
+    """The rows of the manifests, their `Names`, and the edges {declaration: the ones its statement, its value or its proof
+    refers to}.  Raises `ManifestError` where a manifest has no proof rows, or fewer or more rows than its header says."""
+    if old := proofless(cfg):
+        raise ManifestError(f"{', '.join(old)} {'has' if len(old) == 1 else 'have'} no `proof` section — the generator that wrote it predates it: copy the "
+                            "land skill's `scripts/DeclManifest.lean` over the workspace's and run the bound generate command")
+    rs = []
+    for m in cfg.manifests:
+        text = manifest_text(cfg, m)
+        mine = list(rows_from_text(text, m.name))
+        have = Counter(r.kind for r in mine)
+        for kind, said in ROWS_SAID.findall(text):
+            if have[kind] != int(said):
+                raise ManifestError(f"{row_file(cfg, m)} says `# {kind} rows: {said}` and has {have[kind]} — cut short or edited by hand: run the bound generate command")
+        rs += mine
+    names, edges = Names(rs), defaultdict(set)
+    for r in rs:
+        if r.kind in ("uses", "proof"):
+            for node in names.meant(r.module, r.name):
+                edges[node].update(names.meant(r.module, r.extra))
+    return rs, names, edges
+
+
+def by_module(nodes):
+    out = {}
+    for m, n in sorted(nodes):
+        out.setdefault(m, []).append(n)
+    return out
+
+
+def closure_start(cfg, index, names, target):
+    """The declarations a target of `formal closure` starts from, as (declarations, a note or None, why it does not resolve or
+    None).  A module is `Path.lean` or its name; a name that a declaration carries in full is that declaration, before a module
+    of the same name; a shorter one is every declaration it can mean, in the named module under `Path.lean#name`; a field is
+    its structure."""
+    modules, reach, pub, priv, per_module = index
+    of_module = lambda m: [node for node in names.nodes if node[0] == m]
+    path, decl = TARGET_MODULE.match(target), TARGET_DECL.match(target)
+    scope = None
+    if decl or path:
+        module = (decl.group(1)[:-len(".lean")] if decl else path.group(1)).replace("/", ".")
+        if why := resolve_target(cfg, index, target):
+            return [], None, why
+        if path:
+            return of_module(module), None, None
+        name, scope = decl.group(2), module if module in modules else None
+    else:
+        name = target
+        if name not in reach[None].get(name, ()):  # no declaration carries it in full
+            if name in modules:
+                return of_module(name), None, None
+            if why := resolve_target(cfg, index, target):
+                return [], None, why
+    found = reach[scope].get(name, set()) | module_qualified(name, per_module if scope is None else {scope: per_module[scope]})
+    found = [name] if name in found else sorted(found)
+    start, note = [], None
+    for n in found:
+        here = [node for node in names.every.get(n, []) if scope in (None, node[0])]
+        if not here:  # a structure's field, which the rows count with its structure
+            struct = ".".join(name_parts(n)[:-1])
+            here = [node for node in names.every.get(struct, []) if scope in (None, node[0])]
+            if here:
+                note = f"{n} is a field: read as its structure {struct}"
+        start += here
+    start = list(dict.fromkeys(start))
+    if len(start) > 1:
+        note = f"{target} is read as {len(start)} declarations: " + ", ".join(f"{n} ({m})" for m, n in start)
+    return start, note, None if start else f"`{name}` is no counted declaration of the manifests"
+
+
+def do_closure(cfg, targets, source, listed, outside, as_json):
+    """`formal closure TARGET…`: everything the targets rest on, by statement, value and proof, and how much of the library lies
+    outside it.  Exit 0; 1 for a target that does not resolve; 2 where it could not run: no target, a `--from` file that cannot
+    be read, a manifest missing or with no proof rows."""
+    targets = list(targets)
+    if source:
+        try:
+            targets += [t.strip() for t in Path(source).read_text(encoding="utf-8").splitlines() if t.strip()]
+        except (OSError, UnicodeDecodeError) as e:
+            return pages_failure(as_json, f"COULD NOT CHECK: --from {source}: {e}", 2)
+    if not targets:
+        return pages_failure(as_json, "COULD NOT CHECK: closure takes a target or more, or --from FILE", 2)
+    try:
+        if gone := missing_manifest(cfg):
+            raise ManifestError(gone)
+        rs, names, edges = graph_rows(cfg)
+    except ManifestError as e:
+        return pages_failure(as_json, f"COULD NOT CHECK: {e}", 2)
+    index, start, notes, failed = name_index(rs), [], [], []
+    for t in targets:
+        found, note, why = closure_start(cfg, index, names, t)
+        start += found
+        notes += [note] if note else []
+        failed += [f"{t}: {why}"] if why else []
+    if failed:
+        if as_json:
+            print(json.dumps({"ok": False, "problems": [{"msg": f} for f in failed]}, ensure_ascii=False))
+        else:
+            print("\n".join(f"formal closure: {f}" for f in failed))
+        return 1
+    seen, todo = set(), list(start)
+    while todo:
+        node = todo.pop()
+        if node not in seen:
+            seen.add(node)
+            todo += edges.get(node, ())
+    inside, out = by_module(seen), by_module(n for n in names.nodes if n not in seen)
+    total, size = len(names.nodes), Counter(m for m, _ in names.nodes)
+    if as_json:
+        print(json.dumps({"ok": True, "targets": targets, "notes": notes, "declarations": len(seen), "of": total, "inside": inside, "outside": out},
+                         ensure_ascii=False, indent=1))
+        return 0
+    for note in notes:
+        print(note)
+    print(f"closure of {len(targets)} target(s): {len(seen)} declaration(s) in {len(inside)} module(s), by statement, value and proof")
+    for m, found in inside.items():
+        print(f"  {m} — {len(found)} of its {size[m]}")
+        for n in found if listed else ():
+            print(f"    {n}")
+    print(f"outside it: {total - len(seen)} declaration(s) of {total}")
+    for m, found in out.items() if outside else ():
+        for n in found:
+            print(f"  {m} {n}")
+    return 0
+
+
+def do_unused(cfg, listed, as_json):
+    """`formal unused`: the declarations no other declaration's statement, value or proof names.  Exit 0; 2 as `formal closure`."""
+    try:
+        if gone := missing_manifest(cfg):
+            raise ManifestError(gone)
+        rs, names, edges = graph_rows(cfg)
+    except ManifestError as e:
+        return pages_failure(as_json, f"COULD NOT CHECK: {e}", 2)
+    named = {x for node, xs in edges.items() for x in xs if x != node}
+    free = by_module(n for n in names.nodes if n not in named)
+    count, total = sum(map(len, free.values())), len(names.nodes)
+    if as_json:
+        print(json.dumps({"ok": True, "declarations": total, "count": count, "unused": free}, ensure_ascii=False, indent=1))
+        return 0
+    size = Counter(m for m, _ in names.nodes)
+    for m, found in free.items():
+        print(f"{m} — {len(found)} of its {size[m]}")
+        for n in found if listed else ():
+            print(f"  {n}")
+    print(f"{count} declaration(s) are named by no other, of {total}" + ("" if listed or not count else "; `--list` names them"))
+    print("A declaration reads as unused here where it is named only by a document, by a finding's evidence, by a tactic or an attribute at elaboration, "
+          "or from outside the roots, and where a proof closed by unfolding left no name of it.")
+    print("This is where to look, not what to delete.")
     return 0
 
 
@@ -1287,7 +1494,8 @@ MODIFIER_ABOVE = re.compile(r"^(?:@\[.*\]\s*$|(?:omit|include|set_option|open)\b
 OPEN_BRACKETS, CLOSE_BRACKETS = "([{⟨⦃", ")]}⟩⦄"
 # a manifest the generator wrote with its `uses` section: a row of it, or the header line that says it was written
 USES_ROWS = re.compile(r"^(?:uses\s|#\s*uses rows:)", re.M)
-# likewise a manifest the generator wrote with its `axiom` section: a row of it, or the header line that says it was written
+# likewise a manifest the generator wrote with its `proof` section, and one with its `axiom` section
+PROOF_ROWS = re.compile(r"^(?:proof\s|#\s*proof rows:)", re.M)
 AXIOM_ROWS = re.compile(r"^(?:axiom\s|#\s*axiom rows:)", re.M)
 NAMESPACE_LINE = re.compile(r"^namespace\s+(\S+)")
 SECTION_LINE = re.compile(r"^(?:@\[[^\]]*\]\s*)?(?:(?:public|private|noncomputable)\s+)*section\b")
@@ -1663,8 +1871,10 @@ manifests' `uses` rows list, for each declaration, the project declarations its 
 refers to (a definition's value too), with a structure projection `x.f`, an inherited field, dot
 notation, an instance and a notation all resolved by Lean to the declaration they stand for, and an
 upstream name never listed. What is SHOWN is source text: scope lines are shown in FILE ORDER (every `variable`,
-`open`, notation and `namespace`/`section`/`end` line preceding the declaration), once per
-file, so the reader decides which `variable`s are in scope from the nesting. Docstrings and
+`open`, notation and `namespace`/`section`/`end` line preceding the declaration), each line of
+a file once: a later block prints only the ones after those already shown, up to its own
+declaration. The reader decides which `variable`s are in scope from the nesting and the line
+numbers, a line after a declaration's own being out of its scope. Docstrings and
 comments are stripped on purpose. Theorem proofs are cut at `:=`, and a theorem's proof refers to
 nothing here: only its statement does. Definitions are included to depth {depth}; names cut by that
 bound and theorems named by a statement are listed, not shown, and so is a declaration used that has
@@ -1681,14 +1891,16 @@ def render(sections, missing, cut, theorems_named, unshown, depth):
     out = [HEADER.format(depth=depth)]
     roots = [n for n, s in sections.items() if s["depth"] == 0]
     deps = [n for n, s in sections.items() if s["depth"] > 0]
-    scoped = set()
+    scoped = {}  # file -> the last scope line shown from it
 
     def emit_scope(s):
-        if not s["scope"] or s["file"] in scoped:
+        last = scoped.get(s["file"])
+        lines = [(ln, txt) for ln, txt in s["scope"] if last is None or ln > last]
+        if not lines:
             return
-        scoped.add(s["file"])
-        out.append(f"Scope lines preceding it in `{s['file']}`, in file order:\n\n```lean")
-        for ln, txt in s["scope"]:
+        scoped[s["file"]] = lines[-1][0]
+        out.append(f"Scope lines preceding it in `{s['file']}`, " + ("in file order" if last is None else f"after line {last}, where the ones shown above stop") + ":\n\n```lean")
+        for ln, txt in lines:
             out.append(f"-- line {ln}\n{txt}")
         out.append("```\n")
 
@@ -3443,7 +3655,7 @@ def _main(argv=None):
     ap.add_argument("--root", help="the project root (default: found above the cwd by formal.toml)")
     ap.add_argument("--selftest", action="store_true")
     # the dashboard puts `--json` before the subcommand, as the research plugin's commands take it
-    ap.add_argument("--json", action="store_true", dest="json_first", help="the answer of `pages`, `modules`, `decl` and `check` as one JSON document, as the dashboard asks")
+    ap.add_argument("--json", action="store_true", dest="json_first", help="the answer of `pages`, `modules`, `decl`, `check`, `closure` and `unused` as one JSON document, as the dashboard asks")
     sp = ap.add_subparsers(dest="cmd")
     # `--root` stands after the subcommand as well as before it, as `flow` and `library` take it
     rooted = argparse.ArgumentParser(add_help=False)
@@ -3464,6 +3676,12 @@ def _main(argv=None):
     p = sub("decl", help="a declaration: module, file, kind, axiom, named conditions, instance classes, what it uses and what uses it")
     p.add_argument("name", help="a declaration's name; one that several declarations carry lists each")
     p.add_argument("--json", action="store_true", help="one JSON document: ok, the records, and the refs sections `uses` and `used_by`")
+    p = sub("closure", help="everything the targets rest on, by statement, value and proof, and how much lies outside it")
+    p.add_argument("targets", nargs="*", metavar="TARGET", help="a declaration's name, a module, or Path.lean#name, as `formal resolve` reads one")
+    p.add_argument("--from", dest="from_file", metavar="FILE", help="more targets, one a line"); p.add_argument("--list", action="store_true", help="name each declaration inside")
+    p.add_argument("--outside", action="store_true", help="name each declaration outside"); p.add_argument("--json", action="store_true")
+    p = sub("unused", help="the declarations no other declaration names in its statement, its value or its proof"); p.add_argument("--list", action="store_true", help="name each")
+    p.add_argument("--json", action="store_true")
     p = sub("rows", help="every row of the manifests with its kind and fields; the one read of them outside the plugin")
     p.add_argument("--json", action="store_true", help="one JSON document: the schema number and every row in the manifests' order")
     p = sub("resolve", help="each target is a declaration or a module of the manifests; exit 1 where one is not")
@@ -3531,7 +3749,7 @@ def _main(argv=None):
         try:
             cfg = Config(root)
         except (Refused, tomllib.TOMLDecodeError, UnicodeDecodeError) as e:  # no bindings to run on: could not run, not a problem found
-            if a.cmd in ("check", "modules", "decl"):
+            if a.cmd in ("check", "modules", "decl", "closure", "unused"):
                 return pages_failure(as_json, f"COULD NOT CHECK: {e}", 2)
             print(f"COULD NOT CHECK: {e}")
             return 2
@@ -3543,6 +3761,10 @@ def _main(argv=None):
             return do_decl(cfg, a.name, as_json)
         if a.cmd == "rows":
             return do_rows(cfg, a.json)
+        if a.cmd == "closure":
+            return do_closure(cfg, a.targets, a.from_file, a.list, a.outside, as_json)
+        if a.cmd == "unused":
+            return do_unused(cfg, a.list, as_json)
         if a.cmd == "handback":
             return do_handback(cfg, a.base, a.handoff)
         if a.cmd == "readback":
