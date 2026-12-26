@@ -40,6 +40,7 @@ Where the `flow` skill is not loaded, load it before the steps: no record is min
    The reader is given the findings the session minted, and the standing ones whose title or summary the session changed or whose evidence gained or swapped an item; a change that only retires an item or sets an exception owes no read.
    The session lists them from the finding rows of `flow report freeze` (`--all` where it groups them), the new ones and those whose change reads title, summary, or evidence added or replaced, a row that reads only a retire owing none, and from `flow find --crosscheck owed`, which says which of them lack a read.
    The findings `flow find --crosscheck owed` lists from before the session are a backlog, read when the person asks and not at a freeze.
+   A finding a landing had read and that has not changed since is not read again: a change of its title, summary or evidence clears the read, and `flow find --crosscheck none` lists the findings with none.
    Where there are such findings, one fresh subagent reads all of them at once, never a fork of the session.
    It is dispatched with what `flow role second-reader` prints of a model and an effort, passed in the dispatch tool's own parameters, and with neither where the role is not bound.
    It is given each finding's id, title, summary and evidence items and nothing of the producer's reasoning, with these rules:

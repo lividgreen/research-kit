@@ -35,7 +35,7 @@ A research thread, from a remark at a talk to a result, looks like this:
 
 With the `formal` plugin and a Lean 4 library, the proof step changes hands without you saying anything new.
 For a Lean target, the agent holds the task in its hand while the prover works (a parallel draw is yours to rule), composes the handoff statement-first from your document's text with the declarations quoted, passes it through the check, commits the records and dispatches it to the prover subagent as the last act of its turn.
-When the report comes back, the agent lands it: the manifest diff and a cold read-back of every landed statement are read from the built tree, the document's rows are written from the landed proof, the task is made, the finding minted from the landed proof with the declaration itself as its evidence, and the question it settles closes.
+When the report comes back, the agent lands it: the manifest diff and a cold read-back of every landed statement are read from the built tree, the finding is minted from that read-back with the declaration itself as its evidence and checked by a fresh reader, the document's rows are written from the landed proof, the task is made, and the question the finding settles closes.
 Say **"Give me a prompt for the prover"** and the handoff is printed for a session of your own instead; paste the report back and the landing runs the same way.
 
 Underneath, each skill is also a slash command in Claude Code (`/research:whatsnext`, `/research:freeze`, `/research:flow`, `/research:library`, `/formal:land` and so on), and every step is one command line of a skill's script (`flow`, `library`, `dashboard`, `formal` and the setup's probe), which the agent runs for you.

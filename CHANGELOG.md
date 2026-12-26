@@ -4,6 +4,12 @@ Each release is a tag; the version is read from the tag and the version fields `
 
 ## Unreleased
 
+**Upgrading**: move the plugins and the hooks' `rev` as [Install](docs/install.md#following-the-releases) says and restart, which loads the new hook; no record changes.
+A project that wants the record of runs adds `runs = "records/runs"` under `[paths]` in `flow.toml`, with its own records directory in the place of `records`; `flow doctor` notes the key until it is there, or stands commented to decline it.
+From then on a finding's mint writes its line, and the freeze's check asks for a line for each subagent of the session.
+A project that wants its dispatches at a chosen model and effort binds [`[roles]` and `[tiers]`](docs/research/flow.md#roles-and-tiers); unbound, every dispatch is as it was.
+The landing now mints its findings and has them read before a row is written: read again a project's instructions that restate its order.
+
 The `research` plugin:
 
 - A record of runs, where `[paths] runs` binds it (`flow init` writes it set; a project set up earlier adds the line, which `flow doctor` notes): one line a run of a model, with its role, its model and effort, what the dispatch named and what came of it, in one `.jsonl` file a month.
@@ -14,10 +20,14 @@ The `research` plugin:
 - `flow role` prints the model and the effort a dispatch passes for a role, and writes nothing.
 - A project's own role under `[roles]` is one `flow run add` takes, with the outcomes it lists.
 - The `freeze` skill dispatches the second reader with what `flow role second-reader` prints, and records its run where the project keeps the record of runs.
+- The `freeze` skill does not read again a finding a landing had read and that has not changed since.
 
 The `formal` plugin:
 
 - The `handoff` and `land` skills pass what `flow role` prints of a model and an effort at each dispatch where the flow is set up, and the landing records its runs where the project keeps the record of runs.
+- The landing mints its findings before it writes a row: their titles and summaries are drafted from the cold reader's sentences, a fresh reader holds them to the declarations, and only then does a row, an answer or another finding rest on them.
+- A question is answered by `flow answer Q --by F` once the finding's read is recorded, and a document's row is added to the finding afterwards, where the project accepts `stated`.
+- Every point the handback and the read-back raise has its line in the landing's log entry before the commit.
 
 The repository:
 
