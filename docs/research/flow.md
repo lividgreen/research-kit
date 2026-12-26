@@ -291,7 +291,7 @@ The record is one file a month, `YYYY-MM.jsonl`, the month of each line's date, 
 | --- | --- |
 | `date` | the day the line was written |
 | `session`, `agent` | the session's id as the harness gives it, or `null`; the subagent's, or `null` for the session itself |
-| `role` | `writer`, `prover`, `cold-reader`, `second-reader` or `other` |
+| `role` | `writer`, `prover`, `cold-reader`, `second-reader`, `other` or a role of the project's own |
 | `harness`, `harness_version` | `claude-code` and its version, the word `--harness` gave, or `null` |
 | `model`, `effort` | what the run ran at, as stated, or `null` |
 | `source` | `harness` where the hook's statement gave them, `session` where `--model` or `--effort` did, `none` |
@@ -299,7 +299,7 @@ The record is one file a month, `YYYY-MM.jsonl`, the month of each line's date, 
 | `dispatcher` | who dispatched the run and what it ran at then; `null` as `named` is |
 | `tokens`, `duration_ms` | the run's, where the harness gave them |
 | `for`, `produced` | the ids of the records the run worked on or read, and of those it produced |
-| `outcome` | one word of the role's: `landed`, `walled`, `refuted`, `withdrawn` for a prover, `matched`, `mismatch` for a cold reader, any lowercase word for `other`, none for a writer |
+| `outcome` | one word of the role's: `landed`, `walled`, `refuted`, `withdrawn` for a prover, `matched`, `mismatch` for a cold reader, any lowercase word for `other`, none for a writer, or what [`[roles]`](#roles-and-tiers) lists |
 | `verdicts` | a second reader's, a finding each: `supported`, `overstated`, `not-supported` or `could-not-check`, and whether the finding was changed |
 
 A later line with the same session and agent, the agent not `null`, replaces the earlier one in every reading, which is how an outcome known later is written.
@@ -321,6 +321,26 @@ The writer is taken from the newest statement of a running context in the spool,
 - `flow run line` prints the one line a log entry carries: the session's models and efforts in order, the harness, the subagent runs recorded and pending, and the plugin's version.
 
 `--session ID` names a session other than the one the command runs in, `CLAUDE_CODE_SESSION_ID`, for `pending`, `add` and `line`.
+
+#### Roles and tiers
+
+`flow.toml` can bind what a dispatch of a subagent passes, so the model and the effort are chosen once and are not the harness's default of the month.
+`[roles.NAME]` gives a role a `tier` and an `effort`; `[tiers.HARNESS]` gives each tier the model's name that harness's dispatch takes, and is the only place a model is named.
+The effort is passed as written, and a role left unbound is dispatched as the harness has it.
+Both tables are optional, written commented by `flow init`, and `flow doctor` notes neither.
+
+A role bound beside the kit's five is a role of the project's own, which `flow run add` takes: `outcomes` lists the words its lines may carry, `[]` for none, and where the key is absent any one lowercase word is taken, as for `other`.
+`outcomes` on a kit's role replaces the kit's list; a second reader carries verdicts, so it takes none.
+A role's, a tier's and a harness's name is one lowercase word (letters, digits, hyphens); a table of another shape, an unknown key, and a tier no `[tiers]` table binds are refused when `flow.toml` is read.
+
+`flow role [NAME] [--harness H]` prints what the dispatch passes, a line a role where no NAME is given, and writes nothing:
+
+- bound, the tier mapped: `prover: model sonnet, effort medium (tier default, claude-code)`;
+- no model for the harness: `prover: no model (tier default has none under [tiers.claude-code]), effort medium`;
+- not bound: `prover: not bound under [roles]: the dispatch names no model and no effort`.
+
+The harness is `--harness`, else `claude-code` where `CLAUDECODE` is `1`, else none, and the line then gives the tier in the model's place.
+It exits 0, and 1 for a name that is neither the kit's nor bound; `--json` gives `role`, `bound`, `tier`, `model`, `effort`, `harness` and `outcomes`, under `roles` where no NAME is given.
 
 ### `flow forms`
 
@@ -593,6 +613,17 @@ values = ["low", "medium", "high"]   # the levels of an idea's, a question's and
 [read]
 budget = 14000      # the characters a read prints before it cuts: `flow state`, `flow show`, `flow about`; `flow balance` lists a card whose statement is over it
 
+# Roles: each names a tier and an effort, and `[tiers]` is the only place a model is named;
+# a role left unbound is dispatched as the harness has it.
+# [roles.prover]
+# tier = "default"      # a word of [tiers.HARNESS]
+# effort = "medium"     # the word the harness's dispatch takes, passed as written
+# outcomes = ["landed", "walled", "refuted", "withdrawn"]   # a role of the project's own lists its outcomes here; the kit's roles have theirs
+# [tiers.claude-code]
+# strong = "opus"       # tier = the model's name as that harness's dispatch takes it
+# default = "sonnet"
+# light = "haiku"
+
 [question]
 sizes = ["small", "medium", "large"]
 
@@ -833,7 +864,8 @@ The `whatsnext` and `freeze` skills still open by loading `flow` where it is not
 - **reopen** — a closed question back to open, its answer and its closing cleared, a dated note keeping what it was; refused on a question tagged `do-not-reopen`.
 - **remove** — an open idea, an open question, an open task never started or a standing finding dropped with a dated reason in `closed`; its card is kept, opened by its id, and in no list or count of the index.
 - **run** — one run of a model: a session, or a subagent of one.
-- **role** — what a run was for, which says what outcomes its line may carry.
+- **role** — what a run was for, which says what outcomes its line may carry, and what `[roles]` binds a tier and an effort to for its dispatch.
+- **tier** — a project's word for a class of model, which `[tiers]` maps to a model's name for each harness.
 - **spool** — the file on this machine in which the hook keeps what the harness stated of one session.
 - **the notice** — the line a transition prints under a record whose state it changed, or that it parked, unparked, blocked or unblocked, naming the records that refer to it; it refuses nothing.
 - **park, block** — an open question or an open task set aside by decision, with a date, a reason and revival triggers where known, or waiting on a task, a question, a date written alone or words; both may hold at once, the rank stays, and the lists mark the wait; never for lacking a route.

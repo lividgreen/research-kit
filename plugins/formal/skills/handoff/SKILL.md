@@ -16,6 +16,7 @@ A prover session has none of this conversation, so everything it needs is in the
 The prompt is composed to the shape below inside literal `<prompt session=…>` … `</prompt>` tags, whichever route it takes, checked with `formal handoffcheck DRAFT` — the `land` skill's script beside this one: `${CLAUDE_PLUGIN_ROOT}/skills/land/scripts/formal.py` under Claude Code, `../land/scripts/formal.py` from this skill's directory under any other agent — and then either dispatched to the `formal:prover` agent as it stands, the dispatch the turn's last tool call, or emitted for the owner's own prover session with nothing after the closing tag; the order of the turn is under Sequencing.
 Which route a handoff takes is the owner's call, the agent when nothing is said.
 Where the session has no `formal:prover` agent type loaded — the session that installed the plugin among them, since an agent type is loaded when a session starts and appears after a restart — the dispatch is a general-purpose subagent given the text of the plugin's `agents/prover.md`, the project root's absolute path (the workspace and its instructions are found from it, whatever directory the subagent starts in) and then the prompt, the same run by other means.
+Where the flow is set up, `flow role prover` prints the model and the effort the project binds for the prover's run, and the dispatch passes what it prints of the two in the dispatch tool's own parameters, since a dispatch that names a model and no effort runs at an effort nobody chose; where the role is not bound the dispatch names neither, and the run is as the agent's definition and the harness have it.
 A design round whose deliverable is a prover prompt hands over to this skill rather than writing the prompt inline, and the landing that answers it is the `land` skill.
 
 ## Sequencing
@@ -39,6 +40,7 @@ The task's id stands in the log entry that records the handoff and never in the 
 `session=fresh` is the default: a new prover session, always for review- or verification-shaped work, where reading the exporting statements cold is what catches things.
 `session=continue` resumes the previous session, only when iterating on the same module where its earned context (tactics tried, walls hit, approaches rejected) would otherwise be rediscovered; the body states the reason in one clause right after the title (`session=continue — <why>`).
 A target that came back walled on the proof's difficulty, its statement not in doubt, is next dispatched at a higher reasoning effort or on a stronger model before it is dispatched again as it was.
+That dispatch passes the model and the effort it means, both, and where the project keeps the record of runs the walled run is recorded with `--outcome walled`, so the record shows what the next run changed.
 
 ## What a handoff never does
 

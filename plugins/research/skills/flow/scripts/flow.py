@@ -95,9 +95,11 @@ no --summary, and an idea, a question and a task with no --body (`-` for the sta
                [--model M] [--effort E] [--harness H] [--session ID] [--rest] [--elsewhere]
                                  a line a run in the record of runs `[paths] runs` binds: the subagents named, --rest every
                                  pending one, --elsewhere a run outside this session, with none of them the session itself;
-                                 what a run ran on is the harness's statement, read from the session's spool.  `flow run pending` lists the subagents with no line, `flow run
-                                 list [--count]` the record, `flow run line` the line a log entry carries; a finding's mint
-                                 appends the writer's line
+                                 what a run ran on is the harness's statement, read from the session's spool.  `flow run
+                                 pending` lists the subagents with no line, `flow run list [--count]` the record, `flow run
+                                 line` the line a log entry carries; a finding's mint appends the writer's line
+  flow role [NAME] [--harness H] a read: the model and the effort `[roles]` and `[tiers]` of flow.toml bind for a role's dispatch,
+                                 every role where NAME is not given
   flow batch FILE                many transitions of one card in one run, all or none: FILE, or `-`, holds one JSON
                                  object a line, {"do": COMMAND, ...}; one markdownlint run and one index rebuild
   flow restate ID --body FILE [--note WHY]   a live record's statement, its body before the first dated note, replaced by FILE's
@@ -433,8 +435,8 @@ class Config:
                 raise Refused(f"flow.toml: [paths] runs {runs!r} is not a directory of the project, written from the project root "
                               f"and inside it (`{rec_dir}/runs`)")
             self.runs = at
-        # the roles a run is recorded under, each with its outcomes
-        self.roles = dict(RUN_ROLES)
+        # the roles a run is recorded under, each with its outcomes, and what `[roles]` and `[tiers]` bind for a dispatch
+        self.roles, self.role_bindings, self.tiers = role_tables(raw)
         # what the person drops between sessions, read at the start of the next one (the `whatsnext` skill)
         self.inbox = self.root / paths.get("inbox", "INBOX.md")
         # the ranked list, first to last, one card a line: a file of its own, no record holding its place on it
@@ -6084,6 +6086,111 @@ RUN_SOURCES = ("harness", "session", "none")
 RUN_FILE = re.compile(r"^\d{4}-\d{2}\.jsonl$")
 RUN_WORD = re.compile(r"^[a-z]+(?:-[a-z]+)*$")
 _RUNS = []  # the lines a mint appended, said in the command's output
+# a role's, a tier's and a harness's name in `[roles]` and `[tiers]`
+ROLE_NAME = re.compile(r"[a-z][a-z0-9-]*")
+ROLE_KEYS = ("tier", "effort", "outcomes")
+
+
+def role_tables(raw):
+    """`[roles]` and `[tiers]` of flow.toml, as (every role with its outcomes, the kit's first; each bound role's `tier` and
+    `effort`; each harness's tiers and the models' names).  A table of another shape is refused."""
+    shape = "one lowercase word (letters, digits, hyphens)"
+    named = lambda word: isinstance(word, str) and bool(ROLE_NAME.fullmatch(word))
+    said = lambda value: isinstance(value, str) and bool(value.strip())
+    tiers = raw.get("tiers", {})
+    if not isinstance(tiers, dict):
+        raise Refused("flow.toml: [tiers] is a table of tables, one a harness: `[tiers.claude-code]`, a tier and its model's name a line")
+    for harness, table in tiers.items():
+        if not named(harness):
+            raise Refused(f"flow.toml: [tiers] {harness!r} is no harness's name, which is {shape}")
+        if isinstance(table, str):  # `[tiers] default = "sonnet"`: the harness is left out
+            raise Refused(f"flow.toml: [tiers] {harness} = {table!r} stands under no harness: a tier and its model's name go under "
+                          "the harness's table, `[tiers.claude-code]`")
+        if not isinstance(table, dict):
+            raise Refused(f"flow.toml: [tiers] {harness} is a table of its own, `[tiers.{harness}]`, a tier and its model's name a line")
+        for tier, model in table.items():
+            if not named(tier):
+                raise Refused(f"flow.toml: [tiers.{harness}] {tier!r} is no tier's name, which is {shape}")
+            if not said(model):
+                raise Refused(f"flow.toml: [tiers.{harness}] {tier} {model!r} is not a model's name: a string, not empty")
+    table = raw.get("roles", {})
+    if not isinstance(table, dict):
+        raise Refused("flow.toml: [roles] is a table of tables, one a role: `[roles.prover]`, with tier, effort and outcomes")
+    roles, bindings = dict(RUN_ROLES), {}
+    for name, bound in table.items():
+        if not named(name):
+            raise Refused(f"flow.toml: [roles] {name!r} is no role's name, which is {shape}")
+        if name in ROLE_KEYS and not isinstance(bound, dict):  # `[roles] tier = "default"`: the role is left out
+            raise Refused(f"flow.toml: [roles] {name} stands under no role: it goes under the role's table, `[roles.prover]`")
+        if not isinstance(bound, dict):
+            raise Refused(f"flow.toml: [roles] {name} is a table of its own, `[roles.{name}]`, with tier, effort and outcomes")
+        for key in bound:
+            if key not in ROLE_KEYS:
+                raise Refused(f"flow.toml: [roles.{name}] {key} is no key of the table: it holds tier, effort and outcomes")
+        if "tier" in bound:
+            tier = bound["tier"]
+            if not named(tier):
+                raise Refused(f"flow.toml: [roles.{name}] tier {tier!r} is no tier's name, which is {shape}")
+            if not any(tier in t for t in tiers.values()):
+                raise Refused(f"flow.toml: [roles.{name}] tier {tier!r} is bound by no [tiers.HARNESS] table: add `{tier} = \"MODEL\"` "
+                              "under `[tiers.claude-code]`, the model's name as that harness's dispatch takes it")
+        if "effort" in bound and not said(bound["effort"]):
+            raise Refused(f"flow.toml: [roles.{name}] effort {bound['effort']!r} is not a word the harness's dispatch takes: a string, not empty")
+        roles.setdefault(name, None)  # a role of the project's own with no `outcomes`: any one lowercase word, as `other`
+        if "outcomes" in bound:
+            words = bound["outcomes"]
+            if name == VERDICT_ROLE:
+                raise Refused(f"flow.toml: [roles.{name}] outcomes: a {name} carries no outcome, its line holding a verdict a finding "
+                              f"({', '.join(VERDICTS)}): leave `outcomes` out")
+            if not isinstance(words, list) or not all(isinstance(w, str) and RUN_WORD.fullmatch(w) for w in words):
+                raise Refused(f"flow.toml: [roles.{name}] outcomes {words!r} is not a list of outcomes, each one lowercase word ([] for none)")
+            roles[name] = tuple(dict.fromkeys(words))
+        bindings[name] = {k: bound.get(k) for k in ("tier", "effort")}
+    return roles, bindings, tiers
+
+
+def role_row(cfg, name, harness):
+    """What a dispatch of the role passes under `harness`, the keys `flow role --json` gives."""
+    bound = cfg.role_bindings.get(name, {})
+    tier, effort = bound.get("tier"), bound.get("effort")
+    words = cfg.roles[name]
+    return {"role": name, "bound": bool(tier or effort), "tier": tier, "model": cfg.tiers.get(harness, {}).get(tier), "effort": effort,
+            "harness": harness, "outcomes": None if words is None else list(words)}
+
+
+def role_said(x, listed):
+    """One role's line of `flow role`; `listed`, whether `[roles]` has a table of it."""
+    name, tier, harness = x["role"], x["tier"], x["harness"]
+    if not x["bound"]:
+        why = "no tier and no effort under [roles]" if listed else "not bound under [roles]"
+        return f"{name}: {why}: the dispatch names no model and no effort"
+    effort = f"effort {x['effort']}" if x["effort"] else "no effort"
+    if not tier:
+        return f"{name}: no model (no tier bound), {effort}"
+    if not harness:
+        return f"{name}: tier {tier}, {effort} (`--harness NAME` maps the tier to a model)"
+    if x["model"]:
+        return f"{name}: model {x['model']}, {effort} (tier {tier}, {harness})"
+    return f"{name}: no model (tier {tier} has none under [tiers.{harness}]), {effort}"
+
+
+def cmd_role(cfg, a):
+    """`flow role [NAME]`, as (the lines printed, the keys of --json): a read of flow.toml alone."""
+    if a.name is not None and a.name not in cfg.roles:
+        raise Refused(no_role(a.name))
+    if a.harness is not None and not ROLE_NAME.fullmatch(a.harness):
+        raise Refused(bad_harness(a.harness))
+    harness = a.harness or ("claude-code" if os.environ.get("CLAUDECODE") == "1" else None)
+    rows = [role_row(cfg, name, harness) for name in (cfg.roles if a.name is None else [a.name])]
+    return [role_said(x, x["role"] in cfg.role_bindings) for x in rows], {"roles": rows} if a.name is None else rows[0]
+
+
+def no_role(role):
+    return f"{role!r} is no role of the kit's ({', '.join(RUN_ROLES)}) and none bound under [roles]"
+
+
+def bad_harness(word):
+    return f"--harness {word!r}: a harness's name is one lowercase word (letters, digits, hyphens)"
 
 
 def session_id(given=None):
@@ -6298,11 +6405,13 @@ def run_problems(cfg, recs, today, unread_ids=()):
             elif x["date"][:7] != path.stem:
                 why = f"`date` {x['date']} is of another month than its file"
             elif role not in cfg.roles:
-                why = f"{role!r} is no role of the kit's ({', '.join(RUN_ROLES)}) and none bound"
+                why = f"{no_role(role)}: bind `[roles.{role}]` in flow.toml again, a line of the record not being edited"
             elif gone:
                 why = f"no record carries the id {gone[0]!r}"
             elif outcome is not None and not outcome_fits(cfg, role, outcome):
                 why = f"{outcome!r} is no outcome of the role {role}"
+                if cfg.roles[role] != RUN_ROLES.get(role):  # the list is the project's: say where it stands
+                    why += f", for which `[roles.{role}] outcomes` of flow.toml lists {', '.join(cfg.roles[role]) or 'none'}"
             elif bad := [v["verdict"] for v in x["verdicts"] if v["verdict"] not in VERDICTS]:
                 why = f"{bad[0]!r} is no verdict ({', '.join(VERDICTS)})"
             elif role == VERDICT_ROLE and not x["verdicts"]:
@@ -6365,7 +6474,7 @@ def run_add(cfg, recs, a, today):
         raise Refused(f"no record of runs is bound: add `runs = \"{cfg.records_name}/runs\"` under `[paths]` in flow.toml")
     role = a.role
     if role not in cfg.roles:
-        raise Refused(f"{role!r} is no role of the kit's ({', '.join(RUN_ROLES)}) and none bound under [roles]")
+        raise Refused(no_role(role))
     if a.agent and a.rest:
         raise Refused("run add takes AGENT… or --rest, not both")
     if a.elsewhere and (a.agent or a.rest or a.session):
@@ -6401,8 +6510,8 @@ def run_add(cfg, recs, a, today):
     for flag, word in (("--model", a.model), ("--effort", a.effort)):
         if word is not None and not word.strip():
             raise Refused(f"{flag} is empty")
-    if a.harness is not None and not re.fullmatch(r"[a-z][a-z0-9-]*", a.harness):
-        raise Refused(f"--harness {a.harness!r}: a harness's name is one lowercase word (letters, digits, hyphens)")
+    if a.harness is not None and not ROLE_NAME.fullmatch(a.harness):
+        raise Refused(bad_harness(a.harness))
     session = None if a.elsewhere else session_id(a.session)
     spool = read_spool(session)
     agents = []
@@ -8433,7 +8542,7 @@ def doctor_notes(cfg):
     def keys(src):
         out, section = {}, None
         for line in src.split("\n"):
-            m = re.match(r"^\s*#?\s*\[([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*)\]\s*$", line)
+            m = re.match(r"^\s*#?\s*\[([A-Za-z_][A-Za-z0-9_-]*(?:\.[A-Za-z_][A-Za-z0-9_-]*)*)\]\s*$", line)
             if m:
                 section = m.group(1)
                 continue
@@ -8447,7 +8556,7 @@ def doctor_notes(cfg):
     log = cfg.raw.get("paths", {}).get("log") if isinstance(cfg.raw.get("paths"), dict) else None
     for k, default in keys(init_text(cfg.records_name, log, release=cfg.script_version)).items():
         section, key = k.rsplit(".", 1)
-        if k in have or section in ("hand", "kit", "evidence.resolvers") or k == "evidence.forms":
+        if k in have or section in ("hand", "kit", "evidence.resolvers") or k == "evidence.forms" or section.split(".")[0] in ("roles", "tiers"):
             continue
         notes.append({"key": f"[{section}] {key}", "default": default,
                       "reads": BINDING_READERS.get(k, "the record ids of that type" if section == "prefixes" else "the flow's commands")})
@@ -8588,6 +8697,17 @@ values = ["low", "medium", "high"]   # the levels of an idea's, a question's and
 
 [read]
 budget = 14000      # the characters a read prints before it cuts: `flow state`, `flow show`, `flow about`; `flow balance` lists a card whose statement is over it
+
+# Roles: each names a tier and an effort, and `[tiers]` is the only place a model is named;
+# a role left unbound is dispatched as the harness has it.
+# [roles.prover]
+# tier = "default"      # a word of [tiers.HARNESS]
+# effort = "medium"     # the word the harness's dispatch takes, passed as written
+# outcomes = ["landed", "walled", "refuted", "withdrawn"]   # a role of the project's own lists its outcomes here; the kit's roles have theirs
+# [tiers.claude-code]
+# strong = "opus"       # tier = the model's name as that harness's dispatch takes it
+# default = "sonnet"
+# light = "haiku"
 
 {research}[index]
 recent_findings = 10
@@ -8973,7 +9093,7 @@ def build_parser():
     q = rp.add_parser("pending", help="the subagents that stopped and have no line in the record"); q.add_argument("--session", metavar="ID", help=of_session)
     q = rp.add_parser("add", help="a line a run: the subagents named, --rest every pending one, with neither the session itself")
     q.add_argument("agent", nargs="*", metavar="AGENT", help="an agent's id of the session's spool, or a prefix of exactly one")
-    q.add_argument("--role", required=True, help="writer, prover, cold-reader, second-reader or other")
+    q.add_argument("--role", required=True, help="writer, prover, cold-reader, second-reader, other or a role of the project's `[roles]`")
     q.add_argument("--for", dest="for_", nargs="+", action="extend", metavar="ID", help="the records the run worked on or read")
     q.add_argument("--produced", nargs="+", action="extend", metavar="ID", help="the records it produced")
     q.add_argument("--outcome", metavar="WORD", help="what came of it, a word of the role's outcomes")
@@ -8988,6 +9108,9 @@ def build_parser():
     q.add_argument("--role"); q.add_argument("--since", metavar="DAY"); q.add_argument("--session", metavar="ID")
     q.add_argument("--count", action="store_true", help="a row for each role, model, effort and outcome or verdict, with its count")
     q = rp.add_parser("line", help="the one line a log entry carries for the session"); q.add_argument("--session", metavar="ID", help=of_session)
+    p = sp.add_parser("role", help="the model and the effort flow.toml binds for a role's dispatch; writes nothing")
+    p.add_argument("name", nargs="?", metavar="NAME", help="a role of the kit's or of `[roles]`; every role where not given")
+    p.add_argument("--harness", help="the harness whose `[tiers]` maps the tier; claude-code where CLAUDECODE is 1")
     p = sp.add_parser("log"); lp = p.add_subparsers(dest="log_cmd", required=True, metavar="{add,archive}")
     p = lp.add_parser("add", help="FILE: one entry, written at the top of the log; `-` reads it from the standard input")
     p.add_argument("file")
@@ -9653,7 +9776,7 @@ def _dispatch(cfg, a, today, as_json, quiet):
             if not quiet and not as_json:
                 print(f"flow: warning — {ahead}", file=sys.stderr)
         broken = []
-        recs = load_all(cfg, broken) if a.cmd == "check" else {} if a.cmd in ("log", "reflow", "doctor") or a.cmd == "run" and a.run_cmd != "add" else _BATCH[0]["recs"] if _BATCH[0] else load_all(cfg)
+        recs = load_all(cfg, broken) if a.cmd == "check" else {} if a.cmd in ("log", "reflow", "doctor", "role") or a.cmd == "run" and a.run_cmd != "add" else _BATCH[0]["recs"] if _BATCH[0] else load_all(cfg)
         if a.cmd == "set" and a.from_file is not None:
             out.update(written=0, unchanged=0, refused=[], half=[])  # on every path, a refusal of the whole file's too
             _CLEARED.clear()
@@ -10187,6 +10310,11 @@ def _dispatch(cfg, a, today, as_json, quiet):
                 cfg.index.parent.mkdir(parents=True, exist_ok=True)
                 write_whole(cfg.index, text)
                 emit(f"wrote {rel(cfg, cfg.index)}")
+        elif a.cmd == "role":
+            lines, keys = cmd_role(cfg, a)
+            out.update(keys)
+            for ln in lines:
+                emit(ln)
         elif a.cmd == "run":
             lines, keys = cmd_run(cfg, recs, a, today)
             out.update(keys)
