@@ -55,7 +55,7 @@ The migration lands in the commit that moves the pins, since `flow-check` at the
 ## What the project binds
 
 `flow init` in an empty project writes `flow.toml` with the bindings filled in and the optional ones commented, the record directories under `records/` (`--records DIR` for another), the inbox, the log where `--log FILE` names one, and the index, and prints the paragraph the project's instructions should carry; `--force` overwrites a bindings file that exists.
-`flow init --print-instructions` prints that paragraph for the bindings as they stand, the records directory and the log read from `flow.toml` where it exists, the defaults otherwise, and writes nothing and refuses nothing, so an existing instructions section is compared with it.
+`flow init --print-instructions` prints that paragraph for the bindings as they stand, the records directory, the log and the record of runs read from `flow.toml` where it exists, the defaults otherwise, and writes nothing and refuses nothing, so an existing instructions section is compared with it.
 The paragraph holds the project's bindings and the rules that stand before a skill is loaded, and a project's instructions do not restate a skill's steps or a command's output, which the skills carry.
 
 `flow init` writes `[kit] release`, the release the setup last brought the project to, at this script's version (read from this skill's `metadata.version`); the setup's verify step (`/research:research-init`) moves it once every step up to the installed release is taken, on the person's word, and a value that is no `vN.N.N` is refused when `flow.toml` is read.

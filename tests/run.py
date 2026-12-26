@@ -34,6 +34,8 @@ PINS = ("KIT_REPO", "KIT_LATEST", "KIT_FOLLOW", "skill_version", "hooks_pin", "i
         "kit_latest", "kit_dirty", "kit_main_tree", "kit_pins", "KIT_ENTRY", "hook_repos", "local_kit_hooks", "hooks_kind", "latex_globs")
 # the probes ask GitHub for the kit's latest release; nothing these tests run asks the network
 os.environ["RESEARCH_KIT_OFFLINE"] = "1"
+STATE = tempfile.TemporaryDirectory()  # for every process the tests start, so that none reads or writes the person's own spool; removed at exit
+os.environ["RESEARCH_KIT_STATE"] = STATE.name
 failures = []
 FLOW_SHARES = 3  # the flow's selftest is the longest: its sections run in so many processes
 SELFTEST_LIMIT = 600  # seconds, for each script's selftest
@@ -172,11 +174,18 @@ def main():
     print("the research plugin's hook, which refuses a session's first flow or library command once where that tool's skill is not loaded")
     hook_json = json.loads((PLUGINS["research"] / "hooks/hooks.json").read_text(encoding="utf-8"))["hooks"]
     hook_script = PLUGINS["research"] / "hooks/skill_hook.py"
-    check("hooks.json runs the script on PostToolUse (Skill), UserPromptExpansion and PreToolUse (Bash), each by ${CLAUDE_PLUGIN_ROOT} and a file that exists",
-          set(hook_json) == {"PostToolUse", "UserPromptExpansion", "PreToolUse"}
-          and [m.get("matcher") for m in hook_json["PostToolUse"]] == ["Skill"] and [m.get("matcher") for m in hook_json["PreToolUse"]] == ["Bash"]
-          and all(h["type"] == "command" and "${CLAUDE_PLUGIN_ROOT}/hooks/skill_hook.py" in h["command"] for ms in hook_json.values() for m in ms for h in m["hooks"])
-          and hook_script.is_file() and "*flow*|*library*" in hook_json["PreToolUse"][0]["hooks"][0]["command"])
+    run_script = PLUGINS["research"] / "hooks/run_hook.py"
+    wired = {(event, m.get("matcher")): [h["command"] for h in m["hooks"]] for event, ms in hook_json.items() for m in ms}
+    by = lambda script: '${CLAUDE_PLUGIN_ROOT}/hooks/' + script
+    check("hooks.json runs the skill hook on PostToolUse (Skill), UserPromptExpansion and PreToolUse (Bash), and the run hook on SubagentStop, PostToolUse (Agent|Task) "
+          "and second on PreToolUse (Bash), each by ${CLAUDE_PLUGIN_ROOT} and a file that exists",
+          set(wired) == {("PostToolUse", "Skill"), ("PostToolUse", "Agent|Task"), ("UserPromptExpansion", None), ("PreToolUse", "Bash"), ("SubagentStop", None)}
+          and len(wired) == sum(len(ms) for ms in hook_json.values())
+          and all(h["type"] == "command" for ms in hook_json.values() for m in ms for h in m["hooks"])
+          and {k: [("skill_hook.py" if by("skill_hook.py") in c else "run_hook.py" if by("run_hook.py") in c else c) for c in v] for k, v in wired.items()}
+          == {("PostToolUse", "Skill"): ["skill_hook.py"], ("UserPromptExpansion", None): ["skill_hook.py"], ("PreToolUse", "Bash"): ["skill_hook.py", "run_hook.py"],
+              ("PostToolUse", "Agent|Task"): ["run_hook.py"], ("SubagentStop", None): ["run_hook.py"]}
+          and hook_script.is_file() and run_script.is_file() and "*flow*|*library*" in wired["PreToolUse", "Bash"][0] and "in *flow*) " in wired["PreToolUse", "Bash"][1])
     with tempfile.TemporaryDirectory() as tmp:
         data_dir, proj, bare, sub = Path(tmp) / "data", Path(tmp) / "proj", Path(tmp) / "bare", Path(tmp) / "proj" / "deep" / "er"
         sub.mkdir(parents=True)
@@ -340,6 +349,138 @@ def main():
         hook("UserPromptExpansion", session_id="s13", command_name="research:flow")
         check("a marker older than a few days is removed when a new one is written, a recent one is kept",
               not old.exists() and (data_dir / "loaded-flow--s13").is_file() and (data_dir / "loaded-flow--s3").is_file())
+
+    print("the research plugin's other hook, which writes what the harness states of a session and its subagents into the session's spool")
+    with tempfile.TemporaryDirectory() as tmp:
+        state, proj, bare, deep = Path(tmp) / "state" / "runs", Path(tmp) / "proj", Path(tmp) / "bare", Path(tmp) / "proj" / "deep" / "er"
+        deep.mkdir(parents=True)
+        bare.mkdir()
+        (proj / "flow.toml").write_text('[paths]\nruns = "docs/runs"\n', encoding="utf-8")
+        session, agent = "00000000-0000-4000-8000-000000000001", "a0000000000000001"
+        clean = {k: v for k, v in os.environ.items() if k not in ("RESEARCH_KIT_STATE", "XDG_STATE_HOME", "AI_AGENT")}
+        base_env = {**clean, "RESEARCH_KIT_STATE": str(state), "AI_AGENT": "claude-code_2-1-358_harness", "CLAUDE_PLUGIN_ROOT": str(PLUGINS["research"])}
+
+        def run(payload, env=base_env, raw=None, command=None):
+            argv = ["bash", "-c", command] if command else [sys.executable, str(run_script)]
+            r = subprocess.run(argv, input=raw if raw is not None else json.dumps(payload), capture_output=True, text=True, env=env, timeout=30)
+            return r.returncode, r.stdout + r.stderr
+
+        def spool(name=session, folder=state):
+            f = folder / f"{name}.jsonl"
+            return [json.loads(x) for x in f.read_text(encoding="utf-8").splitlines() if x.startswith("{") and x.endswith("}")] if f.is_file() else []
+
+        def context(event, model="claude-sonnet-5-6", effort="medium", sid=session, cwd=proj, **more):
+            """The harness's input as it gives it on PreToolUse, PostToolUse and SubagentStop, the prompt and the answers cut."""
+            return {"session_id": sid, "transcript_path": "/x/session.jsonl", "cwd": str(cwd), "prompt_id": "p", "permission_mode": "default",
+                    "effort": {"level": effort}, "model": model, "context_window": {"context_window_size": 1000000}, "hook_event_name": event, **more}
+
+        sub = {"agent_id": agent, "agent_type": "general-purpose"}
+        stop = context("SubagentStop", effort="low", **sub, stop_hook_active=False, agent_transcript_path="/x/agent.jsonl",
+                       last_assistant_message="cut", background_tasks=[], session_crons=[])
+        asked = {"description": "Print effort env var", "prompt": "cut", "subagent_type": "general-purpose", "model": "sonnet", "effort": "low", "run_in_background": False}
+        foreground = context("PostToolUse", tool_name="Agent", tool_input=asked, tool_use_id="toolu_1", duration_ms=2320, tool_response={
+            "status": "completed", "prompt": "cut", "agentId": agent, "agentType": "general-purpose", "content": [{"type": "text", "text": "cut"}],
+            "resolvedModel": "claude-sonnet-5-6", "totalDurationMs": 2310, "totalTokens": 29608, "totalToolUseCount": 1})
+        background = context("PostToolUse", tool_name="Agent", tool_input={**asked, "effort": "high", "run_in_background": True}, tool_use_id="toolu_2", duration_ms=4,
+                             tool_response={"isAsync": True, "status": "async_launched", "agentId": "a0000000000000002", "description": "Print effort env var",
+                                            "resolvedModel": "claude-sonnet-5-6", "prompt": "cut", "outputFile": "/x/out", "canReadOutputFile": True})
+
+        def bash(command="flow state", **kw):
+            return context("PreToolUse", tool_name="Bash", tool_input={"command": command}, tool_use_id="toolu_3", **kw)
+
+        def timed(line):
+            return bool(re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", line.pop("time", "")))
+
+        quiet = [run(stop) == (0, "")]
+        line = (spool() or [{}])[-1]
+        check("SubagentStop writes the subagent's line, its keys in order, with the subagent's model and effort and the harness's version",
+              quiet == [True] and list(line) == ["event", "time", "session", "agent", "agent_type", "model", "effort", "harness", "harness_version"] and timed(line)
+              and line == {"event": "stop", "session": session, "agent": agent, "agent_type": "general-purpose", "model": "claude-sonnet-5-6", "effort": "low",
+                           "harness": "claude-code", "harness_version": "2.1.358"}, str(line))
+        check("the spool's directory and file are the user's alone", os.name != "posix" or ((state.stat().st_mode & 0o777, (state / f"{session}.jsonl").stat().st_mode & 0o777) == (0o700, 0o600)))
+        quiet = run(foreground) == (0, "")
+        line = spool()[-1]
+        keys = ["event", "time", "session", "agent", "dispatcher", "subagent_type", "description", "named", "resolved_model", "tokens", "duration_ms", "background"]
+        check("PostToolUse of a foreground dispatch writes what it named, what the dispatcher ran at, the resolved model, the tokens and the duration, and nothing of the prompt",
+              quiet and list(line) == keys and timed(line) and "cut" not in json.dumps(line)
+              and line == {"event": "dispatch", "session": session, "agent": agent, "dispatcher": {"agent": None, "model": "claude-sonnet-5-6", "effort": "medium"},
+                           "subagent_type": "general-purpose", "description": "Print effort env var", "named": {"model": "sonnet", "effort": "low"},
+                           "resolved_model": "claude-sonnet-5-6", "tokens": 29608, "duration_ms": 2310, "background": False}, str(line))
+        quiet = run({**background, "tool_name": "Task", **sub}) == (0, "")
+        line = spool()[-1]
+        check("a background dispatch, under the tool's other name and from a subagent, has no tokens and no duration and says who dispatched",
+              quiet and list(line) == keys and (line["agent"], line["tokens"], line["duration_ms"], line["background"]) == ("a0000000000000002", None, None, True)
+              and line["dispatcher"] == {"agent": agent, "model": "claude-sonnet-5-6", "effort": "medium"} and line["named"] == {"model": "sonnet", "effort": "high"}, str(line))
+        count = len(spool())
+        check("a dispatch whose response holds no agent's id, another tool and another event write nothing",
+              all(run(p) == (0, "") for p in ({**foreground, "tool_response": {"status": "completed"}}, {**foreground, "tool_response": "failed"},
+                                              {**foreground, "tool_name": "Read"}, {**bash(), "tool_name": "Read"}, context("SessionStart")))
+              and len(spool()) == count)
+
+        def selves():
+            return [(x["agent"], x["model"], x["effort"]) for x in spool() if x["event"] == "self"]
+        root = (None, "claude-sonnet-5-6", "medium")
+        quiet = [run(bash()), run(bash())]
+        line = spool()[-1]
+        check("PreToolUse of a Bash command writes the context's `self` line, once",
+              quiet == [(0, "")] * 2 and selves() == [root] and list(line) == ["event", "time", "session", "agent", "agent_type", "model", "effort", "harness", "harness_version"]
+              and line["agent_type"] is None and timed(line), str(line))
+        for p in (bash(effort="low", **sub), bash(effort="low", **sub), bash(), bash(model="claude-opus-5-6"), stop, bash(model="claude-opus-5-6"), bash(model="claude-opus-5-6", effort="high")):
+            run(p)
+        check("it is written again where the agent, the model or the effort differs from the last `self` line, an earlier one that agreed notwithstanding",
+              selves() == [root, (agent, "claude-sonnet-5-6", "low"), root, (None, "claude-opus-5-6", "medium"), (None, "claude-opus-5-6", "high")], str(selves()))
+        with open(state / f"{session}.jsonl", "a", encoding="utf-8") as f:
+            f.write('[1]\n{"event": "self", "agent": nu\n')
+        count = len(selves())
+        check("a line of the spool that does not read is skipped",
+              run(bash(model="claude-opus-5-6", effort="high")) == (0, "") and len(selves()) == count and run(bash()) == (0, "") and selves()[-1] == root)
+        lacking = bash(sid="lacking")
+        del lacking["model"], lacking["effort"]
+        check("a field the input lacks is null and the line is written, and an AI_AGENT of another shape gives a null version",
+              run(lacking, env={**base_env, "AI_AGENT": "other"}) == (0, "")
+              and [(x["model"], x["effort"], x["harness_version"]) for x in spool("lacking")] == [(None, None, None)])
+        check("the session's id is made safe as a file name, the line holding it as given",
+              run(bash(sid="../a b")) == (0, "") and [x["session"] for x in spool(".._a_b")] == ["../a b"])
+
+        before = sorted(p.name for p in state.iterdir())
+        (bare / "flow.toml").write_text("[paths]\n", encoding="utf-8")
+        unbound = []
+        for toml in ('[paths]\nranks = "r"\n', '[paths]\nruns = ""\n', "[paths]\nruns = 3\n", "paths = 1\n", '[paths\nruns = "r"\n', ""):
+            (bare / "flow.toml").write_text(toml, encoding="utf-8")
+            unbound += [run(p) == (0, "") for p in (bash(sid="unbound", cwd=bare), {**stop, "session_id": "unbound", "cwd": str(bare)},
+                                                    {**foreground, "session_id": "unbound", "cwd": str(bare)})]
+        check("an unbound project, a flow.toml that does not read and no flow.toml at all write nothing and print nothing",
+              all(unbound) and run(bash(sid="unbound", cwd=tmp)) == (0, "") and sorted(p.name for p in state.iterdir()) == before)
+        check("a flow.toml above the working directory counts", run(bash(sid="deep", cwd=deep)) == (0, "") and len(spool("deep")) == 1)
+        before = sorted(p.name for p in state.iterdir())
+        check("input that is no JSON, or lacks the session or the working directory, exits 0 with no output and writes nothing",
+              all(run(None, raw=raw) == (0, "") for raw in ("", "not json", "[]", "null", '{"hook_event_name": "SubagentStop"}', '{"tool_input": 3}'))
+              and run({**bash(), "session_id": None}) == (0, "") and run({**bash(sid="no-cwd"), "cwd": 3}) == (0, "")
+              and sorted(p.name for p in state.iterdir()) == before)
+
+        worded = json.dumps({**foreground, "session_id": "locale", "tool_input": {**asked, "description": "\u0141 \u2014 \u00e9"}}, ensure_ascii=False)
+        r = subprocess.run([sys.executable, str(run_script)], input=worded.encode("utf-8"), capture_output=True, env={**base_env, "PYTHONIOENCODING": "cp1252"}, timeout=30)
+        check("the input is read as UTF-8 where the locale reads text otherwise, a description outside it kept",
+              (r.returncode, r.stdout + r.stderr) == (0, b"") and [x["description"] for x in spool("locale")] == ["\u0141 \u2014 \u00e9"])
+
+        second = wired["PreToolUse", "Bash"][1]
+        check("the PreToolUse command of hooks.json sends a command that names flow to the script, and another passes unread",
+              run(bash("ls", sid="shell"), command=second) == (0, "") and spool("shell") == []
+              and run(bash("flow state", sid="shell"), command=second) == (0, "") and len(spool("shell")) == 1)
+
+        old, recent, other = state / "old.jsonl", state / "recent.jsonl", state / "old.txt"
+        for f, days in ((old, 31), (recent, 29), (other, 31), (state / "deep.jsonl", 31)):
+            f.touch()
+            os.utime(f, (time.time() - days * 86400,) * 2)
+        run(bash(sid="deep", effort="low"))
+        check("when a line is written, a spool file older than thirty days is removed, never the one written, a recent one or a file of another kind",
+              not old.exists() and recent.is_file() and other.is_file() and len(spool("deep")) == 2)
+
+        xdg, home = Path(tmp) / "xdg", Path(tmp) / "home"
+        check("without RESEARCH_KIT_STATE the spool is under $XDG_STATE_HOME/research-kit/runs, else ~/.local/state/research-kit/runs",
+              run(bash(), env={**clean, "XDG_STATE_HOME": str(xdg)}) == (0, "") and len(spool(folder=xdg / "research-kit" / "runs")) == 1
+              and run(bash(), env={**clean, "HOME": str(home), "USERPROFILE": str(home)}) == (0, "")
+              and len(spool(folder=home / ".local" / "state" / "research-kit" / "runs")) == 1)
 
     print("manifests")
     market = json.loads((ROOT / ".claude-plugin/marketplace.json").read_text())

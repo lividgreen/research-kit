@@ -12,8 +12,9 @@ plugins/<plugin>/                 one plugin each: research and formal
   skills/<name>/SKILL.md          one skill each; scripts/ and references/ beside it; component.toml where the
                                   skill adds pages to the dashboard
   skills/*-init/                  each plugin's setup skill: research's over scripts/setup.py, formal's over `formal probe`
-  hooks/hooks.json, hooks/skill_hook.py
-                                  the research plugin's Claude Code hook: the `flow` and `library` skills' check, one Python file
+  hooks/hooks.json, hooks/skill_hook.py, hooks/run_hook.py
+                                  the research plugin's Claude Code hooks, one Python file each: the `flow` and `library` skills'
+                                  check, and the harness's statements for the record of runs
   agents/<name>.md                the plugin's agents (formal: the prover session), on the session's own model
   claude-agents/<name>.md         Claude Code's copy, which its manifest names: the same text, on a model it picks
   com.github.copilot/, dev.openhands/, com.google.antigravity/
@@ -53,6 +54,7 @@ runs each script's `--selftest` (one planted defect per rule; `formal`'s over a 
 - every subcommand of each CLI and every flag it takes is named in its skill, a skill's `SKILL.md` and its `references/` read together, and every skill's `metadata.version` is its plugin's;
 - every file under a skill's `references/` is named in its `SKILL.md`, and every part of the `flow` skill that a skill names in the form `` `flow` skill's "X" `` or `` `flow` skill's part "X" `` is a heading of `SKILL.md` or of one reference;
 - the research plugin's hook script, fed the JSON Claude Code gives it for each case: the skill loaded, the first flow or library command refused once, a command that only names a script, no `flow.toml` or `library.toml`, one tool's load not covering the other's commands, a subagent keyed apart, input it cannot read;
+- the research plugin's other hook, fed the same way: a stopped subagent's, a foreground and a background dispatch's and a Bash command's line in the session's spool, a `self` line not repeated for the same context, an unbound project and input it cannot read writing nothing, old spool files removed;
 - the hooks' entries, `flow check --staged` and `library check --staged`, and the two scripts' `--staged`, each selftest running it against a scratch git repository (skipped where `git` is not on PATH, run in CI);
 - the shell blocks of [Getting started](research/getting-started.md) run in order in one fresh directory;
 - every picture the README shows is a file of the repository, the logo among them;
