@@ -2,7 +2,7 @@
 
 Each release is a tag; the version is read from the tag and the version fields `docs/development.md` names, and each release's section is headed by its tag and date; a change not yet released goes under an `## Unreleased` heading above them, which becomes the tag and the date at the release.
 
-## Unreleased
+## v0.19.0 — 2026-12-27
 
 **Upgrading**: move the plugins and the hooks' `rev` as [Install](docs/install.md#following-the-releases) says and restart, which loads the new hook; no record changes.
 A project that wants the record of runs adds `runs = "records/runs"` under `[paths]` in `flow.toml`, with its own records directory in the place of `records`; `flow doctor` notes the key until it is there, or stands commented to decline it.
