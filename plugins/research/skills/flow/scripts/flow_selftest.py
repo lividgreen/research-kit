@@ -7763,7 +7763,184 @@ def run_cases(root, state, session, tmp):
         print("  --  the record of runs under git not tested: git is not on PATH")
 
 
-SECTIONS = [section_01, section_02, section_03, section_04, section_05, section_06, section_07, section_08, section_09, section_10, section_11, section_12, section_13, section_14, section_15, section_16, section_17, section_18, section_19, section_20, section_21, section_22, section_23, section_24, section_25, section_26, section_27, section_28, section_29, section_30, section_31, section_32, section_33, section_34, lambda: staged_selftest(expect), latex_selftest]
+def section_35():
+    # roles and tiers: `flow role`, the bindings at the load, a role of the project's own in the record of runs
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "project"
+        root.mkdir()
+        do_init(root, build_parser().parse_args(["init"]))
+        held = os.environ.pop("CLAUDECODE", None)
+        try:
+            role_cases(root)
+        finally:
+            os.environ.pop("CLAUDECODE", None)
+            if held is not None:
+                os.environ["CLAUDECODE"] = held
+
+
+def role_cases(root):
+    today = "2026-09-25"
+    toml = root / "flow.toml"
+    written = toml.read_text(encoding="utf-8")
+
+    def say(argv, ok=True, as_json=False):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc, p = dispatch(Config(root), argv, today=today, as_json=as_json, quiet=False)
+        if (rc == 0) != ok or (not ok and rc != 1):
+            expect(" ".join(argv[:4]) + (" runs" if ok else " refused"), False)
+            print("      ", (out.getvalue() + err.getvalue()).strip()[-400:])
+        return out.getvalue() + err.getvalue(), p
+
+    block = written[written.index("# [roles.prover]"):written.index("[question]")]
+    bare = "\n".join(x[2:] for x in block.strip().split("\n"))
+    expect("the commented block of the init template parses as TOML once uncommented",
+           tomllib.loads(bare) == {"roles": {"prover": {"tier": "default", "effort": "medium", "outcomes": ["landed", "walled", "refuted", "withdrawn"]}},
+                                   "tiers": {"claude-code": {"strong": "opus", "default": "sonnet", "light": "haiku"}}})
+    noted = lambda: [n for n in doctor_notes(Config(root)) if n["key"].startswith(("[roles", "[tiers"))]
+    commented = noted()
+    toml.write_text(written.replace(block, ""), encoding="utf-8")
+    expect("the doctor notes neither table, for a project with them commented or lacking them", commented == [] == noted())
+    toml.write_text(written, encoding="utf-8")
+    said = say(["role"])[0]
+    expect("unbound, `flow role` gives a line for each of the kit's five",
+           said == "".join(f"{r}: not bound under [roles]: the dispatch names no model and no effort\n" for r in RUN_ROLES))
+
+    bound = written + """
+[roles.prover]
+tier = "default"
+effort = "medium"
+
+[roles.cold-reader]
+tier = "light"
+
+[roles.second-reader]
+effort = "high"
+
+[roles.writer]
+tier = "strong"
+effort = "max"
+
+[roles.referee]
+outcomes = ["passed", "sent-back", "passed"]
+
+[roles.scout]
+tier = "light"
+effort = "low"
+
+[roles.mute]
+outcomes = []
+
+[tiers.claude-code]
+default = "sonnet"
+light = "haiku"
+
+[tiers.codex]
+strong = "s-model"
+"""
+    toml.write_text(bound, encoding="utf-8")
+    none = "the dispatch names no model and no effort"
+    said = say(["role", "prover"])[0]
+    expect("with no harness, the tier stands in the model's place", said == "prover: tier default, effort medium (`--harness NAME` maps the tier to a model)\n")
+    expect("--harness names the harness", say(["role", "prover", "--harness", "claude-code"])[0] == "prover: model sonnet, effort medium (tier default, claude-code)\n")
+    os.environ["CLAUDECODE"] = "0"
+    expect("CLAUDECODE other than 1 names no harness", "`--harness NAME`" in say(["role", "prover"])[0])
+    os.environ["CLAUDECODE"] = "1"
+    expect("bound and mapped, under CLAUDECODE", say(["role", "prover"])[0] == "prover: model sonnet, effort medium (tier default, claude-code)\n")
+    expect("bound, no model for the harness",
+           say(["role", "prover", "--harness", "codex"])[0] == "prover: no model (tier default has none under [tiers.codex]), effort medium\n"
+           and say(["role", "writer"])[0] == "writer: no model (tier strong has none under [tiers.claude-code]), effort max\n")
+    expect("not bound, the kit's and the project's own",
+           say(["role", "other"])[0] == f"other: not bound under [roles]: {none}\n"
+           and say(["role", "referee"])[0] == f"referee: no tier and no effort under [roles]: {none}\n")
+    expect("a tier and no effort, an effort and no tier",
+           say(["role", "cold-reader"])[0] == "cold-reader: model haiku, no effort (tier light, claude-code)\n"
+           and say(["role", "second-reader"])[0] == "second-reader: no model (no tier bound), effort high\n")
+    said = say(["role"])[0]
+    expect("with no NAME a line a role, the kit's five first",
+           [x.split(":")[0] for x in said.splitlines()] == [*RUN_ROLES, "referee", "scout", "mute"])
+    p = say(["role", "prover"], as_json=True)[1]
+    expect("--json gives the role's row through the envelope",
+           p["ok"] and p["command"] == "role" and {k: p[k] for k in ("role", "bound", "tier", "model", "effort", "harness", "outcomes")}
+           == {"role": "prover", "bound": True, "tier": "default", "model": "sonnet", "effort": "medium", "harness": "claude-code",
+               "outcomes": ["landed", "walled", "refuted", "withdrawn"]})
+    rows = say(["role"], as_json=True)[1]["roles"]
+    by = {x["role"]: x for x in rows}
+    expect("--json with no NAME gives the rows as `roles`; `other` takes any word, an empty list none, and a list's repeat once",
+           len(rows) == 8 and by["other"]["outcomes"] is None and by["scout"]["outcomes"] is None and by["mute"]["outcomes"] == []
+           and by["referee"]["outcomes"] == ["passed", "sent-back"] and not by["referee"]["bound"] and by["other"]["model"] is None)
+    expect("an unknown NAME exits 1", "no role of the kit's" in say(["role", "judge"], ok=False)[0])
+    expect("a harness of another shape is refused", "a harness's name is" in say(["role", "--harness", "Claude Code"], ok=False)[0])
+    before = sorted((p, p.stat().st_mtime_ns) for p in root.rglob("*"))
+    say(["role"])
+    expect("flow role writes nothing", sorted((p, p.stat().st_mtime_ns) for p in root.rglob("*")) == before)
+
+    # a role of the project's own, and a kit's role with a list of its own, in the record
+    add = lambda role, *more, **kw: say(["run", "add", "--elsewhere", "--role", role, *more], **kw)
+    add("referee", "--outcome", "sent-back")
+    add("scout", "--outcome", "found")
+    expect("run add takes a role of the project's own and holds its outcomes",
+           "carries one of passed, sent-back" in add("referee", "--outcome", "landed", ok=False)[0]
+           and "carries none" in add("mute", "--outcome", "done", ok=False)[0]
+           and "one lowercase word" in add("scout", "--outcome", "Two words", ok=False)[0])
+    expect("flow check passes their lines", not [x for x in say(["check"], as_json=True)[1]["problems"] if x["code"] == "V26"])
+    counts = say(["run", "list", "--count"], as_json=True)[1]["counts"]
+    expect("run list --count counts them", [(x["role"], x["outcome"], x["count"]) for x in counts] == [("referee", "sent-back", 1), ("scout", "found", 1)])
+    toml.write_text(bound + '\n[roles.prover-two]\n[roles.other]\noutcomes = ["kept"]\n', encoding="utf-8")
+    expect("`outcomes` on a kit's role replaces the kit's list", "carries one of kept" in add("other", "--outcome", "found", ok=False)[0])
+    toml.write_text(written, encoding="utf-8")
+    bad = [x["msg"] for x in say(["check"], ok=False, as_json=True)[1]["problems"] if x["code"] == "V26"]
+    expect("planted: V26 fails the lines of a role no longer bound, naming the table to bind",
+           len(bad) == 2 and all("none bound under [roles]: bind `[roles." in m for m in bad))
+    toml.write_text(bound + "\n[roles.other]\n", encoding="utf-8")
+    add("other", "--outcome", "found")
+    toml.write_text(bound + "\n[roles.other]\noutcomes = []\n", encoding="utf-8")
+    bad = [x["msg"] for x in say(["check"], ok=False, as_json=True)[1]["problems"] if x["code"] == "V26"]
+    expect("planted: V26 on a line a project's list no longer holds names the list",
+           len(bad) == 1 and "`[roles.other] outcomes` of flow.toml lists none" in bad[0])
+
+    # the shapes refused at the load
+    tiers = '[tiers.claude-code]\ndefault = "sonnet"\n'
+    for text, why in (
+            ('roles = "prover"\n', "[roles] is a table of tables"),
+            ('[roles]\nprover = "medium"\n', "[roles] prover is a table of its own"),
+            ('[roles]\ntier = "default"\n', "[roles] tier stands under no role"),
+            ('[tiers]\ndefault = "sonnet"\n', "[tiers] default = 'sonnet' stands under no harness"),
+            ('[roles.Prover]\n', "'Prover' is no role's name"),
+            ('[roles.prover]\nmodel = "sonnet"\n', "[roles.prover] model is no key"),
+            ('[roles.prover]\ntier = "Big One"\n', "is no tier's name"),
+            ('[roles.prover]\ntier = "strong"\n' + tiers, "tier 'strong' is bound by no [tiers.HARNESS]"),
+            ('[roles.prover]\ntier = "default"\n', "bound by no [tiers.HARNESS]"),
+            ('[roles.prover]\neffort = ""\n', "effort '' is not a word"),
+            ('[roles.prover]\neffort = 3\n', "effort 3 is not a word"),
+            ('[roles.prover]\noutcomes = "landed"\n', "is not a list of outcomes"),
+            ('[roles.prover]\noutcomes = ["Landed"]\n', "is not a list of outcomes"),
+            ('[roles.second-reader]\noutcomes = ["matched"]\n', "a second-reader carries no outcome"),
+            ('[roles.second-reader]\noutcomes = []\n', "a second-reader carries no outcome"),
+            ('tiers = "sonnet"\n', "[tiers] is a table of tables"),
+            ('[tiers]\nclaude-code = ["sonnet"]\n', "[tiers] claude-code is a table of its own"),
+            ('[tiers."Claude Code"]\n', "is no harness's name"),
+            ('[tiers.claude-code]\n"Big One" = "m"\n', "is no tier's name"),
+            ('[tiers.claude-code]\ndefault = ""\n', "is not a model's name"),
+            ('[tiers.claude-code]\ndefault = ["sonnet"]\n', "is not a model's name")):
+        head = text if text.startswith(("roles", "tiers")) else ""  # a bare key stands before the first table
+        toml.write_text(head + written + ("" if head else "\n" + text), encoding="utf-8")
+        try:
+            Config(root)
+            got = ""
+        except Refused as e:
+            got = str(e)
+        expect(f"planted: {text.strip().splitlines()[-1]} is refused at the load", why in got)
+    toml.write_text(written + "\n" + tiers, encoding="utf-8")
+    expect("[tiers] with no [roles] is taken", Config(root).tiers == {"claude-code": {"default": "sonnet"}})
+    # the doctor's template reader sees a hyphened table: a tier's line under it is no key of the table above
+    cut = written[written.index("[read]"):written.index("# Roles:")]
+    toml.write_text(written.replace(cut, '[read]\n[tiers.claude-code]\nbudget = "m"\n\n'), encoding="utf-8")
+    expect("the doctor reads [tiers.claude-code] as its own table", any(n["key"] == "[read] budget" for n in doctor_notes(Config(root))))
+    toml.write_text(written, encoding="utf-8")
+
+
+SECTIONS = [section_01, section_02, section_03, section_04, section_05, section_06, section_07, section_08, section_09, section_10, section_11, section_12, section_13, section_14, section_15, section_16, section_17, section_18, section_19, section_20, section_21, section_22, section_23, section_24, section_25, section_26, section_27, section_28, section_29, section_30, section_31, section_32, section_33, section_34, section_35, lambda: staged_selftest(expect), latex_selftest]
 
 
 # the seconds of the sections that take two or more, as measured on 2026-12-23; they only deal the sections out evenly

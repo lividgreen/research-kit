@@ -10,6 +10,14 @@ The `research` plugin:
 - A new hook, on a subagent's stop, a dispatch and a flow command, keeps what Claude Code states of each run in a spool on the machine; a restart loads it.
 - `flow run pending`, `flow run add`, `flow run list` and `flow run line` record and read the runs; a finding's mint writes its writer's line, and `flow run line` is the model line of a log entry.
 - `flow check` holds the record (V26), and `flow state --check` fails a session with a subagent that has no line.
+- `flow.toml` can bind a role's tier and effort under `[roles]` and the models' names under `[tiers]`, the only place a model is named; `flow init` writes both commented.
+- `flow role` prints the model and the effort a dispatch passes for a role, and writes nothing.
+- A project's own role under `[roles]` is one `flow run add` takes, with the outcomes it lists.
+- The `freeze` skill dispatches the second reader with what `flow role second-reader` prints, and records its run where the project keeps the record of runs.
+
+The `formal` plugin:
+
+- The `handoff` and `land` skills pass what `flow role` prints of a model and an effort at each dispatch where the flow is set up, and the landing records its runs where the project keeps the record of runs.
 
 The repository:
 

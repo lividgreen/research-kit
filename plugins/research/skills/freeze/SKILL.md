@@ -41,6 +41,7 @@ Where the `flow` skill is not loaded, load it before the steps: no record is min
    The session lists them from the finding rows of `flow report freeze` (`--all` where it groups them), the new ones and those whose change reads title, summary, or evidence added or replaced, a row that reads only a retire owing none, and from `flow find --crosscheck owed`, which says which of them lack a read.
    The findings `flow find --crosscheck owed` lists from before the session are a backlog, read when the person asks and not at a freeze.
    Where there are such findings, one fresh subagent reads all of them at once, never a fork of the session.
+   It is dispatched with what `flow role second-reader` prints of a model and an effort, passed in the dispatch tool's own parameters, and with neither where the role is not bound.
    It is given each finding's id, title, summary and evidence items and nothing of the producer's reasoning, with these rules:
    - open each evidence item at its place and read it whole; read no record, log or design note of the project;
    - list every checkable assertion the title and the summary make: each number, each "every", "exactly", "at most", "no other", each named member or non-member;
@@ -49,6 +50,7 @@ Where the `flow` skill is not loaded, load it before the steps: no record is min
    - give one verdict a finding: supported, overstated with the exact words, not supported, or could not check with the reason; an uncertain case is marked uncertain and no defect is invented;
    - say what was not checked.
    The session corrects what is flagged at its own size, the summary reworded to the evidence's range or the assertion added to the probe, then records each read with `flow crosscheck F --by "WHO" --body FILE`, or `flow crosscheck --from FILE` for the findings of one read, the note saying what the reader opened and what it did not check.
+   Where the project keeps the record of runs, `flow run add AGENT --role second-reader --verdict F:VERDICT…` then records the reader's run, a verdict a finding, `supported`, `overstated`, `not-supported` or `could-not-check`, with `:changed` after it where the title or the summary was changed on it.
    A disagreement it cannot settle goes to the person as a decision does, a task in their deck (step 2).
    An agent with no subagent says in the freeze's report that the step was not taken, and the findings stay owed.
    The read costs by the size of the evidence and not the length of the claim, some tens of thousands of tokens for a finding resting on a script and several times that for one resting on cited works, which is why one reader takes the session's findings together.

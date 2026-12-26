@@ -209,7 +209,7 @@ Each is read with the agent's file tool at this skill's own path (`${CLAUDE_PLUG
 | splitting a card | `flow split`, `flow balance` | `references/balance.md`, since a split is judged by its criterion and its plan decides every link |
 | a record's fields | `flow set`, `flow ref`, `flow serves`, `flow tag` | `references/fields.md` |
 | evidence | `flow evidence`, `flow crosscheck` | `references/evidence.md` |
-| the record of runs | `flow run pending`, `flow run add`, `flow run list`, `flow run line` | `references/runs.md` |
+| the record of runs | `flow run pending`, `flow run add`, `flow run list`, `flow run line`, `flow role` | `references/runs.md` |
 | the reports, the log's archive, other prose | `flow report`, `flow log archive`, `flow reflow` | `references/log.md` |
 | many writes in one run | `flow batch` | `references/batch.md` |
 | the project | `flow init`, `flow doctor`, a bulk operation with `--from` or `--plan` | `references/project.md` |

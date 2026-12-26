@@ -1,6 +1,6 @@
 # The record of runs
 
-This file holds `flow run`, and a session opens it when it records what a subagent did, writes its log entry's model line, or meets the freeze check's failure on a run.
+This file holds `flow run` and `flow role`, and a session opens it when it dispatches a subagent for a role, records what a subagent did, writes its log entry's model line, or meets the freeze check's failure on a run.
 
 ## The record
 
@@ -19,6 +19,28 @@ A `writer` line is of one finding, so it replaces none and none replaces it.
 | `cold-reader` | the landing's reader of the packet | `matched`, `mismatch` |
 | `second-reader` | a fresh reader of findings' titles and summaries | none; a verdict a finding, `supported`, `overstated`, `not-supported`, `could-not-check` |
 | `other` | any other run | any one lowercase word, or none |
+| a role of `[roles]` | the project's own | those its `outcomes` lists; any one lowercase word where it lists none, as `other` |
+
+## The bindings
+
+`flow.toml` binds, both optional, what a dispatch passes for a role; `flow init` writes them commented.
+
+```toml
+[roles.prover]
+tier = "default"
+effort = "medium"
+
+[tiers.claude-code]
+default = "sonnet"
+```
+
+A role names a tier, a word of `[tiers.HARNESS]`, and an effort, the word the harness's dispatch takes, passed as written; `[tiers]` is the only place a model is named.
+A role bound beside the kit's five is a role `flow run add` takes; `outcomes` lists what its lines may carry, `[]` for none, and on a kit's role replaces the kit's list, `second-reader` taking none.
+A role's, a tier's and a harness's name is one lowercase word (letters, digits, hyphens).
+
+`flow role prover` prints what a dispatch of the role passes, and writes nothing: `prover: model sonnet, effort medium (tier default, claude-code)`.
+Of a role not bound it prints that the dispatch names no model and no effort, and where the tier has no model for the harness, or no harness is known, it says so in the model's place.
+With no name it prints every role; `--harness NAME` names a harness, `claude-code` where `CLAUDECODE` is `1`; `--json` gives `role`, `bound`, `tier`, `model`, `effort`, `harness` and `outcomes`.
 
 ## The commands
 
