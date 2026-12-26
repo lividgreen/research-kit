@@ -1,4 +1,4 @@
-# formal: Lean 4 proofs by a coding agent, handed off and checked
+# formal: Lean 4 proofs by a coding agent, handed off, checked
 
 A plugin for Claude Code and other coding agents that hands Lean 4 proof work to a separate agent session and checks what comes back before any of it enters a document.
 

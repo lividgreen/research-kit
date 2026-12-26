@@ -8,7 +8,7 @@ metadata:
   script: scripts/formal.py
 ---
 
-# Landing a handback: checking what a Lean 4 proof session reports
+# Lean 4 proof landing: checking what a prover session reports
 
 This skill checks the work a Lean 4 proof session reports, against the repository and not the report, before any of it is committed or cited.
 
