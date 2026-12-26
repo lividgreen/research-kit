@@ -1,4 +1,4 @@
-# The landing: checking a coding agent's Lean 4 proofs against the tree
+# Lean 4 proofs from a coding agent, checked against the tree
 
 How research-kit checks a Lean 4 proof that a coding agent wrote: nothing is taken from the agent's report and everything from the repository.
 

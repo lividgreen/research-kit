@@ -8,7 +8,7 @@ metadata:
   requires: land
 ---
 
-# Handing work to the prover: the prompt for a Lean 4 proof session
+# Lean 4 proof handoff: the prompt for a prover session
 
 This skill writes the prompt that sends a piece of Lean 4 proof work to a separate agent session.
 

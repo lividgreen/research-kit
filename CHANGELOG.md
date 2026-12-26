@@ -4,6 +4,11 @@ Each release is a tag; the version is read from the tag and the version fields `
 
 ## Unreleased
 
+The repository:
+
+- Six page titles are 60 characters or fewer and lead with the words people search for, the project card's summary is under 160 characters, and the tests hold both limits.
+- `docs/development.md` no longer links into the website's private repository, and its link to the project's page carries `www.`.
+
 ## v0.18.0 — 2026-12-23
 
 **Upgrading**: move the plugins and the hooks' `rev` as [Install](docs/install.md#following-the-releases) says and restart; no record changes, and the index is the same.

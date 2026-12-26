@@ -103,7 +103,7 @@ The announcement needs the repository secret `WWW_DISPATCH_TOKEN`, a fine-graine
 
 ## The website
 
-[research-kit.livid.work](https://research-kit.livid.work) is this repository's Markdown at the latest tag, rendered by the [www.livid.work](https://github.com/lividgreen/www.livid.work) repository; nothing here builds or configures it.
+[research-kit.livid.work](https://research-kit.livid.work) is this repository's Markdown at the latest tag, rendered by the `www.livid.work` repository (a private repository); nothing here builds or configures it.
 What it renders:
 
 | Repository path | Route | Notes |
@@ -114,10 +114,10 @@ What it renders:
 | `CHANGELOG.md` | `/changelog/` | Linked from the version in the header |
 | `plugins/<plugin>/README.md` | `/plugins/<plugin>/` | |
 | `plugins/<plugin>/skills/<skill>/SKILL.md` | `/plugins/<plugin>/skills/<skill>/` | The frontmatter's `name` and `description` feed the skills list of the navigation |
-| `docs/project-card.md` | not rendered | The project's card on [www.livid.work](https://livid.work/projects/research-kit/), copied there at each release with its links rewritten; the tests hold it to the card's rules |
+| `docs/project-card.md` | not rendered | The project's card on [www.livid.work](https://www.livid.work/projects/research-kit/), copied there at each release with its links rewritten; the tests hold it to the card's rules |
 | anything else, `README.md` included | not rendered | A relative link to it is rewritten to the file on GitHub at the tag; an image to its raw URL |
 
 On every page the first heading is the page title, removed from the body, and every page also exists as `<route>.md`, the source file as is.
 `README.md` is GitHub's front page and is not rendered: it follows README conventions, with the badges and the install commands, and points at the site; `docs/index.md` is the site's home and carries no badges.
-The card's rules are the website's [project convention](https://github.com/lividgreen/www.livid.work/blob/main/PROJECT-CONVENTION.md): a front matter with `title`, `summary`, `tags` and `status`, a body starting at a level-2 heading, and relative links.
+The card's rules are the website's project convention: a front matter with `title`, `summary`, `tags` and `status`, a body starting at a level-2 heading, and relative links.
 So the documents link each other by relative path only, as the tests already require (every relative link must resolve), and carry no HTML; the README alone does, for its logo and the dashboard's picture in light and dark, which Markdown cannot say; `docs/README.md` does not list `index.md`, which the site's header links; a document is added to the site by a line in `docs/README.md`, whose sections order the list by the kit and then by plugin while the site's navigation is that list flat, so a page's label says what it is of (`The formal setup`).

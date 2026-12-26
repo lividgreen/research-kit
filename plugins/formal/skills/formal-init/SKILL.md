@@ -8,7 +8,7 @@ metadata:
   requires: land
 ---
 
-# Setting the prover side up: a Lean 4 workspace for a coding agent
+# Lean 4 workspace setup: the prover side for a coding agent
 
 This skill sets a project's Lean 4 workspace up for proof sessions run by a coding agent, and checks a setup that exists.
 

@@ -56,6 +56,32 @@ def source_of(path, names):
     return out
 
 
+def first_titles():
+    """Each tracked Markdown page but the changelog with its first level-1 heading, outside front matter and code fences; a walk where git cannot list them."""
+    try:
+        pages = subprocess.run(["git", "ls-files", "-z", "*.md"], capture_output=True, text=True, cwd=ROOT, check=True).stdout.split("\0")
+    except (OSError, subprocess.CalledProcessError):
+        pages = []
+    if not any(pages):  # a source archive: no git, or no repository around the files
+        walked = (p.relative_to(ROOT) for p in ROOT.rglob("*.md"))
+        pages = [p.as_posix() for p in walked if not any(part.startswith(("_", ".")) and part != ".github" for part in p.parts)]
+    for page in sorted(filter(None, pages)):
+        if page == "CHANGELOG.md" or not (ROOT / page).is_file():
+            continue
+        text = re.sub(r"\A---\n.*?\n---\n", "", (ROOT / page).read_text(encoding="utf-8"), flags=re.S)
+        fence = ""
+        for line in text.splitlines():
+            mark = re.match(r" {0,3}(`{3,}|~{3,})", line)
+            if fence:
+                if mark and mark.group(1).startswith(fence) and not line[mark.end():].strip():
+                    fence = ""
+            elif mark:
+                fence = mark.group(1)
+            elif line.startswith("# "):
+                yield page, line[2:].strip()
+                break
+
+
 def selftest(path, *share):
     """One script's selftest, as (whether it passed, the last line it wrote, what it wrote to standard output).  A run over the limit is stopped and fails;
     the child is unbuffered (`-u`), so that what it had written by then is still there to read."""
@@ -535,6 +561,8 @@ def main():
     check("the card's title is one line of 120 characters at most", 0 < len(keys.get("title", "").strip()) <= 120)
     check("the card's summary is one plain paragraph of 500 characters at most, quoted where it holds a colon and a space",
           0 < len(summary.strip("\"'")) <= 500 and (": " not in summary or summary[:1] in "\"'"))
+    check("the card's summary is 160 characters at most, what a search result shows of it",
+          len(summary.strip("\"'")) <= 160, f"docs/project-card.md is {len(summary.strip(chr(34) + chr(39)))}")
     check("the card's tags are a list and its status is active, shipped or archived",
           re.fullmatch(r"\[[^\]]*\]", keys.get("tags", "[]").strip()) is not None and keys.get("status", "active").strip() in ("active", "shipped", "archived"))
     body = head.group(2) if head else ""
@@ -542,6 +570,10 @@ def main():
     check("the card's body has no level-1 heading and starts at level 2",
           not re.search(r"^# ", body, re.M) and (first is None or first.group(1) == "##"))
     check("no link destination of the card holds a parenthesis", not re.search(r"\]\([^)\s]*\([^)]*\)", body))
+
+    print("the page titles a search result shows")
+    long_titles = [f"{page} is {len(title)}" for page, title in first_titles() if len(title) > 60]
+    check("the first level-1 heading of every tracked Markdown page but the changelog is 60 characters at most", not long_titles, ", ".join(long_titles))
 
     print("the logo www.livid.work reads from the release tag (docs/assets/logo/)")
     logo_dir = ROOT / "docs/assets/logo"

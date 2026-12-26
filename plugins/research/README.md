@@ -1,4 +1,4 @@
-# research: a research project's records and references for a coding agent
+# research: a coding agent's research records and references
 
 A plugin for Claude Code and other coding agents that keeps a research project's ideas, questions, tasks, findings and cited works as checked Markdown files in the project's own repository.
 
