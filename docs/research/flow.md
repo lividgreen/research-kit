@@ -100,6 +100,7 @@ A reference says nothing of order: cards may be minted ahead, and where they hav
 | a record's tags after its mint | `flow tag task-0001 +upkeep -research` |
 | a body appended to, under the date, with no file name guessed | `flow note task-0001 --body FILE` |
 | a card's statement replaced, what it read kept in a dated note | `flow restate task-0001 --body FILE`, `flow restate task-0001 --body FILE --note "why"` |
+| a line in [the record of runs](#the-record-of-runs) for a subagent's run or the session's own | `flow run add 1a2b3c --role prover --for task-0001 --outcome landed`, `flow run add --rest --role other`, `flow run add 4d5e6f --role second-reader --verdict finding-0001:supported` |
 
 A record has two fields for what it is: `title`, a line that says what the card is, and `summary`, a paragraph that explains it, or `null`.
 A title is at most `[card] title_max` characters (100 where unset) and never empty, a summary at most `[card] summary_max` (500), one line of the file with no newline in it, both counted in characters; a mint or a set over a limit is refused, the refusal giving the length, the limit, where the rest goes, the summary for a title and the body for a summary, and, on a line of its own, the text cut at the limit (`at the limit it reads: «…»`).
@@ -279,6 +280,48 @@ A command that would write the ranks file while a line of it is no item refuses 
 `flow rank ID N --insert` prints, after the `changed` line of a question's `checked` date, which is the one record a ranking writes, `ranked ID (rank N) — Title` for the card it placed, then a `re-ranked` line for each card it moved.
 The [skill](../../plugins/research/skills/flow/SKILL.md) names every flag, and the kit's tests hold it to the script.
 
+### The record of runs
+
+A project can keep, beside its records, what model and effort each run of a model ran at and what came of it: `[paths] runs` names the directory, and with no such key nothing is written.
+It is the instrument and no more: the flow records and counts, and claims nothing about the effect of a model or an effort.
+
+The record is one file a month, `YYYY-MM.jsonl`, the month of each line's date, one JSON object a line, appended and never rewritten.
+
+| Key | What it holds |
+| --- | --- |
+| `date` | the day the line was written |
+| `session`, `agent` | the session's id as the harness gives it, or `null`; the subagent's, or `null` for the session itself |
+| `role` | `writer`, `prover`, `cold-reader`, `second-reader` or `other` |
+| `harness`, `harness_version` | `claude-code` and its version, the word `--harness` gave, or `null` |
+| `model`, `effort` | what the run ran at, as stated, or `null` |
+| `source` | `harness` where the hook's statement gave them, `session` where `--model` or `--effort` did, `none` |
+| `named` | the model and effort the dispatch named; `null` for the session itself and where no dispatch was seen |
+| `dispatcher` | who dispatched the run and what it ran at then; `null` as `named` is |
+| `tokens`, `duration_ms` | the run's, where the harness gave them |
+| `for`, `produced` | the ids of the records the run worked on or read, and of those it produced |
+| `outcome` | one word of the role's: `landed`, `walled`, `refuted`, `withdrawn` for a prover, `matched`, `mismatch` for a cold reader, any lowercase word for `other`, none for a writer |
+| `verdicts` | a second reader's, a finding each: `supported`, `overstated`, `not-supported` or `could-not-check`, and whether the finding was changed |
+
+A later line with the same session and agent, the agent not `null`, replaces the earlier one in every reading, which is how an outcome known later is written.
+A `writer` line is of one finding, so it replaces none and none replaces it.
+
+What a run ran at is the harness's statement and never what a dispatch asked for.
+Under Claude Code the plugin's hook appends it to a *spool* of the session's on this machine, `SESSION.jsonl` in the directory `RESEARCH_KIT_STATE` names, else `$XDG_STATE_HOME/research-kit/runs`, else `~/.local/state/research-kit/runs`; the spool is no part of the repository.
+Another agent has no such hook, and its session records a run with `--model` and `--effort`, or with neither.
+
+A finding's mint, `flow finding` or a `finding` row of `flow batch`, appends the line of role `writer` with the record and prints `run recorded: writer …`; a refused mint or batch leaves no line, and `flow split` and a composite's parts write none.
+The writer is taken from the newest statement of a running context in the spool, which is the command's own unless two contexts of one session start a flow command in the same instant: a heuristic at that one point.
+
+- `flow run pending` lists the session's subagents that stopped and have no line, oldest first, each with its id, type, what it ran at, what its dispatch named and the dispatch's description.
+- `flow run add [AGENT…] --role ROLE [--for ID…] [--produced ID…] [--outcome WORD] [--verdict ID:WORD[:changed]…]` writes a line a run; AGENT is an id from the spool or a prefix of exactly one, `--rest` takes every pending run, and with neither the line is the session's own.
+  `--elsewhere` records a run outside this session, such as a prover the person ran in a session of their own: its line names no session, and the spool is not read for it.
+  `--model`, `--effort` and `--harness` are taken only where the harness stated nothing for the run.
+  Every refusal comes before the one write, so several agents are recorded all or none.
+- `flow run list [--role R] [--since DAY] [--session ID]` prints the record, the newest line of each run; `--count` prints a row for each role, model, effort and outcome or verdict with its count, a second reader's line counted once a verdict and `changed` in a column of its own; `--json` prints the lines whole, as `runs`.
+- `flow run line` prints the one line a log entry carries: the session's models and efforts in order, the harness, the subagent runs recorded and pending, and the plugin's version.
+
+`--session ID` names a session other than the one the command runs in, `CLAUDE_CODE_SESSION_ID`, for `pending`, `add` and `line`.
+
 ### `flow forms`
 
 `flow forms` is a read that writes no record, and `--offered` below is its one write, of a line of `flow.toml`.
@@ -437,7 +480,7 @@ It refuses nothing, fails nothing, warns of nothing afterwards and asks for no r
 ## The files it keeps
 
 The records live under the directory `flow.toml` binds (`records/` by default), one subdirectory per kind and an archive for the closed tasks; [Flow cards](flow-cards.md) specifies them.
-Three files stand beside them.
+Three files stand beside them, and the directory of [the record of runs](#the-record-of-runs) where `[paths] runs` is bound.
 
 `INDEX.md` is written by `flow index`, and refreshed by every transition, never by hand; `flow check` fails when it differs from a fresh render.
 Its sections, in order: the counts by kind and state, a finding's by the forms its evidence carries; `Due`, where an open task has a due date, soonest first; `Next (ranked)`, each item by its title, a question with what it serves, a `waits:` line for each parking or block it carries, `parked since DATE — …` or `blocked on X, Y, since DATE — …` and, on a held card, `held by` its holder; `Hand`, one subsection per owner with the cards held, each with its kind or its tags, its drawn date and its references, then the owner's deck, the cards that are theirs and in no hand, each with what it waits on; `Goals`, where a goal is open, each by its title with the open questions serving it; `Directions`, the open ones with their dates and the open questions serving each; `Ready`, the open tasks in no hand by size, with their tags, their references, their deck where it is an owner's and their waits; `Open questions`, those neither parked nor blocked, by their checked date; `Parked or blocked questions`; `Tasks all closed, not read since`, the open questions the check's warning names, by the same rule; `Recent findings`, the newest `[index] recent_findings` of them, in the order of their value, each with its forms and, where it is judged, its level; `Settled, do not re-open`, the wrong and impossible questions and those tagged `do-not-reopen`; and `Heap`, the open ideas in the common deck, the oldest listed, each closing its bracket with `fresh` where it produced nothing or `produced N` for the cards its `consumed_by` lists, and its count line saying how many of them are fresh.
@@ -518,6 +561,7 @@ index = "records/INDEX.md"          # generated by `flow index`; `flow check` fa
 archive = "records/archive"         # closed tasks move here at their closing transition
 inbox = "INBOX.md"                 # the person's inbox: dropped between sessions, read at the next one's start
 ranks = "records/RANKS.md"          # the ranked list, first to last, one card a line; written by `flow rank` and the closings
+runs = "records/runs"               # the record of runs, one line a run in a file a month; written by `flow run add` and by a finding's mint
 log = "WORKLOG.md"                 # the dated log whose top entry `flow state` prints
 log_archive = "WORKLOG-archive"   # `flow log archive` moves the old entries here verbatim, one file per month
 # reflow_module = "scripts/reflow.py"   # exports reflow_text(text): one sentence per line; built-in otherwise
@@ -678,6 +722,7 @@ A commit that stages some of a transition's files and not the rest fails, as the
 | V23 | a record cites a library key the library does not hold, or an extract its card does not carry; or the library did not answer |
 | V24 | a live record's body links a repository path that is not in the tree, or one outside it, absolute or climbing above the root by `..` (a Markdown link's target, root-relative; a URL, a bare anchor and a path in backticks are prose) |
 | V25 | a question in the state `answered` names in `answered_by` a finding that was removed; the message carries the two commands, `flow reopen Q --reason R` and, once it is reopened, `flow remove Q --reason R`, and the question is reopened, answered again with a finding that stands, or, where it never was a question, reopened and removed with that reason |
+| V26 | a line of the record of runs is no JSON object, lacks a key or holds an unknown one, or a value of the wrong kind; its `date` is no day, lies in the future or is of another month than its file; its role is neither the kit's nor bound; an id of `for`, `produced` or a verdict that no record carries (a removed record is a record still); an outcome outside its role's; a verdict's word outside the four; a `second-reader` line with no verdict; a `source` outside the three, or `none` with a model or an effort; each named by its file and line |
 | D1 | a label in a document `[documents] globs` names, `<!-- ID -->` or in LaTeX `% ID`, names no record of the project, a removed record, or a record that is neither a finding nor a question |
 | D2 | a label names a finding that is not standing, or a question that is not open |
 | D3 | a label is misplaced: alone on its line with a blank line above it, under another label alone on its line, or with nothing above it; or a part carries two labels |
@@ -698,7 +743,8 @@ Whether a document may cite it is another claim, the [`formal`](../formal/land.m
 
 - the log's top entry is not dated today, and the tree has changed since the commit of the newest committed entry, another's commit on a shared repository included;
 - the log's top entry is dated today and holds no Freeze paragraph, the line saying what to add; this part reads the log alone, with no git;
-- a record changed since that commit, and no line the log gained since that commit names its id, in an entry added or in the committed entry extended: the entry the commit holds describes a record as it stood then, so a record it names and that changed since is asked for again.
+- a record changed since that commit, and no line the log gained since that commit names its id, in an entry added or in the committed entry extended: the entry the commit holds describes a record as it stood then, so a record it names and that changed since is asked for again;
+- where the record of runs is bound, a subagent of this session, `CLAUDE_CODE_SESSION_ID`'s, has stopped and has no line there; with no spool for the session, or no such variable, this part decides nothing and fails nothing.
 
 An entry names an id by writing it out, or by a range of the same prefix and digit width, `finding-0015…0035` (an en dash or three dots for the ellipsis, written with no spaces around it), which names every id of that prefix from 0015 to 0035; a range whose second number is smaller than the first, such as `finding-0035…0015`, names only the first id, which is written out.
 A ranking changes no record, the ranked list being a file of its own, so the entry names no card for its place on the list.
@@ -786,6 +832,9 @@ The `whatsnext` and `freeze` skills still open by loading `flow` where it is not
 - **answered, wrong, impossible** — a question settled by the one finding that answers it; shown stated incorrectly, with a reason; shown unanswerable by a finding; wrong and impossible ones are listed under "Settled, do not re-open".
 - **reopen** — a closed question back to open, its answer and its closing cleared, a dated note keeping what it was; refused on a question tagged `do-not-reopen`.
 - **remove** — an open idea, an open question, an open task never started or a standing finding dropped with a dated reason in `closed`; its card is kept, opened by its id, and in no list or count of the index.
+- **run** — one run of a model: a session, or a subagent of one.
+- **role** — what a run was for, which says what outcomes its line may carry.
+- **spool** — the file on this machine in which the hook keeps what the harness stated of one session.
 - **the notice** — the line a transition prints under a record whose state it changed, or that it parked, unparked, blocked or unblocked, naming the records that refer to it; it refuses nothing.
 - **park, block** — an open question or an open task set aside by decision, with a date, a reason and revival triggers where known, or waiting on a task, a question, a date written alone or words; both may hold at once, the rank stays, and the lists mark the wait; never for lacking a route.
 - **blocked** — calculated, never marked: a record is blocked while an item of its block holds, a record until it is settled, a date until that day, words until removed by hand.

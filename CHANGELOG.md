@@ -4,6 +4,13 @@ Each release is a tag; the version is read from the tag and the version fields `
 
 ## Unreleased
 
+The `research` plugin:
+
+- A record of runs, where `[paths] runs` binds it (`flow init` writes it set; a project set up earlier adds the line, which `flow doctor` notes): one line a run of a model, with its role, its model and effort, what the dispatch named and what came of it, in one `.jsonl` file a month.
+- A new hook, on a subagent's stop, a dispatch and a flow command, keeps what Claude Code states of each run in a spool on the machine; a restart loads it.
+- `flow run pending`, `flow run add`, `flow run list` and `flow run line` record and read the runs; a finding's mint writes its writer's line, and `flow run line` is the model line of a log entry.
+- `flow check` holds the record (V26), and `flow state --check` fails a session with a subagent that has no line.
+
 The repository:
 
 - Six page titles are 60 characters or fewer and lead with the words people search for, the project card's summary is under 160 characters, and the tests hold both limits.

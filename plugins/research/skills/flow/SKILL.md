@@ -175,13 +175,14 @@ An entry and a note are dated the day they are written: a session that crosses m
 A session that lands one thing after another adds an entry at each landing, several on one day, and rewrites none: the newest entry's State paragraph and headline are the present ones, and the checks read the records' names from every line the log gained.
 A session's entry says in one sentence what its own approach to a card was, formed before it read what earlier work left, and which approach it took, as the `method` skill's "The problem before the plan" has it.
 Every entry carries a paragraph labelled `**Decided alone.**` of what the agent decided without the person, `nothing` where it decided nothing, so that a reversal costs the person one word.
-Every entry names, in one line, the model and the plugin's version the session ran on, the version being at the end of `flow state`'s first line.
+Every entry names, in one line, the model and the plugin's version the session ran on, the version being at the end of `flow state`'s first line; where the project keeps the record of runs (`[paths] runs`), that line is the one `flow run line` prints, carried as printed.
 
 `flow state --check`, at the freeze, decides what a machine can see of it and prints one line per failure:
 
 - the log's top entry is not dated today while the tree has changed since the commit of the newest committed entry — any commit since, on a shared repository another's as well;
 - the log's top entry is dated today and holds no Freeze paragraph, the line saying what to add; it is read from the log alone, without git;
-- a record changed since that commit, and no line the log gained since that commit names its id, in an entry added or in the committed entry extended: written out, or within a range of the same prefix and width, `finding-0015…0035` (an en dash or three dots for the ellipsis, written with no spaces around it) naming every id from 0015 to 0035; the entry the commit holds describes a record as it stood then, so a record it names and that changed since is asked for again; a ranking changes no record, the ranked list being a file of its own, so the entry names no card for its place on the list.
+- a record changed since that commit, and no line the log gained since that commit names its id, in an entry added or in the committed entry extended: written out, or within a range of the same prefix and width, `finding-0015…0035` (an en dash or three dots for the ellipsis, written with no spaces around it) naming every id from 0015 to 0035; the entry the commit holds describes a record as it stood then, so a record it names and that changed since is asked for again; a ranking changes no record, the ranked list being a file of its own, so the entry names no card for its place on the list;
+- a subagent of this session, by the harness's own statement, has no line in the record of runs, where the project keeps one; `flow run pending` lists them.
 
 It prints each hand's held cards for the State paragraph, each with its drawn date and its age in days, and fails on none: each hand continues its own work.
 An inbox holding items fails nothing, since the next session reads it.
@@ -195,7 +196,7 @@ What it cannot see stays the session's, and it prints those steps as a checklist
 
 ## The commands and where the rest is
 
-The rest of this skill is in eight files under `references/` beside this one, each opened when the work reaches it; a session that only reads the state, writes a note and a log entry and runs the checks needs none of them.
+The rest of this skill is in nine files under `references/` beside this one, each opened when the work reaches it; a session that only reads the state, writes a note and a log entry and runs the checks needs none of them.
 Each is read with the agent's file tool at this skill's own path (`${CLAUDE_PLUGIN_ROOT}/skills/flow/references/…` under Claude Code).
 
 | The work | The commands | Read first |
@@ -208,6 +209,7 @@ Each is read with the agent's file tool at this skill's own path (`${CLAUDE_PLUG
 | splitting a card | `flow split`, `flow balance` | `references/balance.md`, since a split is judged by its criterion and its plan decides every link |
 | a record's fields | `flow set`, `flow ref`, `flow serves`, `flow tag` | `references/fields.md` |
 | evidence | `flow evidence`, `flow crosscheck` | `references/evidence.md` |
+| the record of runs | `flow run pending`, `flow run add`, `flow run list`, `flow run line` | `references/runs.md` |
 | the reports, the log's archive, other prose | `flow report`, `flow log archive`, `flow reflow` | `references/log.md` |
 | many writes in one run | `flow batch` | `references/batch.md` |
 | the project | `flow init`, `flow doctor`, a bulk operation with `--from` or `--plan` | `references/project.md` |

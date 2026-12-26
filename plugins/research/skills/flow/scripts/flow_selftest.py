@@ -1354,6 +1354,14 @@ def section_01():
                in [x["msg"] for x in plant("a rank field of an older model on a record", "V3", lambda R: raw_edit(R, q3, lambda fm: fm.update(rank=1)))])
         plant("a card in a deck of an owner [hand] does not list", "V3", lambda R: raw_edit(R, q3, lambda fm: fm.update(owner="nobody")))
         plant("body not one sentence per line", "V19", lambda R: R[q].path.write_text(render(R[q].fm, "One sentence. Two sentences on a line.\n")))
+        def bad_run(recs):
+            cfg.runs = root / "runs"
+            cfg.runs.mkdir()
+            (cfg.runs / f"{today[:7]}.jsonl").write_text("no line\n", encoding="utf-8")
+        plant("a line of the record of runs that is no JSON object", "V26", bad_run)
+        (cfg.runs / f"{today[:7]}.jsonl").unlink()
+        cfg.runs.rmdir()
+        cfg.runs = None
         plant("a citation of a key the library does not hold", "V23",
               lambda R: R[q].path.write_text(render(R[q].fm, "As lib:nobody2000 states.\n")))
         plant("a citation of an extract the library's card does not carry", "V23",
@@ -7424,7 +7432,338 @@ def latex_selftest():
         expect("planted: a LaTeX label naming no record is D1, one under a blank line D3", sorted(x["code"] for x in say(["check"])[1]["problems"] if x["code"][0] == "D") == ["D1", "D3"])
 
 
-SECTIONS = [section_01, section_02, section_03, section_04, section_05, section_06, section_07, section_08, section_09, section_10, section_11, section_12, section_13, section_14, section_15, section_16, section_17, section_18, section_19, section_20, section_21, section_22, section_23, section_24, section_25, section_26, section_27, section_28, section_29, section_30, section_31, section_32, section_33, lambda: staged_selftest(expect), latex_selftest]
+def section_34():
+    # the record of runs: the writer's line at a mint, `flow run`, V26 and `state --check`, against a spool written by hand
+    with tempfile.TemporaryDirectory() as tmp:
+        root, state = Path(tmp) / "project", Path(tmp) / "state"
+        root.mkdir()
+        state.mkdir()
+        do_init(root, build_parser().parse_args(["init"]))
+        held = {k: os.environ.get(k) for k in ("RESEARCH_KIT_STATE", "CLAUDE_CODE_SESSION_ID")}
+        os.environ["RESEARCH_KIT_STATE"] = str(state)
+        os.environ["CLAUDE_CODE_SESSION_ID"] = session = "sess:one/two-0000"
+        try:
+            run_cases(root, state, session, Path(tmp))
+        finally:
+            for k, v in held.items():
+                os.environ.pop(k, None) if v is None else os.environ.update({k: v})
+
+
+def run_cases(root, state, session, tmp):
+    today = "2026-09-25"
+    cfg = Config(root)
+    (root / "papers").mkdir()
+    (root / "papers" / "a.md").write_text("# A\n\n**Theorem 1.** Something.\n", encoding="utf-8")
+    runs = cfg.runs / "2026-09.jsonl"
+    spool = state / "sess_one_two-0000.jsonl"
+    record = lambda: [json.loads(x) for x in runs.read_text(encoding="utf-8").splitlines()] if runs.is_file() else []
+
+    def say(argv, ok=True, c=None):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc, p = dispatch(c or cfg, minted(argv), today=today, as_json=False, quiet=False)
+        if (rc == 0) != ok:
+            expect(" ".join(argv[:4]) + (" runs" if ok else " refused"), False)
+            print("      ", (out.getvalue() + err.getvalue()).strip()[-400:])
+        return out.getvalue() + err.getvalue(), p
+
+    def stated(event, agent=None, model="m-root", effort="high", at="10:00", **more):
+        return {"event": event, "time": f"2026-09-25T{at}:00Z", "session": session, "agent": agent, "model": model, "effort": effort,
+                "harness": "claude-code", "harness_version": "2.1.358", **more}
+
+    def sent(agent, model, effort, description="Prove the lemma"):
+        return {"event": "dispatch", "time": "2026-09-25T10:01:00Z", "session": session, "agent": agent, "subagent_type": "prover",
+                "dispatcher": {"agent": None, "model": "m-root", "effort": "high"}, "description": description,
+                "named": {"model": model, "effort": effort}, "resolved_model": "m-sub", "tokens": 1200, "duration_ms": 3400, "background": False}
+
+    write = lambda *lines: spool.write_text("".join((x if isinstance(x, str) else json.dumps(x)) + "\n" for x in lines), encoding="utf-8")
+
+    expect("flow init binds the record of runs under the records directory, and no run directory stands before a line is written",
+           cfg.runs == root / "records" / "runs" and not cfg.runs.exists())
+    mint = ["finding", "The first", "--evidence", "stated:papers/a.md#Theorem 1"]
+    said, p = say(mint)
+    first = p["created"][0]
+    expect("a mint with no spool writes the writer's line with nulls and `source` none, the session kept",
+           record() == [{"date": today, "session": session, "agent": None, "role": "writer", "harness": None, "harness_version": None,
+                         "model": None, "effort": None, "source": "none", "named": None, "dispatcher": None, "tokens": None,
+                         "duration_ms": None, "for": [], "produced": [first], "outcome": None, "verdicts": []}]
+           and tuple(record()[0]) == RUN_KEYS and "run recorded: writer session\n" in said)
+    write("{torn", {"event": "unknown"}, stated("self", model="m-old", effort="low", at="09:00"), stated("self", model="m-root", effort="high"))
+    said, p = say(["finding", "The second", "--evidence", "stated:papers/a.md#Theorem 1"])
+    second = p["created"][0]
+    expect("a mint with a spool writes the writer's line with the newest self line's model and effort, a torn line skipped",
+           record()[-1] | {"harness_version": "2.1.358", "model": "m-root", "effort": "high", "source": "harness", "produced": [second]} == record()[-1]
+           and "run recorded: writer session m-root at high" in said and said.index("created ") < said.index("run recorded") and p["runs"] == record()[-1:])
+    was = runs.read_bytes()
+    say(["finding", "Refused", "--evidence", "stated:papers/gone.md#Theorem 1"], ok=False)
+    say(["finding", "Refused", "--evidence", "stated:papers/a.md#Theorem 1", "--answers", "question-0099"], ok=False)
+    rows = tmp / "rows.jsonl"
+    row = lambda title, **more: {"do": "finding", "title": title, "summary": "s", "evidence": "stated:papers/a.md#Theorem 1", **more}
+    batch = lambda *lines: (rows.write_text("".join(json.dumps(x) + "\n" for x in lines), encoding="utf-8"), say(["batch", str(rows)], ok=len(lines) < 3))[1]
+    batch(row("Batch one"), row("Batch two"), {"do": "make", "task": "task-0099", "resolution": "no"})
+    expect("a refused mint writes no line, and a batch of two findings with a third row refused writes none", runs.read_bytes() == was)
+    month = runs.read_bytes()
+    runs.unlink()
+    cfg.runs.rmdir()
+    batch(row("Batch one"), row("Batch two"), {"do": "make", "task": "task-0099", "resolution": "no"})
+    expect("a refused batch removes the file and the directory it made", not cfg.runs.exists())
+    cfg.runs.mkdir()
+    runs.write_bytes(month)
+    said, p = batch(row("Batch one", **{"as": "f"}), {"do": "note", "id": "@f", "body": "Noted."})
+    third = p["created"][0]
+    expect("a finding of a batch known as @NAME has its real id in `produced`, and its line is among the row's",
+           record()[-1]["produced"] == [third] and "row 1: run recorded: writer" in said)
+    # an undo takes out its own bytes and no other's
+    runs.write_bytes(b'{"torn')
+    _JOURNAL.clear()
+    append_runs(cfg, today, [{"own": 1}])
+    with open(runs, "ab") as fh:
+        fh.write(b'{"other": 2}\n')
+    rollback()
+    expect("an append goes on a line of its own after a torn one, and its undo keeps what was appended after it",
+           runs.read_bytes() == b'{"torn{"other": 2}\n')
+    runs.unlink()
+    cfg.runs.rmdir()
+    _JOURNAL.clear()
+    append_runs(cfg, today, [{"own": 1}])
+    with open(runs, "ab") as fh:
+        fh.write(b'{"other": 2}\n')
+    rollback()
+    expect("a file the command made stays where another line came into it", runs.read_bytes() == b'{"other": 2}\n')
+    runs.write_bytes(month)
+
+    # pending and add
+    task = say(["task", "Prove it"])[1]["created"][0]
+    a1, a2, a3 = "abc111111111", "abc222222222", "def333333333"
+    write(stated("self"), stated("stop", a1, "m-sub", "low", agent_type="prover"), sent(a1, "sonnet", "low", 'Prove "it"\nnow'),
+          stated("stop", a2, "m-sub", "medium", agent_type="reader"), sent(a2, None, None),
+          {"event": "stop", "time": "2026-09-25T10:02:00Z", "session": session, "agent": a3, "agent_type": "Explore", "model": None,
+           "effort": None, "harness": None, "harness_version": None},
+          stated("self", a1, "m-sub", "low", agent_type="prover"), stated("self", model="m-new", effort="high", at="11:30"),
+          stated("self", model="m-new", effort="high", at="11:40"))
+    said, p = say(["run", "pending"])
+    expect("run pending lists the stopped agents, oldest first, with what each ran on and what its dispatch named",
+           [x["agent"] for x in p["pending"]] == [a1, a2, a3]
+           and f'{a1}  prover  ran m-sub at low  named sonnet, low  "Prove \\"it\\"\\nnow"' in said
+           and f"{a2}  reader  ran m-sub at medium  nothing named" in said and f"{a3}  Explore  ran no model stated  no dispatch seen\n" in said)
+    was = runs.read_bytes()
+
+    def refused(argv, why, name):
+        said = say(["run", "add", *argv], ok=False)[0]
+        expect(f"planted: {name}", why in said and runs.read_bytes() == was)
+        if why not in said:
+            print("      ", said.strip())
+
+    refused(["def", "--role", "judge"], "no role of the kit's", "a role neither the kit's nor bound is refused")
+    refused(["zzz", "--role", "other"], "no agent of the session's spool, which holds", "an agent the spool does not hold is refused, the agents listed")
+    refused(["abc", "--role", "other"], f"several agents of the spool: {a1}, {a2}", "a prefix of two agents is refused, the candidates listed")
+    refused(["def", "abc", "--role", "other"], "several agents", "several agents with one bad write nothing")
+    refused(["def", "--role", "other", "--for", "task-0099"], "--for task-0099: no record", "an id of --for that is no record")
+    refused(["def", "--role", "other", "--produced", "nope"], "--produced nope: no record", "an id of --produced that is no record")
+    refused(["def", "--role", "second-reader", "--verdict", "finding-0099:supported"], "no record has that id", "an id of --verdict that is no record")
+    refused(["def", "--role", "second-reader", "--verdict", f"{task}:supported"], "a verdict is on a finding", "a verdict on a task")
+    refused(["def", "--role", "prover", "--outcome", "matched"], "carries one of landed", "an outcome outside the role's")
+    refused(["def", "--role", "writer", "--outcome", "landed"], "carries none", "an outcome for the writer")
+    refused(["def", "--role", "other", "--outcome", "Two Words"], "one lowercase word", "an outcome of `other` that is no word")
+    refused(["def", "--role", "other", "--outcome", "done\n"], "one lowercase word", "an outcome of `other` that ends in a line break")
+    refused(["def", "--role", "second-reader", "--verdict", f"{first}:fine"], "is no verdict", "a verdict's word outside the four")
+    refused(["def", "--role", "second-reader", "--verdict", f"{first}:supported:kept"], "not ID:WORD", "a verdict of another shape")
+    refused(["def", "--role", "second-reader", "--verdict", f"{first}:supported", f"{first}:overstated"], "twice", "a finding with two verdicts")
+    refused(["def", "--role", "prover", "--verdict", f"{first}:supported"], "takes none", "--verdict with a role that carries an outcome")
+    refused(["def", "--role", "second-reader", "--outcome", "matched"], "carries no outcome", "--outcome with a second reader")
+    refused(["def", "--role", "second-reader"], "takes `--verdict", "a second reader's line with no verdict")
+    refused(["abc1", "--role", "other", "--model", "m"], "it stated m-sub at low", "--model is refused where the harness stated one")
+    refused(["def", "abc1", "--role", "other", "--effort", "max"], "it stated m-sub at low", "--effort for two agents, one stated, writes none")
+    refused(["abc1", "--role", "other", "--harness", "codex"], "it stated claude-code", "--harness is refused where the harness stated one")
+    refused(["abc1", "--role", "other", "--rest"], "not both", "AGENT with --rest")
+
+    said, p = say(["run", "add", "abc1", "--role", "prover", "--for", task, "--produced", first, "--outcome", "walled"])
+    expect("run add by a prefix writes the facts of the stop line and the dispatch line",
+           record()[-1] == {"date": today, "session": session, "agent": a1, "role": "prover", "harness": "claude-code", "harness_version": "2.1.358",
+                            "model": "m-sub", "effort": "low", "source": "harness", "named": {"model": "sonnet", "effort": "low"},
+                            "dispatcher": {"agent": None, "model": "m-root", "effort": "high"}, "tokens": 1200, "duration_ms": 3400,
+                            "for": [task], "produced": [first], "outcome": "walled", "verdicts": []}
+           and f"run recorded: prover abc11111 m-sub at low (named sonnet, low) for {task}: walled\n" == said)
+    expect("run pending no longer lists what the record holds", [x["agent"] for x in say(["run", "pending"])[1]["pending"]] == [a2, a3])
+    say(["run", "add", a3, "--role", "other", "--model", "m-x", "--effort", "max", "--harness", "codex"])
+    expect("--model is taken where the harness stated none, and the line's source is then session",
+           record()[-1] | {"model": "m-x", "effort": "max", "source": "session", "harness": "codex", "named": None, "dispatcher": None} == record()[-1])
+    say(["run", "add", a2, "--role", "second-reader", "--verdict", f"{first}:supported", f"{second}:overstated:changed"])
+    say(["run", "add", a1, "--role", "prover", "--for", task, "--outcome", "landed"])
+    say(["run", "add", "--role", "cold-reader", "--outcome", "matched"])
+    expect("with no AGENT the line is the session's own, by its newest self line with no agent",
+           record()[-1] | {"agent": None, "model": "m-new", "effort": "high", "source": "harness", "named": None} == record()[-1])
+    said, p = say(["run", "list", "--session", session])
+    got = [(x["role"], x["outcome"]) for x in p["runs"] if x["agent"] == a1]
+    expect("a second line for one run replaces the first in the list, and the session's own lines each stand",
+           got == [("prover", "landed")] and sum(x["agent"] is None for x in p["runs"]) == 3
+           and "abc22222  m-sub at medium  nothing named  1 supported, 1 overstated (1 changed)" in said)
+    ends = [(x["agent"], x["role"]) for x in p["runs"] if x["agent"] in (a1, a2)]
+    expect("a replaced line stands where its newest was written", ends == [(a2, "second-reader"), (a1, "prover")])
+    was = runs.read_bytes()
+    with open(runs, "ab") as fh:
+        fh.write((json.dumps({**next(x for x in record() if x["agent"] == a1), "session": "another"}) + "\n").encode())
+    expect("the same agent's id in two sessions is two runs",
+           [x["session"] for x in say(["run", "list"])[1]["runs"] if x["agent"] == a1] == [session, "another"])
+    runs.write_bytes(was)
+    counts = say(["run", "list", "--count"])[1]["counts"]
+    of = lambda role, word: [(x["count"], x["changed"]) for x in counts if x["role"] == role and x["outcome"] == word]
+    expect("--count reads the newest line of a run, a second reader's once a verdict, `changed` apart",
+           of("prover", "landed") == [(1, 0)] and not of("prover", "walled") and of("second-reader", "overstated") == [(1, 1)]
+           and of("second-reader", "supported") == [(1, 0)] and of("writer", "-") != [])
+    expect("run list takes --role and --since", len(say(["run", "list", "--role", "prover"])[1]["runs"]) == 1
+           and say(["run", "list", "--since", "2026-09-26"])[0] == "no run is recorded\n"
+           and "is no day" in say(["run", "list", "--since", "soon"], ok=False)[0])
+    line = say(["run", "line"])[0]
+    expect("run line gives the session's own models in order, a change a clause, a repeat and a subagent's none",
+           line == f"Session sess:one: m-root at high, then m-new at high from 11:30Z (claude-code 2.1.358); 3 subagent runs recorded, 0 pending; "
+                   f"research {cfg.script_version}.\n")
+    expect("--rest with nothing pending writes nothing", say(["run", "add", "--rest", "--role", "other"])[0] == "no run is pending\n")
+
+    # a subagent that mints, a run outside the session, a subagent that has not stopped
+    kept, m1 = (runs.read_bytes(), spool.read_bytes()), "eee666666666"
+    with open(spool, "a", encoding="utf-8") as fh:
+        fh.write(json.dumps(stated("self", m1, "m-sub", "low")) + "\n")
+    minted_two = [say(["finding", t, "--evidence", "stated:papers/a.md#Theorem 1"])[1]["created"][0] for t in ("Its first", "Its second")]
+    say(["run", "add", m1, "--role", "prover", "--outcome", "landed"])
+    mine = [(x["role"], x["produced"]) for x in say(["run", "list"])[1]["runs"] if x["agent"] == m1]
+    expect("a subagent's writer lines each stand, a finding each, and its line under another role beside them",
+           mine == [("writer", minted_two[:1]), ("writer", minted_two[1:]), ("prover", [])])
+    expect("run line counts a subagent once however many lines it has", "; 4 subagent runs recorded, 0 pending;" in say(["run", "line"])[0])
+    said, p = say(["run", "add", "--elsewhere", "--role", "prover", "--for", task, "--outcome", "landed", "--model", "m-far", "--effort", "max"])
+    expect("--elsewhere records a run outside the session, by the command's own words and none of the spool's",
+           p["runs"][0] | {"session": None, "agent": None, "model": "m-far", "effort": "max", "source": "session", "harness": None} == p["runs"][0])
+    expect("--elsewhere with no --model states nothing",
+           [(x["model"], x["source"]) for x in say(["run", "add", "--elsewhere", "--role", "prover"])[1]["runs"]] == [(None, "none")])
+    was = runs.read_bytes()
+    for more in ([a1], ["--rest"], ["--session", "x"]):
+        refused(["--elsewhere", "--role", "prover", *more], "--elsewhere is for a run outside", f"--elsewhere with {more[0]}")
+    with open(spool, "a", encoding="utf-8") as fh:
+        fh.write(json.dumps(sent("hhh777777777", "sonnet", "low")) + "\n")
+    expect("a subagent with no `stop` line is recorded with the model its dispatch resolved and no effort",
+           [(x["model"], x["effort"], x["source"]) for x in say(["run", "add", "hhh", "--role", "prover", "--outcome", "withdrawn"])[1]["runs"]] == [("m-sub", None, "harness")])
+    runs.write_bytes(kept[0])
+    spool.write_bytes(kept[1])
+
+    # with no spool, and no session id
+    other = ["--session", "another"]
+    expect("with no spool, pending and line say what is not stated",
+           say(["run", "pending", *other])[0].startswith("the harness stated nothing for this session")
+           and say(["run", "line", *other])[0] == f"Session unknown: the harness stated no model and no effort; research {cfg.script_version}.\n")
+    expect("--rest with no spool is refused", "there is none" in say(["run", "add", "--rest", "--role", "other", *other], ok=False)[0])
+
+    # the check
+    problems = lambda: [x for x in say(["check"])[1]["problems"] if x["code"] == "V26"]
+    say(["index"])
+    expect("flow check passes the lines run add wrote", not problems())
+    was = runs.read_bytes()
+    good = record()[1]
+    second_read = next(x for x in record() if x["role"] == "second-reader")
+    planted = [("[1]", "is no JSON object"), ("nonsense", "is no JSON object"), ({k: v for k, v in good.items() if k != "for"}, "lacks the key `for`"),
+               ({**good, "extra": 1}, "unknown key `extra`"), ({**good, "date": "2026-09-31"}, "is no day"),
+               ({**good, "date": "2026-09-26"}, "in the future"), ({**good, "date": "2026-08-01"}, "another month"), ({**good, "date": "2025-09-25"}, "another month"),
+               ({**good, "role": "judge"}, "no role of the kit's"), ({**good, "for": ["task-0099"]}, "no record carries the id 'task-0099'"),
+               ({**good, "produced": ["finding-0099"]}, "no record carries"),
+               ({**second_read, "verdicts": [{"id": "finding-0099", "verdict": "supported", "changed": False}]}, "no record carries"),
+               ({**good, "outcome": "landed"}, "no outcome of the role writer"),
+               ({**second_read, "verdicts": [{"id": first, "verdict": "fine", "changed": False}]}, "is no verdict"),
+               ({**second_read, "verdicts": []}, "holds no verdict"), ({**good, "source": "guess"}, "`source` 'guess'"),
+               ({**good, "source": "none", "model": "m"}, "states a model or an effort"), ({**good, "for": "x"}, "under `for`")]
+    with open(runs, "ab") as fh:
+        fh.write("".join((x if isinstance(x, str) else json.dumps(x)) + "\n" for x, _ in planted).encode())
+    n = was.count(b"\n")
+    found = [x for x in say(["check"], ok=False)[1]["problems"] if x["code"] == "V26"]
+    expect("planted: V26 fails each line of the record that is wrong, one problem a line, by file and line",
+           len(found) == len(planted) and all(why in x["msg"] and x["path"] == f"records/runs/2026-09.jsonl:{n + i + 1}"
+                                              for i, ((_, why), x) in enumerate(zip(planted, found))))
+    if len(found) != len(planted):
+        print("      ", [x["msg"] for x in found])
+    expect("run list leaves out the lines that do not read and says how many", "do not read and are left out" in say(["run", "list"])[0])
+    runs.write_bytes(was)
+    say(["remove", second, "--reason", "found false"])
+    expect("a removed record is a record still", not [x for x in say(["check"])[1]["problems"] if x["code"] == "V26"])
+
+    # the freeze's check, the views of the files
+    pending = f"1 subagent(s) of this session have no line in the record of runs: `flow run pending` lists them"
+    with open(spool, "a", encoding="utf-8") as fh:
+        fh.write(json.dumps(stated("stop", "fff444444444", agent_type="x")) + "\n")
+    checked = lambda: dispatch(cfg, ["state", "--check"], today=today, as_json=True, quiet=True)[1]
+    fails = lambda: [x["msg"] for x in checked()["problems"] if "record of runs" in x["msg"]]
+    expect("state --check fails with one pending run", len(fails()) == 1 and fails()[0].startswith(pending))
+    say(["run", "add", "--rest", "--role", "other"])
+    expect("state --check passes it after run add --rest --role other", fails() == [] and "the record of runs" in checked()["checked"])
+    del os.environ["CLAUDE_CODE_SESSION_ID"]
+    spool.write_text(json.dumps(stated("stop", "ggg555555555", agent_type="x")) + "\n", encoding="utf-8")
+    expect("with no session id state --check decides nothing of the record", fails() == [] and "the record of runs" not in checked()["checked"])
+    say(["finding", "Unnamed", "--evidence", "stated:papers/a.md#Theorem 1"])
+    expect("a mint with no session id has a null session and `source` none", record()[-1]["session"] is None and record()[-1]["source"] == "none")
+    expect("a line of no role of the kit's is taken where a config binds it",
+           (cfg.roles.__setitem__("judge", ("yes",)), say(["run", "add", "--role", "judge", "--outcome", "yes"]))[1][0].startswith("run recorded: judge"))
+    del cfg.roles["judge"]
+    os.environ["CLAUDE_CODE_SESSION_ID"] = session
+    expect("flow artifacts names no file of the record", not any("runs/" in x for x in say(["artifacts"])[1]["lines"]))
+
+    # the bindings
+    toml = (root / "flow.toml").read_text(encoding="utf-8")
+    line = next(x for x in toml.splitlines() if x.startswith("runs = "))
+    (root / "afile").write_text("x", encoding="utf-8")
+    for bad in ('"/abs/runs"', '"../runs"', '"records/../../runs"', '"afile"', '"afile/runs"', '"."', '""', "3"):
+        (root / "flow.toml").write_text(toml.replace(line, f"runs = {bad}"), encoding="utf-8")
+        try:
+            Config(root)
+            why = ""
+        except Refused as e:
+            why = str(e)
+        expect(f"planted: [paths] runs = {bad} is refused at the load", "[paths] runs" in why)
+    (root / "flow.toml").write_text(toml, encoding="utf-8")
+    expect("--print-instructions says where the record is, where it is bound", "The record of runs is `records/runs/`, one line a run" in init_instructions(root))
+    (root / "flow.toml").write_text(toml.replace(line + "\n", ""), encoding="utf-8")
+    bare = Config(root)
+    before = {p: p.read_bytes() for p in cfg.runs.iterdir()}
+    said = say(["finding", "Unbound", "--evidence", "stated:papers/a.md#Theorem 1"], c=bare)[0]
+    expect("unbound, a mint writes no line, and run add refuses with the line to add",
+           "run recorded" not in said and {p: p.read_bytes() for p in cfg.runs.iterdir()} == before
+           and 'add `runs = "records/runs"` under `[paths]`' in say(["run", "add", "--role", "other"], ok=False, c=bare)[0])
+    expect("unbound, pending, list and line say so in one line and exit 0",
+           all(say(["run", w], c=bare)[0].startswith("no record of runs is bound") and say(["run", w], c=bare)[0].count("\n") == 1
+               for w in ("pending", "list", "line")))
+    expect("unbound, the instructions name no record and the doctor notes the key",
+           "record of runs" not in init_instructions(root) and any(x["key"] == "[paths] runs" for x in doctor_notes(bare)))
+    (root / "flow.toml").write_text(toml.replace(line, 'runs = "elsewhere/runs"'), encoding="utf-8")
+    apart = Config(root)
+    say(["finding", "Apart", "--evidence", "stated:papers/a.md#Theorem 1"], c=apart)
+    expect("a record bound outside the records directory is written there", (root / "elsewhere" / "runs" / "2026-09.jsonl").is_file())
+    if shutil.which("git"):
+        gitc = ["git", "-c", "user.name=flow", "-c", "user.email=flow@selftest", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"]
+        g = lambda *argv: subprocess.run(gitc + list(argv), cwd=root, capture_output=True, text=True)
+        g("init", "-q")
+        g("add", "flow.toml")
+        g("commit", "-q", "-m", "bindings")
+        base = g("rev-parse", "HEAD").stdout.strip()
+        outside = [x["path"] for x in files_outside(apart, base)]
+        expect("the freeze report's files outside the records hold no month's file of the record",
+               "papers/a.md" in outside and not any(p.endswith(".jsonl") for p in outside))
+        with open(root / "elsewhere" / "runs" / "2026-09.jsonl", "a", encoding="utf-8") as fh:
+            fh.write("broken\n")
+        g("add", "-A")
+        g("commit", "-q", "-m", "all")
+        with open(root / "elsewhere" / "runs" / "2026-09.jsonl", "a", encoding="utf-8") as fh:
+            fh.write("unstaged\n")
+        staged = subprocess.run([sys.executable, str(Path(__file__).resolve()), "--today", today, "check", "--staged"], cwd=root, capture_output=True, text=True)
+        expect("check --staged reads the record from the index, an unstaged line left unread",
+               staged.stdout.count("V26") == 1 and "elsewhere/runs/2026-09.jsonl:" in staged.stdout)
+        g("checkout", "-q", "--", ".")
+        g("rm", "-r", "-q", "--cached", "elsewhere")
+        (root / ".gitignore").write_text("elsewhere/\n", encoding="utf-8")
+        g("add", ".gitignore")
+        staged = subprocess.run([sys.executable, str(Path(__file__).resolve()), "--today", today, "check", "--staged"], cwd=root, capture_output=True, text=True)
+        expect("check --staged runs where git ignores the record's directory, which it reads from the working tree",
+               staged.returncode != 2 and "is not a directory of the project" not in staged.stderr and "elsewhere/runs/2026-09.jsonl:" in staged.stdout)
+    else:
+        print("  --  the record of runs under git not tested: git is not on PATH")
+
+
+SECTIONS = [section_01, section_02, section_03, section_04, section_05, section_06, section_07, section_08, section_09, section_10, section_11, section_12, section_13, section_14, section_15, section_16, section_17, section_18, section_19, section_20, section_21, section_22, section_23, section_24, section_25, section_26, section_27, section_28, section_29, section_30, section_31, section_32, section_33, section_34, lambda: staged_selftest(expect), latex_selftest]
 
 
 # the seconds of the sections that take two or more, as measured on 2026-12-23; they only deal the sections out evenly
@@ -7454,6 +7793,9 @@ def selftest_run():
         k, n = int(share[1]), int(share[2])
     shows = show_text
     ran = []  # the sections this run really ran, by number: the kit's tests add up the shares' lines
+    held = {k: os.environ.pop(k, None) for k in ("RESEARCH_KIT_STATE", "CLAUDE_CODE_SESSION_ID")}
+    spools = tempfile.TemporaryDirectory()  # no case reads or writes the person's spool, or records a run under the session it runs in
+    os.environ["RESEARCH_KIT_STATE"] = spools.name
     _MDLINT_STANDIN[0] = True  # the linter's stand-in, but in the cases that test linting (they say so, and are skipped where markdownlint is not on PATH)
     globals()["show_text"] = recording_show
     try:
@@ -7466,6 +7808,9 @@ def selftest_run():
     finally:
         _MDLINT_STANDIN[0] = False
         globals()["show_text"] = shows
+        spools.cleanup()
+        os.environ.pop("RESEARCH_KIT_STATE", None)
+        os.environ.update({k: v for k, v in held.items() if v is not None})
     if k == 1:  # once over the shares
         held = {m: sorted(SECTIONS.index(s) for share in shares(m) for s in share) for m in (1, 2, 3, 4)}
         named = {v for name, v in globals().items() if re.fullmatch(r"section_\d+", name)}

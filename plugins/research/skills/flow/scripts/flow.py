@@ -91,6 +91,13 @@ no --summary, and an idea, a question and a task with no --body (`-` for the sta
   flow serves Q +G -D...         an open question's goals and directions
   flow tag ID +T -U...           a record's tags after its mint: +T adds one, -U removes one, the rest kept
   flow note ID --body FILE       FILE's text appended to the record's body under today's date; no field changes
+  flow run add [AGENT...] --role ROLE [--for ID...] [--produced ID...] [--outcome W] [--verdict ID:W[:changed]...]
+               [--model M] [--effort E] [--harness H] [--session ID] [--rest] [--elsewhere]
+                                 a line a run in the record of runs `[paths] runs` binds: the subagents named, --rest every
+                                 pending one, --elsewhere a run outside this session, with none of them the session itself;
+                                 what a run ran on is the harness's statement, read from the session's spool.  `flow run pending` lists the subagents with no line, `flow run
+                                 list [--count]` the record, `flow run line` the line a log entry carries; a finding's mint
+                                 appends the writer's line
   flow batch FILE                many transitions of one card in one run, all or none: FILE, or `-`, holds one JSON
                                  object a line, {"do": COMMAND, ...}; one markdownlint run and one index rebuild
   flow restate ID --body FILE [--note WHY]   a live record's statement, its body before the first dated note, replaced by FILE's
@@ -381,6 +388,8 @@ class Config:
         (`formal = []`, or no formal.toml and no plugin), another form where one is bound; what `--crosscheck owed` counts as machine-checked."""
         return tuple(f for f, (c, _) in self.resolvers.items() if c)
 
+    linked = False  # True under `check --staged`: its checkout of the index holds what git ignores as a link into the working tree
+
     def __init__(self, root, bare=False):
         """The bindings of the project at `root`; `bare`, the defaults alone where no flow.toml stands there,
         for the commands that read prose and no record (`flow reflow`)."""
@@ -414,6 +423,18 @@ class Config:
                           f"{rec_dir!r}, where the records are read and their ids counted")
         # the directions file of the models before this one, read by `flow doctor` alone: directions are records
         self.directions_file = self.root / paths.get("directions", f"{rec_dir}/directions.md")
+        # the record of runs, one line a run in a file a month; unbound (None), no record is kept
+        self.runs = None
+        runs = paths.get("runs")
+        if runs is not None:
+            at = self.root / runs if isinstance(runs, str) else None
+            if at is None or not runs.strip() or os.path.isabs(runs) or posixpath.isabs(runs) or self.root.resolve() == at.resolve() \
+                    or not (self.linked or at.resolve().is_relative_to(self.root.resolve())) or any(p.is_file() for p in (at, *at.parents)):
+                raise Refused(f"flow.toml: [paths] runs {runs!r} is not a directory of the project, written from the project root "
+                              f"and inside it (`{rec_dir}/runs`)")
+            self.runs = at
+        # the roles a run is recorded under, each with its outcomes
+        self.roles = dict(RUN_ROLES)
         # what the person drops between sessions, read at the start of the next one (the `whatsnext` skill)
         self.inbox = self.root / paths.get("inbox", "INBOX.md")
         # the ranked list, first to last, one card a line: a file of its own, no record holding its place on it
@@ -1388,7 +1409,8 @@ def batch_args(parser, row, n, may, bulk, texts, ids, names, failed):
 
 
 # The files one transition has touched, oldest first, so a transition refused halfway is undone whole:
-# ("file", path, its text before or None where it did not exist) and ("move", source, destination).
+# ("file", path, its text before or None where it did not exist), ("move", source, destination) and ("run", path, the bytes appended,
+# the file's size before, whether the file was made, the directories made).
 _JOURNAL = []
 
 
@@ -1398,10 +1420,12 @@ def rollback():
     failed, keep = None, _BATCH[0]["mark"] if _BATCH[0] else 0
     while len(_JOURNAL) > keep:
         entry = _JOURNAL[-1]  # taken off once undone: an undo that is cut short is done again
-        if _BATCH[0]:
+        if _BATCH[0] and entry[0] != "run":  # a run's file is undone by its own lines alone, never put back whole
             _BATCH[0]["touched"].add(entry[1])
         try:
-            if entry[0] == "file":
+            if entry[0] == "run":
+                unappend(*entry[1:])
+            elif entry[0] == "file":
                 _, path, old = entry
                 if old is None:
                     path.unlink(missing_ok=True)
@@ -2313,7 +2337,7 @@ def link_ids(r):
     return out
 
 
-def validate(cfg, recs, today):
+def validate(cfg, recs, today, unread_ids=()):
     problems, warnings = [], []
     cache = {}
     coverage = {"records": len(recs), "kinds": list(cfg.kinds), "forms": list(cfg.forms),
@@ -2570,6 +2594,7 @@ def validate(cfg, recs, today):
     problems += [p for d in docs for p in d["problems"]]
     coverage["documents"] = {"files": len(docs), "labelled": sum(len(d["parts"]) for d in docs), "unlabelled": sum(len(d["missing"]) for d in docs),
                              "strict": cfg.doc_strict} if cfg.doc_globs else None
+    problems += run_problems(cfg, recs, today, unread_ids)
     # index freshness
     if cfg.index.is_file():
         have, want = cfg.index.read_text(encoding="utf-8"), render_index(cfg, recs)
@@ -2950,10 +2975,11 @@ def cmd_finding(cfg, recs, a, today):
     f = new_record(cfg, "finding", {"title": a.title, "summary": a.summary, "evidence": items, "value": a.value, "exception": exception, **common},
                    read_body(a.body), today)
     ideas = mirror_add(cfg, recs, f, f["references"])
-    if q is None:
-        return [f], ideas
-    close_question(cfg, recs, q, "answered", today, by=f.id)
-    return [f], [q] + ideas
+    if q is not None:
+        close_question(cfg, recs, q, "answered", today, by=f.id)
+        ideas = [q] + ideas
+    record_writer(cfg, f, today)  # last, so that a refusal above leaves no line
+    return [f], ideas
 
 
 def standing_finding(recs, ident, what="has evidence to change"):
@@ -6039,6 +6065,468 @@ def state_lines(cfg, skip=0, budget=14000, recs=None, today=None):
     return kept, None
 
 
+# --- the record of runs -------------------------------------------------------------
+#
+# `[paths] runs` names a directory of one file a month, `YYYY-MM.jsonl`, a JSON object a line, appended and never rewritten.
+# What a run ran on is the harness's statement, which the plugin's hook `hooks/run_hook.py` appends to a spool of the
+# session's on this machine; these commands read the spool and write the record.
+
+# The roles the kit knows, each with the outcomes its line may carry: an empty tuple none, None any one lowercase word.
+# `Config.roles` is a copy a project's bindings may extend.
+RUN_ROLES = {"writer": (), "prover": ("landed", "walled", "refuted", "withdrawn"), "cold-reader": ("matched", "mismatch"),
+             "second-reader": (), "other": None}
+WRITER_ROLE = "writer"  # the role of the line a finding's mint appends, one a finding
+VERDICT_ROLE = "second-reader"  # the role whose line carries a verdict a finding, and no outcome
+VERDICTS = ("supported", "overstated", "not-supported", "could-not-check")
+RUN_KEYS = ("date", "session", "agent", "role", "harness", "harness_version", "model", "effort", "source", "named", "dispatcher",
+            "tokens", "duration_ms", "for", "produced", "outcome", "verdicts")
+RUN_SOURCES = ("harness", "session", "none")
+RUN_FILE = re.compile(r"^\d{4}-\d{2}\.jsonl$")
+RUN_WORD = re.compile(r"^[a-z]+(?:-[a-z]+)*$")
+_RUNS = []  # the lines a mint appended, said in the command's output
+
+
+def session_id(given=None):
+    """The session a command is about: `--session`, else the harness's `CLAUDE_CODE_SESSION_ID`, else None."""
+    return given or os.environ.get("CLAUDE_CODE_SESSION_ID") or None
+
+
+def spool_path(session):
+    """The session's spool, named as the hook names it (`ident` in `hooks/run_hook.py`)."""
+    state = os.environ.get("RESEARCH_KIT_STATE")
+    if not state:
+        xdg = os.environ.get("XDG_STATE_HOME")
+        state = (Path(xdg) if xdg else Path.home() / ".local" / "state") / "research-kit" / "runs"
+    return Path(state) / (re.sub(r"[^A-Za-z0-9_.-]", "_", str(session))[:120] + ".jsonl")
+
+
+def read_spool(session):
+    """What the harness stated for a session, or None where there is no spool: `stop` and `dispatch`, the newest line of each
+    agent, `stop` in the order the agents first stopped; `agents`, every agent a line names; `own`, the `self` lines of the
+    session itself in order; `self`, the newest `self` line of any context, or None.  A torn or unknown line is skipped."""
+    if not session:
+        return None
+    try:
+        text = spool_path(session).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    out = {"stop": {}, "dispatch": {}, "agents": {}, "own": [], "self": None}
+    for line in text.split("\n"):
+        try:
+            x = json.loads(line)
+        except (ValueError, RecursionError):
+            continue
+        if not isinstance(x, dict) or x.get("event") not in ("stop", "dispatch", "self"):
+            continue
+        agent = x.get("agent")
+        if agent is not None and not (isinstance(agent, str) and agent):
+            continue
+        if x["event"] == "self":
+            out["self"] = x
+            if agent is None:
+                out["own"].append(x)
+        elif agent is None:
+            continue
+        else:
+            out[x["event"]][agent] = x
+        if agent:
+            out["agents"][agent] = True
+    return out
+
+
+def stated_word(x, key):
+    v = x.get(key) if isinstance(x, dict) else None
+    return v if isinstance(v, str) and v else None
+
+
+def pair(x, keys=("model", "effort")):
+    return {k: stated_word(x, k) for k in keys}
+
+
+def run_entry(today, session, agent, role, spool, stated, for_=(), produced=(), outcome=None, verdicts=(), model=None, effort=None, harness=None):
+    """One line of the record, its keys in their order: `stated` is the harness's statement of the run (a `stop` or a `self` line,
+    or None), `spool` the session's, read for the subagent's dispatch, and `model`, `effort` and `harness` the command's own words."""
+    dispatch = spool["dispatch"].get(agent) if spool and agent else None
+    heard = pair(stated)
+    number = lambda k: dispatch[k] if dispatch and isinstance(dispatch.get(k), int) and not isinstance(dispatch.get(k), bool) else None
+    by = dispatch.get("dispatcher") if dispatch else None
+    return {"date": today, "session": session, "agent": agent, "role": role,
+            "harness": stated_word(stated, "harness") or harness, "harness_version": stated_word(stated, "harness_version"),
+            "model": heard["model"] or model, "effort": heard["effort"] or effort,
+            "source": "harness" if any(heard.values()) else "session" if model or effort else "none",
+            "named": pair(dispatch.get("named")) if dispatch else None,
+            "dispatcher": pair(by, ("agent", "model", "effort")) if dispatch else None,
+            "tokens": number("tokens"), "duration_ms": number("duration_ms"),
+            "for": list(for_), "produced": list(produced), "outcome": outcome, "verdicts": list(verdicts)}
+
+
+def append_runs(cfg, today, entries):
+    """The lines appended to the month's file in one write, journaled, so that a refused command takes its own lines out."""
+    path = cfg.runs / f"{today[:7]}.jsonl"
+    data = "".join(json.dumps(e, ensure_ascii=False) + "\n" for e in entries).encode("utf-8", "replace")
+    try:
+        dirs = [d for d in (path.parent, *path.parent.parents) if not d.exists()]
+        path.parent.mkdir(parents=True, exist_ok=True)
+        made = not path.exists()
+        before = 0 if made else path.stat().st_size
+        if before:
+            with open(path, "rb") as fh:
+                fh.seek(-1, os.SEEK_END)
+                if fh.read(1) != b"\n":  # a torn line stays a line of its own
+                    data = b"\n" + data
+        _JOURNAL.append(("run", path, data, before, made, dirs))
+        fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_BINARY", 0), 0o666)
+        try:
+            os.write(fd, data)
+        finally:
+            os.close(fd)
+    except OSError as e:
+        raise Refused(f"the record of runs cannot be written to {rel(cfg, path)}: {e.strerror or e}")
+
+
+def unappend(path, data, before, made, dirs):
+    """An append undone: exactly the bytes appended are cut out, what was appended after them stays; the file is removed where
+    the command made it and nothing is left in it, and the directories it made with it."""
+    try:
+        have = path.read_bytes()
+    except FileNotFoundError:
+        have = None
+    if have is not None:
+        at = have.find(data, before)
+        if at >= 0:
+            have = have[:at] + have[at + len(data):]
+            with open(path, "r+b") as fh:
+                fh.seek(at)
+                fh.write(have[at:])
+                fh.truncate()
+        if made and not have:
+            path.unlink()
+    for d in dirs:  # the deepest first
+        try:
+            d.rmdir()
+        except OSError:
+            break
+
+
+def record_writer(cfg, f, today):
+    """The line of role `writer` a mint of a finding appends, by the newest `self` line of the session's spool: that of the
+    context whose command is running, unless two contexts of one session start a flow command in the same instant."""
+    if not cfg.runs:
+        return
+    session = session_id()
+    spool = read_spool(session)
+    stated = spool["self"] if spool else None
+    entry = run_entry(today, session, stated.get("agent") if stated else None, WRITER_ROLE, spool, stated, produced=[f.id])
+    append_runs(cfg, today, [entry])
+    _RUNS.append(entry)
+
+
+def run_shape(x):
+    """What is wrong with a line's shape, or None: the keys, and the kind of value each holds."""
+    if not isinstance(x, dict):
+        return "is no JSON object"
+    if lacks := [k for k in RUN_KEYS if k not in x]:
+        return f"lacks the key `{lacks[0]}`"
+    if unknown := [k for k in x if k not in RUN_KEYS]:
+        return f"holds the unknown key `{unknown[0]}`"
+    text = lambda v: isinstance(v, str)
+    opt = lambda v: v is None or isinstance(v, str)
+    count = lambda v: v is None or isinstance(v, int) and not isinstance(v, bool)
+    ids = lambda v: isinstance(v, list) and all(map(text, v))
+    verdict = lambda v: isinstance(v, dict) and set(v) == {"id", "verdict", "changed"} and text(v["id"]) and text(v["verdict"]) \
+        and isinstance(v["changed"], bool)
+    kinds = {"date": text, "session": opt, "agent": opt, "role": text, "harness": opt, "harness_version": opt, "model": opt, "effort": opt,
+             "source": text, "named": lambda v: v is None or isinstance(v, dict), "dispatcher": lambda v: v is None or isinstance(v, dict),
+             "tokens": count, "duration_ms": count, "for": ids, "produced": ids, "outcome": opt,
+             "verdicts": lambda v: isinstance(v, list) and all(map(verdict, v))}
+    for k, ok in kinds.items():
+        if not ok(x[k]):
+            return f"holds no value of its kind under `{k}`"
+    return None
+
+
+def run_file_lines(cfg):
+    """Every line of the record as (file, line number, the value read or None where it is no JSON), the months in order."""
+    if not cfg.runs or not cfg.runs.is_dir():
+        return
+    for path in sorted(p for p in cfg.runs.iterdir() if RUN_FILE.match(p.name) and p.is_file()):
+        data = path.read_bytes().removesuffix(b"\n")
+        for n, line in enumerate(data.split(b"\n") if data else [], 1):
+            try:
+                x = json.loads(line.decode("utf-8"))
+            except (ValueError, RecursionError):
+                x = None
+            yield path, n, x
+
+
+def recorded_runs(cfg):
+    """(the record as it is read, the newest line of each run alone in the order written, the number of lines that do not read).
+    A later line with the same `session` and `agent`, the agent not null, replaces the earlier one; a line of a session
+    itself stands on its own, and so does a writer's, a finding each: a subagent that minted two findings has both, and its
+    line under another role beside them."""
+    held, unread = {}, 0
+    for i, (_, _, x) in enumerate(run_file_lines(cfg)):
+        if run_shape(x) is not None:
+            unread += 1
+            continue
+        held[(x["session"], x["agent"]) if x["agent"] is not None and x["role"] != WRITER_ROLE else i] = (i, x)
+    return [x for _, x in sorted(held.values(), key=lambda v: v[0])], unread
+
+
+def pending_runs(cfg, session, spool):
+    """The subagents the spool holds a `stop` line for and the record holds no line for, oldest first."""
+    if not spool:
+        return []
+    held = {x["agent"] for x in recorded_runs(cfg)[0] if x["session"] == session}
+    return [a for a in spool["stop"] if a not in held]
+
+
+def run_problems(cfg, recs, today, unread_ids=()):
+    """V26, one problem a line of a file of the record."""
+    out = []
+    known = set(recs) | set(unread_ids)
+    for path, n, x in run_file_lines(cfg):
+        why = run_shape(x)
+        if why is None:
+            role, outcome = x["role"], x["outcome"]
+            named = [*x["for"], *x["produced"], *(v["id"] for v in x["verdicts"])]
+            gone = [i for i in named if i not in known]
+            if not is_date(x["date"]):
+                why = f"`date` {x['date']!r} is no day"
+            elif x["date"] > today:
+                why = f"`date` {x['date']} lies in the future"
+            elif x["date"][:7] != path.stem:
+                why = f"`date` {x['date']} is of another month than its file"
+            elif role not in cfg.roles:
+                why = f"{role!r} is no role of the kit's ({', '.join(RUN_ROLES)}) and none bound"
+            elif gone:
+                why = f"no record carries the id {gone[0]!r}"
+            elif outcome is not None and not outcome_fits(cfg, role, outcome):
+                why = f"{outcome!r} is no outcome of the role {role}"
+            elif bad := [v["verdict"] for v in x["verdicts"] if v["verdict"] not in VERDICTS]:
+                why = f"{bad[0]!r} is no verdict ({', '.join(VERDICTS)})"
+            elif role == VERDICT_ROLE and not x["verdicts"]:
+                why = f"a {VERDICT_ROLE} line holds no verdict"
+            elif x["source"] not in RUN_SOURCES:
+                why = f"`source` {x['source']!r} is none of {', '.join(RUN_SOURCES)}"
+            elif x["source"] == "none" and (x["model"] is not None or x["effort"] is not None):
+                why = "`source` is none and the line states a model or an effort"
+            if why:
+                why = "the line: " + why
+        else:
+            why = "the line " + why
+        if why:
+            out.append({"code": "V26", "id": None, "path": f"{rel(cfg, path)}:{n}", "msg": why})
+    return out
+
+
+def outcome_fits(cfg, role, outcome):
+    words = cfg.roles.get(role, ())
+    return bool(RUN_WORD.fullmatch(outcome)) if words is None else outcome in words
+
+
+def ran_words(model, effort):
+    return f"{model or 'unstated'} at {effort or 'unstated'}" if model or effort else "no model stated"
+
+
+def named_words(named, absent="no dispatch seen"):
+    if named is None:
+        return absent
+    m, e = named.get("model"), named.get("effort")
+    return f"named {m or 'no model'}, {e or 'no effort'}" if m or e else "nothing named"
+
+
+def verdict_words(verdicts):
+    """The verdicts counted by word, `2 supported, 1 overstated (1 changed)`."""
+    count = Counter(v["verdict"] for v in verdicts)
+    changed = sum(v["changed"] for v in verdicts)
+    return ", ".join(f"{count[w]} {w}" for w in (*VERDICTS, *sorted(set(count) - set(VERDICTS))) if count[w]) + (f" ({changed} changed)" if changed else "")
+
+
+def run_said(x):
+    s = f"run recorded: {x['role']} {x['agent'][:8] if x['agent'] else 'session'}"
+    if x["model"] or x["effort"]:
+        s += f" {ran_words(x['model'], x['effort'])}"
+    if x["named"] and (x["named"].get("model") or x["named"].get("effort")):
+        s += f" ({named_words(x['named'])})"
+    if x["for"]:
+        s += f" for {', '.join(x['for'])}"
+    end = x["outcome"] or verdict_words(x["verdicts"])
+    return s + (f": {end}" if end else "")
+
+
+def unbound_runs(cfg):
+    return f"no record of runs is bound: `[paths] runs` in flow.toml binds it (`runs = \"{cfg.records_name}/runs\"`)"
+
+
+def run_add(cfg, recs, a, today):
+    """`flow run add`: every refusal before the one write, so a run of several agents writes all or none."""
+    if not cfg.runs:
+        raise Refused(f"no record of runs is bound: add `runs = \"{cfg.records_name}/runs\"` under `[paths]` in flow.toml")
+    role = a.role
+    if role not in cfg.roles:
+        raise Refused(f"{role!r} is no role of the kit's ({', '.join(RUN_ROLES)}) and none bound under [roles]")
+    if a.agent and a.rest:
+        raise Refused("run add takes AGENT… or --rest, not both")
+    if a.elsewhere and (a.agent or a.rest or a.session):
+        raise Refused("--elsewhere is for a run outside this session and its subagents: it takes no AGENT, no --rest and no --session")
+    for_, produced = (list(dict.fromkeys(v or [])) for v in (a.for_, a.produced))
+    if a.outcome is not None:
+        if role == VERDICT_ROLE:
+            raise Refused(f"a {VERDICT_ROLE} carries no outcome: `--verdict ID:WORD` says what it found, a finding each")
+        if not outcome_fits(cfg, role, a.outcome):
+            words = cfg.roles[role]
+            raise Refused(f"--outcome {a.outcome!r}: " + (f"the role {role} carries " + (f"one of {', '.join(words)}" if words else "none")
+                                                          if words is not None else "an outcome is one lowercase word"))
+    if a.verdict and role != VERDICT_ROLE:
+        raise Refused(f"--verdict is the {VERDICT_ROLE}'s: the role {role} takes none")
+    if role == VERDICT_ROLE and not a.verdict:
+        raise Refused(f"a {VERDICT_ROLE} line takes `--verdict ID:WORD[:changed]`, one a finding read")
+    verdicts = []
+    for v in a.verdict or []:
+        parts = v.split(":")
+        if len(parts) not in (2, 3) or parts[2:] not in ([], ["changed"]):
+            raise Refused(f"--verdict {v!r} is not ID:WORD or ID:WORD:changed")
+        if parts[1] not in VERDICTS:
+            raise Refused(f"--verdict {v!r}: {parts[1]!r} is no verdict, which is one of {', '.join(VERDICTS)}")
+        if parts[0] in [x["id"] for x in verdicts]:
+            raise Refused(f"--verdict names {parts[0]} twice")
+        verdicts.append({"id": parts[0], "verdict": parts[1], "changed": len(parts) == 3})
+    for flag, ids in (("--for", for_), ("--produced", produced), ("--verdict", [v["id"] for v in verdicts])):
+        for i in ids:
+            if i not in recs:
+                raise Refused(f"{flag} {i}: no record has that id")
+            if flag == "--verdict" and recs[i].type != "finding":
+                raise Refused(f"--verdict {i}: a verdict is on a finding, and {i} is {kind_word(recs[i].type)}")
+    for flag, word in (("--model", a.model), ("--effort", a.effort)):
+        if word is not None and not word.strip():
+            raise Refused(f"{flag} is empty")
+    if a.harness is not None and not re.fullmatch(r"[a-z][a-z0-9-]*", a.harness):
+        raise Refused(f"--harness {a.harness!r}: a harness's name is one lowercase word (letters, digits, hyphens)")
+    session = None if a.elsewhere else session_id(a.session)
+    spool = read_spool(session)
+    agents = []
+    if a.rest:
+        if spool is None:
+            raise Refused("--rest records the pending runs of the session's spool, and there is none for this session")
+        agents = pending_runs(cfg, session, spool)
+        if not agents:
+            return []
+    for given in a.agent:
+        known = list(spool["agents"]) if spool else []
+        near = [given] if given in known else [k for k in known if given and k.startswith(given)]
+        if len(near) != 1:
+            what = f"a prefix of several agents of the spool: {', '.join(near)}" if near else \
+                "no agent of the session's spool" + (f", which holds {', '.join(known)}" if known else ", which holds none")
+            raise Refused(f"AGENT {given!r} is {what}")
+        if near[0] not in agents:
+            agents.append(near[0])
+    entries = []
+    for agent in agents or [None]:
+        stated = None
+        if spool:
+            stated = spool["stop"].get(agent) if agent else spool["own"][-1] if spool["own"] else None
+            if agent and stated is None:  # it has not stopped: the dispatch's answer names its model, and nothing its effort
+                stated = {"model": stated_word(spool["dispatch"].get(agent), "resolved_model")}
+        heard = pair(stated)
+        if any(heard.values()) and (a.model is not None or a.effort is not None):
+            raise Refused(f"--model and --effort are for a run the harness stated neither of, and for {agent or 'this session'} it stated "
+                          f"{ran_words(heard['model'], heard['effort'])}")
+        if stated_word(stated, "harness") and a.harness is not None:
+            raise Refused(f"--harness is for a run the harness stated nothing of, and for {agent or 'this session'} it stated "
+                          f"{stated['harness']}")
+        entries.append(run_entry(today, session, agent, role, spool, stated, for_, produced, a.outcome, verdicts, a.model, a.effort, a.harness))
+    append_runs(cfg, today, entries)
+    return entries
+
+
+def cmd_run(cfg, recs, a, today):
+    """`flow run pending|add|list|line`, as (the lines printed, the keys of --json)."""
+    if a.run_cmd == "add":
+        _JOURNAL.clear()
+        try:
+            entries = run_add(cfg, recs, a, today)
+        except BaseException:
+            rollback()
+            raise
+        _JOURNAL.clear()
+        return [run_said(x) for x in entries] or ["no run is pending"], {"runs": entries}
+    if not cfg.runs:
+        return [unbound_runs(cfg)], {"bound": False}
+    session = session_id(getattr(a, "session", None))
+    if a.run_cmd == "pending":
+        spool = read_spool(session)
+        if spool is None:
+            return ["the harness stated nothing for this session: the plugin's hook writes a statement under Claude Code alone, "
+                    "and only where [paths] runs is bound"], {"bound": True, "pending": []}
+        rows = []
+        for agent in pending_runs(cfg, session, spool):
+            stop, sent = spool["stop"][agent], spool["dispatch"].get(agent)
+            rows.append({"agent": agent, "agent_type": stated_word(stop, "agent_type") or stated_word(sent, "subagent_type"),
+                         **pair(stop), "named": pair(sent.get("named")) if sent else None,
+                         "description": stated_word(sent, "description")})
+        lines = ["  ".join([x["agent"], x["agent_type"] or "unknown type", f"ran {ran_words(x['model'], x['effort'])}", named_words(x["named"])]
+                           + ([json.dumps(x["description"], ensure_ascii=False)] if x["description"] else [])) for x in rows]
+        return lines or ["no run is pending"], {"bound": True, "pending": rows}
+    if a.run_cmd == "line":
+        line = session_line(cfg, session, read_spool(session))
+        return [line], {"bound": True, "line": line}
+    if a.since is not None and not is_date(a.since):
+        raise Refused(f"--since {a.since!r} is no day (YYYY-MM-DD)")
+    runs, unread = recorded_runs(cfg)
+    runs = [x for x in runs if (a.role is None or x["role"] == a.role) and (a.since is None or x["date"] >= a.since)
+            and (a.session is None or x["session"] == a.session)]
+    keys = {"bound": True, "runs": runs, "unread": unread}
+    if a.count:
+        lines, keys["counts"] = count_runs(runs)
+    else:
+        lines = ["  ".join([x["date"], x["role"], x["agent"][:8] if x["agent"] else "session", ran_words(x["model"], x["effort"])]
+                           + ([named_words(x["named"])] if x["agent"] else [])
+                           + ([x["outcome"]] if x["outcome"] else [verdict_words(x["verdicts"])] if x["verdicts"] else [])) for x in runs]
+    if not runs:
+        lines = ["no run is recorded"]
+    if unread:
+        lines = lines + [f"{unread} line(s) of the record do not read and are left out: `flow check` names them"]
+    return lines, keys
+
+
+def count_runs(runs):
+    """`run list --count`: a row for each role, model, effort and outcome or verdict that occurs; a second reader's line is counted
+    once a verdict, and `changed` in a column of its own."""
+    count, changed = Counter(), Counter()
+    for x in runs:
+        for word, was in [(v["verdict"], v["changed"]) for v in x["verdicts"]] or [(x["outcome"], False)]:
+            key = (x["role"], x["model"] or "-", x["effort"] or "-", word or "-")
+            count[key] += 1
+            changed[key] += was
+    rows = [{"role": k[0], "model": k[1], "effort": k[2], "outcome": k[3], "count": count[k], "changed": changed[k]} for k in sorted(count)]
+    table = [["role", "model", "effort", "outcome or verdict", "count", "changed"]] + [[str(v) for v in r.values()] for r in rows]
+    width = [max(len(r[i]) for r in table) for i in range(6)]
+    return ["  ".join(c.ljust(w) for c, w in zip(r, width)).rstrip() for r in table], rows
+
+
+def session_line(cfg, session, spool):
+    """The one line a log entry carries for the session (`flow run line`)."""
+    kit = f"research {cfg.script_version or 'of an unknown version'}"
+    if spool is None:
+        return f"Session unknown: the harness stated no model and no effort; {kit}."
+    ran, last = [], None
+    for x in spool["own"]:
+        now = (stated_word(x, "model"), stated_word(x, "effort"))
+        if now != last and any(now):
+            at = re.search(r"T(\d\d:\d\d)", str(x.get("time")))
+            ran.append(ran_words(*now) if not ran else f"then {ran_words(*now)}" + (f" from {at.group(1)}Z" if at else ""))
+            last = now
+    head = ", ".join(ran) if ran else "the harness stated no model and no effort"
+    own = spool["own"][-1] if spool["own"] else None
+    if harness := stated_word(own, "harness"):
+        version = stated_word(own, "harness_version")
+        head += f" ({harness} {version})" if version else f" ({harness})"
+    recorded = len({x["agent"] for x in recorded_runs(cfg)[0] if x["session"] == session and x["agent"]})
+    pending = len(pending_runs(cfg, session, spool))
+    return f"Session {session[:8]}: {head}; {recorded} subagent run{'' if recorded == 1 else 's'} recorded, {pending} pending; {kit}."
+
+
 # --- the freeze: what a machine can see of a session's end --------------------------
 #
 # `flow state --check` decides what it can of a freeze and says what it could not: the
@@ -6149,6 +6637,13 @@ def close_check(cfg, recs, today):
         fails.append({"code": "STATE", "id": None, "path": path, "msg": msg})
 
     why, ls, entries, base, base_date = freeze_base(cfg)
+    session = session_id()
+    spool = read_spool(session) if cfg.runs else None
+    if spool is not None:  # with no statement of the harness, nothing is decided and nothing failed
+        checked.append("the record of runs")
+        if n := len(pending_runs(cfg, session, spool)):
+            fail(rel(cfg, cfg.runs), f"{n} subagent(s) of this session have no line in the record of runs: `flow run pending` lists them, "
+                 "`flow run add AGENT --role ROLE` records each, `--rest --role other` those with no role")
     if entries and entries[0][2] == today:  # the freeze's mark, which needs the log alone
         checked.append("the Freeze paragraph")
         if freeze_day(ls, entries[0][0], entries[0][1]) is None:
@@ -6439,7 +6934,8 @@ def report_log(cfg, base):
 
 
 def files_outside(cfg, base):
-    """The files changed since the commit `base` that are no record, no index, no log and no file of the log's archive, as
+    """The files changed since the commit `base` that are no record, no index, no log, no file of the log's archive and no month's
+    file of the record of runs, as
     [{path, added, removed}] sorted by path, `added` and `removed` None for a binary file: the tracked ones from
     `git diff --numstat`, the untracked ones with their count of lines as added."""
     skip = [cfg.research.resolve()] + [p.resolve() for p in (cfg.index, cfg.log, cfg.log_archive) if p]
@@ -6459,7 +6955,7 @@ def files_outside(cfg, base):
     out = []
     for f, (added, removed) in sorted(rows.items()):
         at = (cfg.root / f).resolve()
-        if any(at == q or q in at.parents for q in skip):
+        if any(at == q or q in at.parents for q in skip) or cfg.runs and at.parent == cfg.runs.resolve() and RUN_FILE.match(at.name):
             continue
         out.append({"path": f, "added": added, "removed": removed})
     return out
@@ -7762,6 +8258,7 @@ BINDING_READERS = {
     "paths.archive": "the closing transitions: where a closed task moves", "paths.inbox": "`flow state` and the `whatsnext` skill: the person's inbox",
     "paths.log": "`flow log add`, `flow state` and `flow state --check`: the dated log",
     "paths.ranks": "every command that ranks or closes a card, `flow check` and the index: the ranked list, one card a line",
+    "paths.runs": "`flow run`, a finding's mint, `flow check` and `flow state --check`: the record of runs",
     "paths.log_archive": "`flow log archive`: where the log's old entries move, beside the log unless bound",
     "paths.reflow_module": "every write and `flow reflow`: the project's own sentence splitter",
     "paths.markdownlint_config": "every write: the markdownlint configuration a new violation is read by",
@@ -8063,6 +8560,7 @@ index = "{dir}/INDEX.md"          # generated by `flow index`; `flow check` fail
 archive = "{dir}/archive"         # closed tasks move here at their closing transition
 inbox = "INBOX.md"                 # the person's inbox: dropped between sessions, read at the next one's start
 ranks = "{dir}/RANKS.md"          # the ranked list, first to last, one card a line; written by `flow rank` and the closings
+runs = "{dir}/runs"               # the record of runs, one line a run in a file a month; written by `flow run add` and by a finding's mint
 {log}# reflow_module = "scripts/reflow.py"   # exports reflow_text(text): one sentence per line; built-in otherwise
 # markdownlint_config = ".markdownlint.jsonc"  # a NEW violation after a write reverts it
 
@@ -8159,7 +8657,7 @@ INSTRUCTIONS = """What the project's instructions (CLAUDE.md, AGENTS.md) should 
 - A record's state changes only through a `flow` transition; bodies are edited by hand,
   one sentence per line; `flow check` runs before a commit (a hook where the project has them).
 - The ranked list in `{records}/INDEX.md` is the schedule of the work.
-{log_line}- Where the project keeps a registry of its deliverables — what it produces and in what order —
+{log_line}{runs_line}- Where the project keeps a registry of its deliverables — what it produces and in what order —
   that file is named here and nowhere else; none is needed to start.
 - `INBOX.md` is where the person leaves items between sessions; a session reads it at its start.
 - `flow state` prints the cold-start bundle a session reads first; its first line gives the project's limits for
@@ -8184,6 +8682,9 @@ LOG_BOUND = """- The log is `{log}`: dated entries, newest first, each `## YYYY-
   `**Freeze.**` paragraph, the `flow` and `freeze` skills say; the project's own rules for its log add to
   them and replace none.
 """
+RUNS_BOUND = ("- The record of runs is `{runs}/`, one line a run, written by `flow run add` and by a finding's mint and never by hand; "
+              "`flow.toml`'s `[roles]` binds each role's tier and effort and `[tiers]` the models' names, the only place of the project "
+              "that names a model.\n")
 LOG_UNBOUND = """- The log is not bound yet: `[paths] log` in `flow.toml` names it (dated entries, newest first,
   each `## YYYY-MM-DD — headline` opening with a `**State.**` paragraph, the top one authoritative).
 """
@@ -8211,8 +8712,9 @@ def init_instructions(root):
     except (OSError, tomllib.TOMLDecodeError, UnicodeDecodeError):
         paths = {}
     paths = paths if isinstance(paths, dict) else {}
-    records, log = str(paths.get("records") or "records"), paths.get("log")
-    return INSTRUCTIONS.format(records=records, log_line=LOG_BOUND.format(log=log) if log else LOG_UNBOUND)
+    records, log, runs = str(paths.get("records") or "records"), paths.get("log"), paths.get("runs")
+    return INSTRUCTIONS.format(records=records, log_line=LOG_BOUND.format(log=log) if log else LOG_UNBOUND,
+                               runs_line=RUNS_BOUND.format(runs=str(runs).rstrip("/")) if runs else "")
 
 
 def do_init(root, a):
@@ -8465,6 +8967,27 @@ def build_parser():
     p = sp.add_parser("state"); p.add_argument("--from", dest="frm", type=int, default=0); p.add_argument("--budget", type=int, help="the characters printed (`[read] budget` where not given, 14000 where that is unset)")
     p.add_argument("--check", action="store_true", help="what a machine can see of a freeze; exit 1 on a failure, "
                                                          "2 where a part could not be decided")
+    p = sp.add_parser("run", help="the record of runs: what model and effort each run ran at, by the harness's own statement")
+    rp = p.add_subparsers(dest="run_cmd", required=True, metavar="{pending,add,list,line}")
+    of_session = "the session's id; CLAUDE_CODE_SESSION_ID where not given"
+    q = rp.add_parser("pending", help="the subagents that stopped and have no line in the record"); q.add_argument("--session", metavar="ID", help=of_session)
+    q = rp.add_parser("add", help="a line a run: the subagents named, --rest every pending one, with neither the session itself")
+    q.add_argument("agent", nargs="*", metavar="AGENT", help="an agent's id of the session's spool, or a prefix of exactly one")
+    q.add_argument("--role", required=True, help="writer, prover, cold-reader, second-reader or other")
+    q.add_argument("--for", dest="for_", nargs="+", action="extend", metavar="ID", help="the records the run worked on or read")
+    q.add_argument("--produced", nargs="+", action="extend", metavar="ID", help="the records it produced")
+    q.add_argument("--outcome", metavar="WORD", help="what came of it, a word of the role's outcomes")
+    q.add_argument("--verdict", nargs="+", action="extend", metavar="ID:WORD[:changed]", help="a second reader's verdict, a finding each")
+    q.add_argument("--model", help="only where the harness stated neither model nor effort")
+    q.add_argument("--effort", help="only where the harness stated neither model nor effort")
+    q.add_argument("--harness", help="the harness's name, only where the harness stated none")
+    q.add_argument("--session", metavar="ID", help=of_session)
+    q.add_argument("--rest", action="store_true", help="every pending run")
+    q.add_argument("--elsewhere", action="store_true", help="a run outside this session, such as a prover the person ran in a session of their own: the spool is not read, and --model and --effort say what is known")
+    q = rp.add_parser("list", help="the record, the newest line of each run, oldest first")
+    q.add_argument("--role"); q.add_argument("--since", metavar="DAY"); q.add_argument("--session", metavar="ID")
+    q.add_argument("--count", action="store_true", help="a row for each role, model, effort and outcome or verdict, with its count")
+    q = rp.add_parser("line", help="the one line a log entry carries for the session"); q.add_argument("--session", metavar="ID", help=of_session)
     p = sp.add_parser("log"); lp = p.add_subparsers(dest="log_cmd", required=True, metavar="{add,archive}")
     p = lp.add_parser("add", help="FILE: one entry, written at the top of the log; `-` reads it from the standard input")
     p.add_argument("file")
@@ -8938,6 +9461,8 @@ def batch_lint(cfg, wrote):
     the files as they stand and, only where one that stood before is reported, as it was, put back for the read."""
     first, moved = {}, object()  # the file where it stands now -> its text before the batch, None where it is new
     for entry in _JOURNAL:
+        if entry[0] == "run":  # a line of the record of runs is no Markdown
+            continue
         if entry[0] == "file":
             if first.get(entry[1], moved) is moved:
                 first[entry[1]] = entry[2]
@@ -9014,6 +9539,8 @@ def run_batch(cfg, a, rows, today, as_json, quiet):
                         failed.add(name)
                     continue
                 for entry in _JOURNAL[_BATCH[0]["mark"]:]:
+                    if entry[0] == "run":
+                        continue
                     if entry[0] == "move":
                         wrote[entry[2]] = wrote.pop(entry[1], []) + [n]
                     else:
@@ -9102,7 +9629,7 @@ def dispatch(cfg, argv, today=None, as_json=False, quiet=False):
             return 1, {"ok": False, "command": "batch", "problems": [{"code": "REFUSED", "id": None, "path": None, "msg": str(e)}]}
     if wrong := misshaped(a):
         wrong[0].error(wrong[1])
-    writes = (a.cmd in TRANSITIONS and not (a.cmd == "split" and a.plan is not None)) or a.cmd == "log" or (a.cmd == "index" and not a.print_ and not a.check) or (a.cmd == "reflow" and a.write)
+    writes = (a.cmd in TRANSITIONS and not (a.cmd == "split" and a.plan is not None)) or a.cmd == "log" or (a.cmd == "run" and a.run_cmd == "add") or (a.cmd == "index" and not a.print_ and not a.check) or (a.cmd == "reflow" and a.write)
     with project_lock(cfg, cfg.research, "flow") if writes else contextlib.nullcontext():
         return _dispatch(cfg, a, today, as_json, quiet)
 
@@ -9119,14 +9646,14 @@ def _dispatch(cfg, a, today, as_json, quiet):
 
     try:
         ahead = kit_ahead(cfg)  # the project was brought to a newer release elsewhere: no write, a check that reports it, a warning on a read
-        if ahead and ((a.cmd in TRANSITIONS and not (a.cmd == "split" and a.plan is not None)) or a.cmd == "log" or a.cmd == "check" or a.cmd == "index" and not (a.print_ or a.check) or a.cmd == "doctor" and a.fix or a.cmd == "reflow" and a.write or a.cmd == "forms" and a.offered):
+        if ahead and ((a.cmd in TRANSITIONS and not (a.cmd == "split" and a.plan is not None)) or a.cmd == "log" or a.cmd == "run" and a.run_cmd == "add" or a.cmd == "check" or a.cmd == "index" and not (a.print_ or a.check) or a.cmd == "doctor" and a.fix or a.cmd == "reflow" and a.write or a.cmd == "forms" and a.offered):
             raise Refused(ahead)  # `check` too: the mismatch is a problem found, exit 1, never "could not run"
         if ahead:
             out["kit_ahead"] = ahead
             if not quiet and not as_json:
                 print(f"flow: warning — {ahead}", file=sys.stderr)
         broken = []
-        recs = load_all(cfg, broken) if a.cmd == "check" else {} if a.cmd in ("log", "reflow", "doctor") else _BATCH[0]["recs"] if _BATCH[0] else load_all(cfg)
+        recs = load_all(cfg, broken) if a.cmd == "check" else {} if a.cmd in ("log", "reflow", "doctor") or a.cmd == "run" and a.run_cmd != "add" else _BATCH[0]["recs"] if _BATCH[0] else load_all(cfg)
         if a.cmd == "set" and a.from_file is not None:
             out.update(written=0, unchanged=0, refused=[], half=[])  # on every path, a refusal of the whole file's too
             _CLEARED.clear()
@@ -9229,6 +9756,7 @@ def _dispatch(cfg, a, today, as_json, quiet):
             _LIFTED.clear()
             _CLEARED.clear()
             _ORPHANED.clear()
+            _RUNS.clear()
             before = {i: json.dumps([r.fm.get(k) for k in NOTICED], sort_keys=True, default=str) for i, r in recs.items()}
             tags_before = {i: [str(t) for t in r["tags"] or []] for i, r in recs.items()} if a.cmd in TAG_WRITERS else {}
             held_before = {t for i, ts in tags_before.items() if recs[i]["state"] != "removed" for t in ts}
@@ -9260,6 +9788,10 @@ def _dispatch(cfg, a, today, as_json, quiet):
                 write_whole(cfg.index, render_index(cfg, recs))  # before the first line is printed: an output closed early leaves no stale index
             for r in created:
                 emit(f"created {r.id} — {r['title']}  ({rel(cfg, r.path)})")
+            if _RUNS:  # a mint's line of the record of runs
+                out["runs"] = list(_RUNS)
+                for x in _RUNS:
+                    emit(run_said(x))
             if a.cmd == "task":  # a task minted from a ranked question takes its place on the list
                 out["ranked"] = [{"id": i, "rank": n} for w, i, n in _SET_RANKS if w == "ranked"]
                 for w, i, n in _SET_RANKS:
@@ -9655,8 +10187,14 @@ def _dispatch(cfg, a, today, as_json, quiet):
                 cfg.index.parent.mkdir(parents=True, exist_ok=True)
                 write_whole(cfg.index, text)
                 emit(f"wrote {rel(cfg, cfg.index)}")
+        elif a.cmd == "run":
+            lines, keys = cmd_run(cfg, recs, a, today)
+            out.update(keys)
+            for ln in lines:
+                emit(ln)
         elif a.cmd == "check":
-            problems, warnings, cov = validate(cfg, recs, today)
+            unread = [f"{m.group(1)}-{m.group(2)}" for b in broken if (m := cfg.id_re.match(Path(b["path"]).name))]
+            problems, warnings, cov = validate(cfg, recs, today, unread)
             problems = broken + problems
             out["problems"], out["warnings"], out["coverage"] = problems, warnings, cov
             for p in problems:
@@ -9786,7 +10324,7 @@ def _main():
             for w in written:
                 print(f"wrote {w}")
             print()
-            print(INSTRUCTIONS.format(records=a.records, log_line=LOG_BOUND.format(log=a.log) if a.log else LOG_UNBOUND))
+            print(init_instructions(root))
         return 0
     if rest[0] == "check" and build_parser().parse_args(rest).staged:
         try:
@@ -9794,7 +10332,11 @@ def _main():
         except Refused as e:
             refused(rest[0], str(e), known.json)
             return 2
-        return check_staged(root, argv, known.json, "flow.toml")
+        Config.linked = True
+        try:
+            return check_staged(root, argv, known.json, "flow.toml")
+        finally:
+            Config.linked = False
     try:
         if rest[0] == "reflow" and not known.root:  # the prose check needs no bindings: the defaults where no flow.toml stands above
             try:

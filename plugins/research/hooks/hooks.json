@@ -9,6 +9,15 @@
             "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/skill_hook.py\""
           }
         ]
+      },
+      {
+        "matcher": "Agent|Task",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/run_hook.py\""
+          }
+        ]
       }
     ],
     "UserPromptExpansion": [
@@ -28,6 +37,20 @@
           {
             "type": "command",
             "command": "d=$(cat); case \"$d\" in *flow*|*library*) printf '%s' \"$d\" | python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/skill_hook.py\" ;; esac"
+          },
+          {
+            "type": "command",
+            "command": "d=$(cat); case \"$d\" in *flow*) printf '%s' \"$d\" | python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/run_hook.py\" ;; esac"
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/run_hook.py\""
           }
         ]
       }
