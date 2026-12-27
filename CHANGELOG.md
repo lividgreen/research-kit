@@ -4,6 +4,11 @@ Each release is a tag; the version is read from the tag and the version fields `
 
 ## Unreleased
 
+The `research` plugin:
+
+- The setup's log entry carries the previous State paragraph forward with the sentences the setup itself made false corrected, and says which; it copied them unchanged before.
+- `flow doctor` notes each table of `flow.toml` the flow does not read, and each key above the first table, such as `[role.prover]` for `[roles.prover]`, which bound nothing and drew no word; it fails nothing, and the setup's probe names them.
+
 ## v0.19.0 — 2026-12-27
 
 **Upgrading**: move the plugins and the hooks' `rev` as [Install](docs/install.md#following-the-releases) says and restart, which loads the new hook; no record changes.

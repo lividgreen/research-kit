@@ -213,6 +213,12 @@ def upgrade_scenarios(tmp, v, expect):
     flow("task", "a chore", "--summary", "A chore of the project's own.", "--body", str(tmp / "chore.md"), "--tag", "upkeep")
     s = steps()
     expect("a tree the flow wrote has no upgrade step pending", s["records"]["state"] == "ok" and s["index"]["state"] == "ok", str(s))
+    bound = (u / "flow.toml").read_text(encoding="utf-8")
+    (u / "flow.toml").write_text(bound + '\n[role.prover]\ntier = "x"\n', encoding="utf-8")
+    s = steps()
+    expect("a table the flow does not read is named in the records step, which stays ok",
+           s["records"]["state"] == "ok" and "notes that the flow reads no `[role.prover]` of flow.toml" in s["records"]["detail"], str(s["records"]))
+    (u / "flow.toml").write_text(bound, encoding="utf-8")
     task = next((u / "records").rglob("task-0001-*.md"))
     task.write_text("".join(l for l in task.read_text(encoding="utf-8").splitlines(True) if not l.startswith("after:")), encoding="utf-8")
     with open(u / "flow.toml", "a", encoding="utf-8") as f:
