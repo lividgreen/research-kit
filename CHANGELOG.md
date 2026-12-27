@@ -2,7 +2,7 @@
 
 Each release is a tag; the version is read from the tag and the version fields `docs/development.md` names, and each release's section is headed by its tag and date; a change not yet released goes under an `## Unreleased` heading above them, which becomes the tag and the date at the release.
 
-## Unreleased
+## v0.19.1 — 2026-12-27
 
 **Upgrading**: move the plugins and the hooks' `rev` as [Install](docs/install.md#following-the-releases) says and restart, which loads the changed hook; no record changes and there is no step for the hand.
 A session's runs from before the restart name no project, so another session reads them with `--session ID`, as before.
