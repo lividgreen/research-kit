@@ -2813,6 +2813,34 @@ def section_08():
                    text_of(c3, ["doctor"]).count("to decline it, keep it commented in its table, as `flow init` writes it") == 3)
             (r3 / "flow.toml").write_text(toml3, encoding="utf-8")
             expect("a key the project keeps commented, as init writes it, is no note", not answer(Config(r3), ["doctor"])[1]["notes"])
+            # names the flow does not read: noted with the nearest it does, failing nothing
+            tops = set(re.findall(r"(?m)^#? ?\[([a-z]+)[a-z.-]*\]$", toml3))
+            expect("every table flow init writes, set or commented, is one the flow reads, and none of them is noted",
+                   "roles" in tops and tops <= set(FLOW_TABLES) and answer(Config(r3), ["doctor"])[1]["unknown"] == [])
+            (r3 / "flow.toml").write_text('runs = "records/runs"\n' + toml3 + '\n[role.prover]\ntier = "x"\n[tier.claude-code]\nx = "y"\n[path]\nlog = "L.md"\n'
+                                          '[evidence.resolver]\nx = ["y"]\n[gate]\nstrict = true\n[empty]\n[[gates]]\na = 1\n', encoding="utf-8")
+            rc, pl = answer(Config(r3), ["doctor"])
+            expect("planted: a misspelled table, a key above the first table and a table of the project's own are noted, the near ones with the table the flow reads, failing nothing",
+                   rc == 0 and pl["ok"] and not pl["problems"] and {n["key"]: n["near"] for n in pl["unknown"]} == {
+                       "`runs` above the first table": None, "`[role.prover]`": "`[roles.prover]`", "`[tier.claude-code]`": "`[tiers.claude-code]`",
+                       "`[path]`": "`[paths]`", "`[evidence.resolver]`": "`[evidence.resolvers]`", "`[gate]`": None, "`[empty]`": None, "`[gates]`": None})
+            said3 = text_of(Config(r3), ["doctor"])
+            expect("the doctor's text names each and counts them",
+                   "the flow reads no `[role.prover]`, so it binds nothing here; the nearest the flow reads is `[roles.prover]`" in said3
+                   and "8 name(s) in flow.toml the flow does not read, noted" in said3)
+            (r3 / "flow.toml").write_text(toml3 + '\n["role.prover"]\nx = 1\n[role."my prover"]\nx = 1\n[tasks]\n[findings]\n[probes]\n[rules]\n[Roles]\n'
+                                          '[evidence."my table"]\n[mine]\nx = 1\n[mine.sub]\n', encoding="utf-8")
+            expect("planted: a quoted name is named as TOML writes it; a word of the project's own gets no near table, an older model's table is never one",
+                   {n["key"]: n["near"] for n in answer(Config(r3), ["doctor"])[1]["unknown"]} == {
+                       '`["role.prover"]`': None, '`[role."my prover"]`': "`[roles]`", "`[tasks]`": None, "`[findings]`": None, "`[probes]`": None,
+                       "`[rules]`": None, "`[Roles]`": "`[roles]`", '`[evidence."my table"]`': None, "`[mine]`": None})
+            (r3 / "flow.toml").write_text('gates = ["a", "b"]\n' + toml3 + '\n[evidence.resolvers]\nformal = []\n', encoding="utf-8")
+            expect("the resolvers' own table is no note, and a list of words above the first table is a key, not a table",
+                   [n["key"] for n in answer(Config(r3), ["doctor"])[1]["unknown"]] == ["`gates` above the first table"])
+            (r3 / "flow.toml").write_text(toml3 + '\n[role.prover]\nx = 1\n', encoding="utf-8")
+            rc, pl = answer(Config(r3), ["doctor", "--fix"])
+            expect("`flow doctor --fix` notes it too, and fails nothing", rc == 0 and [n["key"] for n in pl["unknown"]] == ["`[role.prover]`"])
+            (r3 / "flow.toml").write_text(toml3, encoding="utf-8")
             expect("init writes no manifest binding, and the resolvers commented",
                    not re.search(r"manifest", toml3) and "# [evidence.resolvers]\n# formal = " in toml3)
             # a flow.toml of the models before the resolver: the three manifest bindings are read, refused by nothing, and named for the hand

@@ -8577,6 +8577,46 @@ def doctor_notes(cfg):
     return notes
 
 
+# The tables of flow.toml the flow reads, `task` and `finding` those of an older model, which the doctor names by their keys.
+FLOW_TABLES = ("kit", "paths", "prefixes", "hand", "card", "read", "question", "evidence", "reflow", "roles", "tiers", "documents",
+               "library", "index", "task", "finding")
+
+
+def doctor_unknown(cfg):
+    """What stands in flow.toml under a name the flow does not read, so that it binds nothing: a table at the top, a key above every
+    table, a table under `[evidence]` other than `[evidence.resolvers]`.  Never a failure: a project may keep a table of its own there."""
+    out = []
+    known = tuple(t for t in FLOW_TABLES if t not in ("task", "finding"))  # an older model's two are never suggested
+
+    def near(word, among=known):
+        # 0.85: a letter too many or too few (`[role]`, `[kits]`), not a word of the project's own (`[probes]`, `[rules]`)
+        return (difflib.get_close_matches(word.lower(), among, n=1, cutoff=0.85) or [None])[0]
+
+    def key(word):  # as TOML writes it: `["role.prover"]` is not `[role.prover]`
+        return word if re.fullmatch(r"[A-Za-z0-9_-]+", word) else json.dumps(word, ensure_ascii=False)
+
+    def add(name, close=None):
+        out.append({"key": name, "near": close, "text": f"flow.toml: the flow reads no {name}, so it binds nothing here"
+                    + (f"; the nearest the flow reads is {close}" if close else "") + "; one the project keeps for itself may stay"})
+    for k, v in cfg.raw.items():
+        if k in FLOW_TABLES:
+            continue
+        if not isinstance(v, (dict, list)) or isinstance(v, list) and not (v and all(isinstance(x, dict) for x in v)):
+            add(f"`{key(k)}` above the first table")
+            continue
+        c = near(k)
+        if isinstance(v, dict) and v and all(isinstance(x, dict) for x in v.values()):  # `[role.prover]`: named as it is written
+            for s in v:  # a role's or a harness's own table is suggested where its name is one they take
+                add(f"`[{key(k)}.{key(s)}]`", f"`[{c}.{s}]`" if c in ("roles", "tiers") and ROLE_NAME.fullmatch(s) else f"`[{c}]`" if c else None)
+        else:
+            add(f"`[{key(k)}]`", f"`[{c}]`" if c else None)
+    ev = cfg.raw.get("evidence", {})
+    for k, v in ev.items() if isinstance(ev, dict) else ():
+        if isinstance(v, dict) and k != "resolvers":
+            add(f"`[evidence.{key(k)}]`", "`[evidence.resolvers]`" if near(k, ("resolvers",)) else None)
+    return out
+
+
 def doctor_card_notes(cfg):
     """The two notes that never fail, on the live records (open, or a standing finding): those whose title is over
     `[card] title_max`, and the live ideas, questions, tasks and findings with no summary.  A record of the older model, which
@@ -10136,6 +10176,9 @@ def _dispatch(cfg, a, today, as_json, quiet):
                 emit("note: " + (n["text"] if "text" in n else
                                  f"flow.toml has no {n['key']}, which `flow init` writes now ({n['default']}); read by {n['reads']}; "
                                  + (n["fix"] + "; " if "fix" in n else "") + "to decline it, keep it commented in its table, as `flow init` writes it"))
+            out["unknown"] = doctor_unknown(cfg)  # never a failure either
+            for n in out["unknown"]:
+                emit("note: " + n["text"])
             out["card_notes"] = doctor_card_notes(cfg)  # never a failure either: counts, `--all` listing the records
             for n in out["card_notes"]:
                 if n["count"]:
@@ -10144,6 +10187,7 @@ def _dispatch(cfg, a, today, as_json, quiet):
                         emit(f"  {x['id']} — {x['title']}" + (f" ({x['length']} characters)" if "length" in x else ""))
             emit(f"flow doctor: {len(hand)} thing(s) for the hand" + (f" and {len(mech)} mechanical edit(s)" if mech and not a.fix else "")
                  + (f"; {len(out['notes'])} optional key(s) the current init writes, noted" if out["notes"] else "")
+                 + (f"; {len(out['unknown'])} name(s) in flow.toml the flow does not read, noted" if out["unknown"] else "")
                  + ("; settle each by hand from its line, then `flow index` and `flow check`" if hand else
                     "; then `flow check`" if a.fix else ""))
             if hand or (mech and not a.fix):

@@ -1118,6 +1118,8 @@ def upgrade(root, pins, flow=FLOW, facts=None):
         mech, hand, notes = doc.get("mechanical") or [], doc.get("problems") or [], doc.get("notes") or []
         by = ", ".join(f"{n} {c}" for c, n in sorted((doc.get("summary") or {}).items(), key=lambda x: (-x[1], x[0])))
         noted = f", and {len(notes)} optional key(s) the current init writes, noted" if notes else ""
+        if unknown := doc.get("unknown"):
+            noted += f", and notes that the flow reads no {', '.join(n['key'] for n in unknown)} of flow.toml"
         steps.append({"item": "records", "state": "pending" if mech or hand else "ok",
                       "detail": (f"`flow doctor` names {len(mech)} mechanical edit(s)" + (f" ({by})" if by else "") + f" and {len(hand)} thing(s) for the hand"
                                  if mech or hand else "`flow doctor` finds nothing an older model wrote") + noted,
