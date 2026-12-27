@@ -4,6 +4,9 @@ Each release is a tag; the version is read from the tag and the version fields `
 
 ## Unreleased
 
+**Upgrading**: move the plugins and the hooks' `rev` as [Install](docs/install.md#following-the-releases) says and restart, which loads the changed hook; no record changes and there is no step for the hand.
+A session's runs from before the restart name no project, so another session reads them with `--session ID`, as before.
+
 The `research` plugin:
 
 - The setup's log entry carries the previous State paragraph forward with the sentences the setup itself made false corrected, and says which; it copied them unchanged before.
@@ -13,6 +16,12 @@ The `research` plugin:
 - The hook writes the project's directory in each line of a session's spool, so another session lists an agent only where a dispatch or stop line of its own names this project; a spool written before this release is still read with `--session ID`.
 - `flow run pending --json` gives each row its `session`.
 - The `freeze` skill records a prover that is still out or not landed as `prover` with no outcome, never as `other`.
+- A `flow` or `library` command that writes, stopped by Ctrl-C or SIGTERM, leaves each file it wrote, moved, made or removed as it was, the bytes and the mode, as a stopped batch did; it prints one line, `interrupted, nothing was written`, and exits 130.
+- Once a command's whole write stands, a signal no longer stops it before its index is written; one sent while it prints ends it with `interrupted`, the write standing.
+- `flow doctor --fix` and `flow forms --offered` wait for another `flow` command that is writing, as every other write does.
+- `library restore`, stopped, keeps each copy it had restored and undoes the one it was at.
+- A record, a card or another text file that `flow` or `library` writes over keeps its mode.
+- A `library` command refused or failed after it began to replace a copy puts the copy back as it was.
 
 The `formal` plugin:
 

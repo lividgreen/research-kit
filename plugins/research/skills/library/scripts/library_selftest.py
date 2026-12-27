@@ -503,6 +503,210 @@ def batch_selftest(expect):
             expect("a batch holds the writers' lock over every row", held == [True, True])
 
 
+def interrupted_selftest(expect):
+    """A writing command stopped by SIGTERM at each of its writes leaves the tree as it was, or as the finished command leaves it,
+    byte for byte and mode for mode; then the line and the exit code of a stopped process."""
+    snapshot = lambda root: {p.relative_to(root).as_posix(): (p.read_bytes() if p.is_file() else None, p.stat().st_mode) for p in root.rglob("*")}
+
+    def restore(root, pristine):
+        shutil.rmtree(root)
+        shutil.copytree(pristine, root, symlinks=True)
+
+    def stopped_at(root, pristine, run):
+        """(the number of points at which the run was stopped, the points that left some third tree)"""
+        before = snapshot(root)
+        run()
+        finished, stopped, bad, n = snapshot(root), 0, [], 0
+        real = hold_file, os.replace, shutil.move, os.write
+        while True:
+            restore(root, pristine)
+            n, seen = n + 1, [0]
+
+            def after(f):
+                def ticked(*args, **kw):
+                    result = f(*args, **kw)
+                    seen[0] += 1
+                    if seen[0] >= n and _HOLD[0] is not None:  # every later point too, the undo's own among them: a second signal
+                        signal.raise_signal(signal.SIGTERM)
+                    return result
+                return ticked
+            globals()["hold_file"], os.replace, shutil.move, os.write = map(after, real)
+            try:
+                run()
+                left = snapshot(root) != finished
+            except KeyboardInterrupt:
+                stopped += 1
+                left = snapshot(root) != before
+            finally:
+                globals()["hold_file"], os.replace, shutil.move, os.write = real
+            bad += [n] if left else []
+            if seen[0] < n:
+                restore(root, pristine)
+                return stopped, bad
+
+    def child(root, patch, *argv):
+        """The command in a process of its own with `patch` run in the script's names first: (its exit code, its standard error)."""
+        code = ("import importlib.util, signal, sys\n"
+                "spec = importlib.util.spec_from_file_location('kit', sys.argv[1])\n"
+                "kit = importlib.util.module_from_spec(spec)\n"
+                "spec.loader.exec_module(kit)\n" + patch + "\nsys.argv = sys.argv[1:]\nsys.exit(kit.main())\n")
+        r = subprocess.run([sys.executable, "-c", code, str(Path(__file__).resolve()), "--root", str(root), *argv], capture_output=True, text=True)
+        return r.returncode, r.stderr
+
+    def after_write(name):
+        return (f"real = kit.{name}\ndef stop(*a, **k):\n    real(*a, **k)\n    signal.raise_signal(signal.SIGTERM)\nkit.{name} = stop")
+
+    def blocked(root, *argv):
+        """The command printing into a pipe that is full and that nobody reads, sent SIGTERM once it prints: its exit code and
+        its standard error, or None where it did not end."""
+        r, w = os.pipe()
+        os.set_blocking(w, False)
+        for chunk in (b"x" * 4096, b"x"):
+            with contextlib.suppress(BlockingIOError):
+                while True:
+                    os.write(w, chunk)
+        os.set_blocking(w, True)
+        told, tell = os.pipe()  # the child writes a byte there at its first write to the standard output: its handlers stand by then
+        code = ("import os, runpy, sys\n"
+                "tell = int(sys.argv[1])\n"
+                "class Out:\n"
+                "    def __init__(self, f): self.f = f\n"
+                "    def __getattr__(self, k): return getattr(self.f, k)\n"
+                "    def write(self, s): os.write(tell, b'.'); return self.f.write(s)\n"
+                "sys.stdout = Out(sys.stdout)\n"
+                "sys.argv = sys.argv[2:]\n"
+                "runpy.run_path(sys.argv[0], run_name='__main__')\n")
+        p = subprocess.Popen([sys.executable, "-c", code, str(tell), str(Path(__file__).resolve()), "--root", str(root), *argv], stdout=w, stderr=subprocess.PIPE, text=True,
+                             pass_fds=(tell,))
+        os.close(w)
+        os.close(tell)
+        try:
+            os.read(told, 1)  # empty where the child ended with nothing printed
+            time.sleep(0.2)  # on to the write that blocks; the outcome is the same before it
+            p.send_signal(signal.SIGTERM)
+            return p.wait(timeout=20), p.stderr.read()
+        except subprocess.TimeoutExpired:
+            return None
+        finally:
+            p.kill()
+            p.wait()
+            p.stderr.close()
+            os.close(r)
+            os.close(told)
+
+    today = "2026-10-13"
+    with tempfile.TemporaryDirectory() as tmp:
+        root, pristine, outside = Path(tmp) / "tree", Path(tmp) / "pristine", Path(tmp)
+        root.mkdir()
+        (root / "library.toml").write_text(SELFTEST_TOML)
+        run = lambda *argv: dispatch(Config(root), list(argv), today=today, as_json=True, quiet=True)
+
+        def file(name, text):
+            (outside / name).write_text(text, encoding="utf-8")
+            return str(outside / name)
+        register = ("--kind", "article", "--year", "2001", "--read", "full", "--author", "A, B.")
+        assert run("register", "One", "--key", "one", *register)[0] == 0
+        assert run("register", "Two", "--key", "two", *register)[0] == 0
+        old, new = file("old.txt", "An old text.\n"), file("new.txt", "A new text.\n")
+        assert run("keep", "one", old, "--from", "https://example.org/old.txt")[0] == 0
+        (root / "library" / "cards" / "one.md").chmod(0o600)
+        rows = file("rows.jsonl", json.dumps({"do": "keep", "ref": "two", "file": new, "from": "https://example.org/new.txt"}) + "\n"
+                    + json.dumps({"do": "note", "ref": "one", "note": "n"}) + "\n")
+        shutil.copytree(root, pristine, symlinks=True)
+        real_download = download
+        globals()["download"] = lambda url, *a: (200, b"A fetched text.\n" if "new" in url else b"An old text.\n")
+        try:
+            for name, argv in (("`register`", ("register", "Three", "--key", "three", *register)),
+                               ("`keep` over a copy", ("keep", "one", new, "--replace", "--from", "https://example.org/new.txt")),
+                               ("`fetch`", ("fetch", "two", "--url", "https://example.org/new.txt")), ("`library batch`", ("batch", rows))):
+                assert run(*argv)[0] == 0, (argv, run(*argv)[1]["problems"])
+                restore(root, pristine)
+                stopped, bad = stopped_at(root, pristine, lambda: run(*argv))
+                expect(f"planted: {name} stopped at any of its writes is undone whole, the store included, or done with its index{f', not at {bad}' if bad else ''}",
+                       stopped > 1 and not bad)
+
+            # `restore` keeps each copy it has restored, and undoes the one it is at
+            assert run("keep", "two", new, "--from", "https://example.org/new.txt")[0] == 0
+            shutil.rmtree(root / "library" / ".store")
+            lost = snapshot(root)
+            globals()["download"] = lambda url, *a: (200, b"A new text.\n" if "new" in url else b"An old text.\n")
+            real_write = write_text
+
+            def stop_at_two(cfg, key, units, form):
+                real_write(cfg, key, units, form)
+                if key == "two":
+                    signal.raise_signal(signal.SIGTERM)
+            globals()["write_text"] = stop_at_two
+            try:
+                run("restore")
+                raised = False
+            except KeyboardInterrupt:
+                raised = True
+            finally:
+                globals()["write_text"] = real_write
+            expect("planted: a stopped `restore` keeps the copy it had restored and leaves nothing of the one it was at",
+                   raised and (root / "library" / ".store" / "one" / "copy.txt").is_file() and not (root / "library" / ".store" / "two").exists()
+                   and all(snapshot(root)[k] == v for k, v in lost.items()) and not list(root.rglob(".batch-*"))
+                   and _SAID[0] == ", nothing was written past the 1 copy already restored")
+        finally:
+            globals()["download"] = real_download
+
+        card = root / "library" / "cards" / "one.md"
+        mode = card.stat().st_mode
+        assert run("note", "one", "--note", "kept")[0] == 0
+        expect("a card written over keeps its mode", card.stat().st_mode == mode)
+        before = snapshot(root)
+        single = child(root, after_write("write_whole"), "note", "one", "--note", "n")
+        many = child(root, after_write("write_whole"), "batch", rows)
+        read = child(root, "def stop(*a, **k):\n    signal.raise_signal(signal.SIGINT)\nkit.load_all = stop", "show", "one")
+        expect("a stopped command exits 130 with one line, a batch the same, a read with `interrupted` alone",
+               single == many == (130, "library: interrupted, nothing was written\n") and read == (130, "library: interrupted\n")
+               and snapshot(root) == before)
+
+        # a command refused or failed past a copy's directory leaves it as it was, and nothing set aside
+        assert run("keep", "one", old, "--replace", "--from", "https://example.org/old.txt")[0] == 0
+        before = snapshot(root)
+        keep = ("keep", "one", new, "--replace", "--from", "https://example.org/new.txt")
+        real_extract, real_card = extract_units, write_card
+
+        def refuse(*x):
+            raise Refused("planted")
+
+        def full(*x):
+            raise OSError("planted")
+        left = []
+        for name, planted in (("extract_units", refuse), ("write_card", full)):
+            globals()[name] = planted
+            try:
+                left.append(run(*keep)[0])
+            except OSError as e:
+                left.append(str(e))
+            finally:
+                globals()["extract_units"], globals()["write_card"] = real_extract, real_card
+            left.append(snapshot(root) == before)
+        expect("planted: a `keep` refused, and one that fails after the copy is replaced, leave the store as it was and nothing set aside, "
+               "the error said being its own", left == [1, True, "planted", True])
+        copy = root / "library" / ".store" / "one"
+        try:
+            with writing():
+                for d in (copy / "text", copy):  # the one inside first, then the one over it
+                    batch_hold(Config(root), d)
+                    (copy / "text" / "0001.txt").write_text(f"changed at {d.name}\n", encoding="utf-8")
+                signal.raise_signal(signal.SIGTERM)
+        except KeyboardInterrupt:
+            pass
+        expect("a directory held after one inside it is put back first, so both end as they stood", snapshot(root) == before)
+        if os.name != "nt":
+            card = root / "library" / "cards" / "one.md"
+            assert run("register", "Long " * 600, "--key", "long", *register)[0] == 0  # its line, 150 times, is more than any buffer holds
+            card = root / "library" / "cards" / "long.md"
+            many_rows = "".join(json.dumps({"do": "note", "ref": "long", "note": f"stalled {n}"}) + "\n" for n in range(150))
+            held = blocked(root, "batch", file("many.jsonl", many_rows))
+            expect("a command blocked on a pipe nobody reads still ends at SIGTERM, its write and its index standing",
+                   held == (130, "library: interrupted\n") and "stalled" in card.read_text(encoding="utf-8")
+                   and run("index", "--check")[0] == 0)
+
+
 def selftest_run():
     failures = []
 
@@ -770,6 +974,7 @@ def selftest_run():
         quotation_selftest(expect)
         batch_selftest(expect)
         latex_selftest(expect)
+        interrupted_selftest(expect)
         run(["extract", s2, "fuse", "--at", "Theorem 4", "--quote", "the reviewer is nearhuman when it reads", "--replace"])
         expect("the hyphen closed is read too", anchored_of(0))
         run(["extract", s2, "fuse", "--at", "Theorem 4", "--quote", "the reviewer is nearly human when it reads", "--replace"])
