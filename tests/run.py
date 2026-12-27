@@ -355,6 +355,7 @@ def main():
         state, proj, bare, deep = Path(tmp) / "state" / "runs", Path(tmp) / "proj", Path(tmp) / "bare", Path(tmp) / "proj" / "deep" / "er"
         deep.mkdir(parents=True)
         bare.mkdir()
+        real = os.path.realpath(proj)
         (proj / "flow.toml").write_text('[paths]\nruns = "docs/runs"\n', encoding="utf-8")
         session, agent = "00000000-0000-4000-8000-000000000001", "a0000000000000001"
         clean = {k: v for k, v in os.environ.items() if k not in ("RESEARCH_KIT_STATE", "XDG_STATE_HOME", "AI_AGENT")}
@@ -394,16 +395,16 @@ def main():
         quiet = [run(stop) == (0, "")]
         line = (spool() or [{}])[-1]
         check("SubagentStop writes the subagent's line, its keys in order, with the subagent's model and effort and the harness's version",
-              quiet == [True] and list(line) == ["event", "time", "session", "agent", "agent_type", "model", "effort", "harness", "harness_version"] and timed(line)
-              and line == {"event": "stop", "session": session, "agent": agent, "agent_type": "general-purpose", "model": "claude-sonnet-5-6", "effort": "low",
+              quiet == [True] and list(line) == ["event", "time", "session", "root", "agent", "agent_type", "model", "effort", "harness", "harness_version"] and timed(line)
+              and line == {"event": "stop", "session": session, "root": real, "agent": agent, "agent_type": "general-purpose", "model": "claude-sonnet-5-6", "effort": "low",
                            "harness": "claude-code", "harness_version": "2.1.358"}, str(line))
         check("the spool's directory and file are the user's alone", os.name != "posix" or ((state.stat().st_mode & 0o777, (state / f"{session}.jsonl").stat().st_mode & 0o777) == (0o700, 0o600)))
         quiet = run(foreground) == (0, "")
         line = spool()[-1]
-        keys = ["event", "time", "session", "agent", "dispatcher", "subagent_type", "description", "named", "resolved_model", "tokens", "duration_ms", "background"]
+        keys = ["event", "time", "session", "root", "agent", "dispatcher", "subagent_type", "description", "named", "resolved_model", "tokens", "duration_ms", "background"]
         check("PostToolUse of a foreground dispatch writes what it named, what the dispatcher ran at, the resolved model, the tokens and the duration, and nothing of the prompt",
               quiet and list(line) == keys and timed(line) and "cut" not in json.dumps(line)
-              and line == {"event": "dispatch", "session": session, "agent": agent, "dispatcher": {"agent": None, "model": "claude-sonnet-5-6", "effort": "medium"},
+              and line == {"event": "dispatch", "session": session, "root": real, "agent": agent, "dispatcher": {"agent": None, "model": "claude-sonnet-5-6", "effort": "medium"},
                            "subagent_type": "general-purpose", "description": "Print effort env var", "named": {"model": "sonnet", "effort": "low"},
                            "resolved_model": "claude-sonnet-5-6", "tokens": 29608, "duration_ms": 2310, "background": False}, str(line))
         quiet = run({**background, "tool_name": "Task", **sub}) == (0, "")
@@ -423,7 +424,7 @@ def main():
         quiet = [run(bash()), run(bash())]
         line = spool()[-1]
         check("PreToolUse of a Bash command writes the context's `self` line, once",
-              quiet == [(0, "")] * 2 and selves() == [root] and list(line) == ["event", "time", "session", "agent", "agent_type", "model", "effort", "harness", "harness_version"]
+              quiet == [(0, "")] * 2 and selves() == [root] and list(line) == ["event", "time", "session", "root", "agent", "agent_type", "model", "effort", "harness", "harness_version"]
               and line["agent_type"] is None and timed(line), str(line))
         for p in (bash(effort="low", **sub), bash(effort="low", **sub), bash(), bash(model="claude-opus-5-6"), stop, bash(model="claude-opus-5-6"), bash(model="claude-opus-5-6", effort="high")):
             run(p)
@@ -451,7 +452,18 @@ def main():
                                                     {**foreground, "session_id": "unbound", "cwd": str(bare)})]
         check("an unbound project, a flow.toml that does not read and no flow.toml at all write nothing and print nothing",
               all(unbound) and run(bash(sid="unbound", cwd=tmp)) == (0, "") and sorted(p.name for p in state.iterdir()) == before)
-        check("a flow.toml above the working directory counts", run(bash(sid="deep", cwd=deep)) == (0, "") and len(spool("deep")) == 1)
+        check("a flow.toml above the working directory counts, and its directory is the line's `root`",
+              run(bash(sid="deep", cwd=deep)) == (0, "") and [x["root"] for x in spool("deep")] == [real])
+        if os.name == "posix":
+            link = Path(tmp) / "link"
+            link.symlink_to(proj)
+            other = Path(tmp) / "other"
+            other.mkdir()
+            (other / "flow.toml").write_text('[paths]\nruns = "r"\n', encoding="utf-8")
+            for where in (link, link, other):
+                run(bash(sid="moved", cwd=where))
+            check("`root` is the real path of a linked directory, and a `self` line is written again where the root alone differs",
+                  [x["root"] for x in spool("moved")] == [real, os.path.realpath(other)], str(spool("moved")))
         before = sorted(p.name for p in state.iterdir())
         check("input that is no JSON, or lacks the session or the working directory, exits 0 with no output and writes nothing",
               all(run(None, raw=raw) == (0, "") for raw in ("", "not json", "[]", "null", '{"hook_event_name": "SubagentStop"}', '{"tool_input": 3}'))

@@ -96,7 +96,8 @@ no --summary, and an idea, a question and a task with no --body (`-` for the sta
                                  a line a run in the record of runs `[paths] runs` binds: the subagents named, --rest every
                                  pending one, --elsewhere a run outside this session, with none of them the session itself;
                                  what a run ran on is the harness's statement, read from the session's spool.  `flow run
-                                 pending` lists the subagents with no line, `flow run list [--count]` the record, `flow run
+                                 pending [--all]` lists the subagents with no line, --all the project's
+                                 other sessions' too and the recorded runs with no outcome yet, `flow run list [--count]` the record, `flow run
                                  line` the line a log entry carries; a finding's mint appends the writer's line
   flow role [NAME] [--harness H] a read: the model and the effort `[roles]` and `[tiers]` of flow.toml bind for a role's dispatch,
                                  every role where NAME is not given
@@ -6208,16 +6209,20 @@ def spool_path(session):
 
 
 def read_spool(session):
-    """What the harness stated for a session, or None where there is no spool: `stop` and `dispatch`, the newest line of each
-    agent, `stop` in the order the agents first stopped; `agents`, every agent a line names; `own`, the `self` lines of the
-    session itself in order; `self`, the newest `self` line of any context, or None.  A torn or unknown line is skipped."""
-    if not session:
-        return None
+    """What the harness stated for a session, or None where there is no spool (`parse_spool`)."""
+    return parse_spool(spool_path(session)) if session else None
+
+
+def parse_spool(path):
+    """A spool file, or None where it cannot be read: `stop` and `dispatch`, the newest line of each agent, `stop` in the order
+    the agents first stopped; `agents`, every agent a line names; `own`, the `self` lines of the session itself in order;
+    `self`, the newest `self` line of any context, or None; `session`, the id the lines name, or None; `roots`, by agent the
+    projects' directories its `stop` and `dispatch` lines name.  A torn or unknown line is skipped."""
     try:
-        text = spool_path(session).read_text(encoding="utf-8", errors="replace")
+        text = path.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return None
-    out = {"stop": {}, "dispatch": {}, "agents": {}, "own": [], "self": None}
+    out = {"stop": {}, "dispatch": {}, "agents": {}, "own": [], "self": None, "session": None, "roots": {}}
     for line in text.split("\n"):
         try:
             x = json.loads(line)
@@ -6228,6 +6233,7 @@ def read_spool(session):
         agent = x.get("agent")
         if agent is not None and not (isinstance(agent, str) and agent):
             continue
+        out["session"] = stated_word(x, "session") or out["session"]
         if x["event"] == "self":
             out["self"] = x
             if agent is None:
@@ -6236,9 +6242,36 @@ def read_spool(session):
             continue
         else:
             out[x["event"]][agent] = x
+            if root := stated_word(x, "root"):
+                out["roots"].setdefault(agent, set()).add(root)
         if agent:
             out["agents"][agent] = True
     return out
+
+
+def project_spools(cfg, session):
+    """(session, spool, agents) of the project's other sessions on this machine.  `agents` are those of the session of which a
+    `stop` or a `dispatch` line of their own names the project's root, both sides by real path: a session may work in two
+    projects, so no other agent of its spool is listed, matched or named.  A spool with no such agent is not yielded."""
+    here = os.path.realpath(cfg.root)
+
+    def is_here(root):
+        try:
+            return os.path.realpath(root) == here
+        except (OSError, ValueError):
+            return False
+
+    own = spool_path(session or "")
+    try:
+        files = sorted(p for p in own.parent.iterdir() if p.suffix == ".jsonl" and not (session and p.name == own.name))
+    except OSError:
+        return
+    for path in files:
+        spool = parse_spool(path)
+        if not spool or not spool["session"] or spool["session"] == session:
+            continue
+        if agents := {a for a, roots in spool["roots"].items() if any(map(is_here, roots))}:
+            yield spool["session"], spool, agents
 
 
 def stated_word(x, key):
@@ -6380,11 +6413,12 @@ def recorded_runs(cfg):
     return [x for _, x in sorted(held.values(), key=lambda v: v[0])], unread
 
 
-def pending_runs(cfg, session, spool):
-    """The subagents the spool holds a `stop` line for and the record holds no line for, oldest first."""
+def pending_runs(cfg, session, spool, runs=None):
+    """The subagents the spool holds a `stop` line for and the record holds no line for, oldest first; `runs` is the record
+    where the caller has read it."""
     if not spool:
         return []
-    held = {x["agent"] for x in recorded_runs(cfg)[0] if x["session"] == session}
+    held = {x["agent"] for x in (recorded_runs(cfg)[0] if runs is None else runs) if x["session"] == session}
     return [a for a in spool["stop"] if a not in held]
 
 
@@ -6514,39 +6548,114 @@ def run_add(cfg, recs, a, today):
         raise Refused(bad_harness(a.harness))
     session = None if a.elsewhere else session_id(a.session)
     spool = read_spool(session)
-    agents = []
+    agents = []  # (the session the agent ran in, the agent)
     if a.rest:
         if spool is None:
             raise Refused("--rest records the pending runs of the session's spool, and there is none for this session")
-        agents = pending_runs(cfg, session, spool)
+        agents = [(session, x) for x in pending_runs(cfg, session, spool)]
         if not agents:
             return []
+    runs = recorded_runs(cfg)[0] if a.agent else []
+    spools = {session: spool}  # the spools read, by session
+    others = None  # (session, agent) of the other sessions and of the record, read at the first AGENT this spool lacks
+    fit = lambda given, keys: [k for k in keys if k[1] == given] or [k for k in keys if given and k[1].startswith(given)]
     for given in a.agent:
-        known = list(spool["agents"]) if spool else []
-        near = [given] if given in known else [k for k in known if given and k.startswith(given)]
-        if len(near) != 1:
-            what = f"a prefix of several agents of the spool: {', '.join(near)}" if near else \
-                "no agent of the session's spool" + (f", which holds {', '.join(known)}" if known else ", which holds none")
-            raise Refused(f"AGENT {given!r} is {what}")
+        known = [(session, x) for x in spool["agents"]] if spool else []
+        near = fit(given, known)
+        if not near:
+            if others is None:
+                found = {}
+                if not a.session:  # a named session is the only one looked in
+                    for sid, other, of_here in project_spools(cfg, session):
+                        spools[sid] = other
+                        found.update(((sid, x), True) for x in other["agents"] if x in of_here)
+                found.update(((x["session"], x["agent"]), True) for x in runs
+                             if x["session"] is not None and x["agent"] is not None and (not a.session or x["session"] == a.session))
+                others = list(found)
+            near = fit(given, others)
+        if len(near) > 1:
+            raise Refused(f"AGENT {given!r} is a prefix of several agents: {', '.join(f'{x} (session {s})' for s, x in near)}; "
+                          "a longer prefix, or `--session ID`, names one")
+        if not near:
+            holds = f", which holds {', '.join(x for _, x in known)}" if known else ", which holds none"
+            raise Refused(f"AGENT {given!r} is no agent of the session's spool{holds}"
+                          + ("" if a.session else ", and none of the project's other sessions or of the record"))
         if near[0] not in agents:
             agents.append(near[0])
     entries = []
-    for agent in agents or [None]:
+    for sid, agent in agents or [(session, None)]:
+        if sid not in spools:
+            spools[sid] = read_spool(sid)
+        heard_in = spools[sid]
+        who = agent or "this session"
+        earlier = None
+        # this session's spool speaks of an agent by any line of it; another's by the two that state what the run ran on
+        spoken = heard_in and (agent in heard_in["stop"] or agent in heard_in["dispatch"] or sid == session and agent in heard_in["agents"])
+        if agent and sid is not None and not spoken:
+            lines = [x for x in runs if x["session"] == sid and x["agent"] == agent]
+            earlier = next((x for x in reversed(lines) if x["role"] != WRITER_ROLE), lines[-1] if lines else None)
         stated = None
-        if spool:
-            stated = spool["stop"].get(agent) if agent else spool["own"][-1] if spool["own"] else None
+        if earlier:  # the spool says nothing of the run: what the earlier line holds of it is carried whole
+            stated = earlier if earlier["source"] == "harness" else None
+        elif heard_in:
+            stated = heard_in["stop"].get(agent) if agent else heard_in["own"][-1] if heard_in["own"] else None
             if agent and stated is None:  # it has not stopped: the dispatch's answer names its model, and nothing its effort
-                stated = {"model": stated_word(spool["dispatch"].get(agent), "resolved_model")}
+                stated = {"model": stated_word(heard_in["dispatch"].get(agent), "resolved_model")}
         heard = pair(stated)
         if any(heard.values()) and (a.model is not None or a.effort is not None):
-            raise Refused(f"--model and --effort are for a run the harness stated neither of, and for {agent or 'this session'} it stated "
+            raise Refused(f"--model and --effort are for a run the harness stated neither of, and for {who} it stated "
                           f"{ran_words(heard['model'], heard['effort'])}")
         if stated_word(stated, "harness") and a.harness is not None:
-            raise Refused(f"--harness is for a run the harness stated nothing of, and for {agent or 'this session'} it stated "
+            raise Refused(f"--harness is for a run the harness stated nothing of, and for {who} it stated "
                           f"{stated['harness']}")
-        entries.append(run_entry(today, session, agent, role, spool, stated, for_, produced, a.outcome, verdicts, a.model, a.effort, a.harness))
+        entry = run_entry(today, sid, agent, role, heard_in, stated, for_, produced, a.outcome, verdicts, a.model, a.effort, a.harness)
+        if earlier:
+            entry.update((k, earlier[k]) for k in ("harness_version", "named", "dispatcher", "tokens", "duration_ms"))
+            entry["harness"] = a.harness or earlier["harness"]  # a.harness was refused above where the harness stated one
+            if a.model is None and a.effort is None:
+                entry.update((k, earlier[k]) for k in ("model", "effort", "source"))
+        entries.append(entry)
     append_runs(cfg, today, entries)
     return entries
+
+
+def pending_rows(cfg, session, spool, runs):
+    """A row of `flow run pending` for each pending subagent of the session's spool, and the time of its stop."""
+    for agent in pending_runs(cfg, session, spool, runs):
+        stop, sent = spool["stop"][agent], spool["dispatch"].get(agent)
+        yield str(stop.get("time")), {"agent": agent, "agent_type": stated_word(stop, "agent_type") or stated_word(sent, "subagent_type"),
+                                      **pair(stop), "named": pair(sent.get("named")) if sent else None,
+                                      "description": stated_word(sent, "description"), "session": session}
+
+
+def pending_said(cfg, session, a):
+    """`flow run pending [--all]`: this session's pending runs; with --all those of the project's other sessions after them,
+    and then the recorded runs, of a role that carries a listed outcome, that have none yet."""
+    if a.all and a.session:
+        raise Refused("--all is every session of the project: it takes no --session")
+    spool = read_spool(session)
+    if spool is None and not a.all:
+        return ["the harness stated nothing for this session: the plugin's hook writes a statement under Claude Code alone, "
+                "and only where [paths] runs is bound"], {"bound": True, "pending": []}
+    runs = recorded_runs(cfg)[0]
+    rows = [row for _, row in pending_rows(cfg, session, spool, runs)]
+    own = len(rows)
+    if a.all:
+        away = [x for sid, other, of_here in project_spools(cfg, session) for x in pending_rows(cfg, sid, other, runs)
+                if x[1]["agent"] in of_here]
+        rows += [row for _, row in sorted(away, key=lambda x: x[0])]
+        rows = [{**x, "recorded": False} for x in rows]
+    lines = ["  ".join([x["agent"], x["agent_type"] or "unknown type", f"ran {ran_words(x['model'], x['effort'])}", named_words(x["named"])]
+                       + ([json.dumps(x["description"], ensure_ascii=False)] if x["description"] else [])
+                       + ([f"session {x['session']}"] if n >= own else [])) for n, x in enumerate(rows)]
+    if a.all:  # a line of no agent or of no session cannot be replaced, so no outcome can be added to it
+        for x in runs:
+            if x["outcome"] is None and cfg.roles.get(x["role"]) and x["agent"] is not None and x["session"] is not None:
+                rows.append({"agent": x["agent"], "agent_type": None, **pair(x), "named": x["named"], "description": None,
+                             "session": x["session"], "recorded": True, "role": x["role"], "for": x["for"]})
+                lines.append("  ".join([x["agent"], f"recorded {x['role']}" + (f" for {', '.join(x['for'])}" if x["for"] else "") + ", no outcome",
+                                        f"ran {ran_words(x['model'], x['effort'])}", f"session {x['session']}"]))
+    return lines or ["no run is pending"], {"bound": True, "pending": rows}
 
 
 def cmd_run(cfg, recs, a, today):
@@ -6564,19 +6673,7 @@ def cmd_run(cfg, recs, a, today):
         return [unbound_runs(cfg)], {"bound": False}
     session = session_id(getattr(a, "session", None))
     if a.run_cmd == "pending":
-        spool = read_spool(session)
-        if spool is None:
-            return ["the harness stated nothing for this session: the plugin's hook writes a statement under Claude Code alone, "
-                    "and only where [paths] runs is bound"], {"bound": True, "pending": []}
-        rows = []
-        for agent in pending_runs(cfg, session, spool):
-            stop, sent = spool["stop"][agent], spool["dispatch"].get(agent)
-            rows.append({"agent": agent, "agent_type": stated_word(stop, "agent_type") or stated_word(sent, "subagent_type"),
-                         **pair(stop), "named": pair(sent.get("named")) if sent else None,
-                         "description": stated_word(sent, "description")})
-        lines = ["  ".join([x["agent"], x["agent_type"] or "unknown type", f"ran {ran_words(x['model'], x['effort'])}", named_words(x["named"])]
-                           + ([json.dumps(x["description"], ensure_ascii=False)] if x["description"] else [])) for x in rows]
-        return lines or ["no run is pending"], {"bound": True, "pending": rows}
+        return pending_said(cfg, session, a)
     if a.run_cmd == "line":
         line = session_line(cfg, session, read_spool(session))
         return [line], {"bound": True, "line": line}
@@ -9131,8 +9228,9 @@ def build_parser():
     rp = p.add_subparsers(dest="run_cmd", required=True, metavar="{pending,add,list,line}")
     of_session = "the session's id; CLAUDE_CODE_SESSION_ID where not given"
     q = rp.add_parser("pending", help="the subagents that stopped and have no line in the record"); q.add_argument("--session", metavar="ID", help=of_session)
+    q.add_argument("--all", action="store_true", help="the project's other sessions on this machine too, and the recorded runs with no outcome yet")
     q = rp.add_parser("add", help="a line a run: the subagents named, --rest every pending one, with neither the session itself")
-    q.add_argument("agent", nargs="*", metavar="AGENT", help="an agent's id of the session's spool, or a prefix of exactly one")
+    q.add_argument("agent", nargs="*", metavar="AGENT", help="an agent's id, or a prefix of exactly one: of the session's spool, else of the project's other sessions or of the record")
     q.add_argument("--role", required=True, help="writer, prover, cold-reader, second-reader, other or a role of the project's `[roles]`")
     q.add_argument("--for", dest="for_", nargs="+", action="extend", metavar="ID", help="the records the run worked on or read")
     q.add_argument("--produced", nargs="+", action="extend", metavar="ID", help="the records it produced")

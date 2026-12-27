@@ -8,6 +8,15 @@ The `research` plugin:
 
 - The setup's log entry carries the previous State paragraph forward with the sentences the setup itself made false corrected, and says which; it copied them unchanged before.
 - `flow doctor` notes each table of `flow.toml` the flow does not read, and each key above the first table, such as `[role.prover]` for `[roles.prover]`, which bound nothing and drew no word; it fails nothing, and the setup's probe names them.
+- `flow run pending --all` lists the pending runs of the project's other sessions on this machine too, and the recorded runs that have no outcome yet.
+- `flow run add AGENT` finds an agent that another session of the project dispatched, and its line carries that session, so a landing gives the prover's run its outcome.
+- The hook writes the project's directory in each line of a session's spool, so another session lists an agent only where a dispatch or stop line of its own names this project; a spool written before this release is still read with `--session ID`.
+- `flow run pending --json` gives each row its `session`.
+- The `freeze` skill records a prover that is still out or not landed as `prover` with no outcome, never as `other`.
+
+The `formal` plugin:
+
+- The `land` skill finds a prover that another session dispatched with `flow run pending --all`.
 
 ## v0.19.0 — 2026-12-27
 

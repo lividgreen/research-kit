@@ -7472,9 +7472,165 @@ def section_34():
         os.environ["CLAUDE_CODE_SESSION_ID"] = session = "sess:one/two-0000"
         try:
             run_cases(root, state, session, Path(tmp))
+            across_cases(Path(tmp))
         finally:
             for k, v in held.items():
                 os.environ.pop(k, None) if v is None else os.environ.update({k: v})
+
+
+def across_cases(tmp):
+    """A run dispatched in one session and landed in another: `run pending --all` and `run add` over the spools of one project."""
+    today = "2026-09-25"
+    root, state, elsewhere = tmp / "across", tmp / "across-state", tmp / "another-project"
+    for d in (root, state, elsewhere):
+        d.mkdir()
+    do_init(root, build_parser().parse_args(["init"]))
+    os.environ["RESEARCH_KIT_STATE"] = str(state)
+    cfg = Config(root)
+    (root / "papers").mkdir()
+    (root / "papers" / "a.md").write_text("# A\n\n**Theorem 1.** Something.\n", encoding="utf-8")
+    runs = cfg.runs / "2026-09.jsonl"
+    record = lambda: [json.loads(x) for x in runs.read_text(encoding="utf-8").splitlines()] if runs.is_file() else []
+    here = os.path.realpath(root)
+    named = root
+    if os.name == "posix":  # a root written as a linked path is compared by real path
+        named = tmp / "across-link"
+        named.symlink_to(root)
+
+    def say(argv, ok=True, session="s-bbbb"):
+        os.environ.pop("CLAUDE_CODE_SESSION_ID", None)
+        if session:
+            os.environ["CLAUDE_CODE_SESSION_ID"] = session
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc, p = dispatch(cfg, minted(argv), today=today, as_json=False, quiet=False)
+        if (rc == 0) != ok:
+            expect(" ".join(argv[:4]) + (" runs" if ok else " refused"), False)
+            print("      ", (out.getvalue() + err.getvalue()).strip()[-400:])
+        return out.getvalue() + err.getvalue(), p
+
+    def line(event, sid, agent, root_=here, model="m-sub", effort="low", at="10:00", **more):
+        x = {"event": event, "time": f"2026-09-25T{at}:00Z", "session": sid, "root": root_, "agent": agent, "model": model, "effort": effort,
+             "harness": "claude-code", "harness_version": "2.1.358", **more}
+        return x if root_ else {k: v for k, v in x.items() if k != "root"}
+
+    def sent(sid, agent, root_=here):
+        return {"event": "dispatch", "time": "2026-09-25T09:59:00Z", "session": sid, "root": root_, "agent": agent, "subagent_type": "prover",
+                "dispatcher": {"agent": None, "model": "m-root", "effort": "high"}, "description": "Prove it", "named": {"model": "sonnet", "effort": "low"},
+                "resolved_model": "m-resolved", "tokens": 1200, "duration_ms": 3400}
+
+    def spool(sid, *lines):
+        (state / f"{sid}.jsonl").write_text("{torn\n" + "".join((x if isinstance(x, str) else json.dumps(x)) + "\n" for x in lines), encoding="utf-8")
+
+    a1, a2, a3, b1 = "aaa111111111", "aaa222222222", "ccc333333333", "bbb111111111"
+    far, far2, old = "fff111111111", "aaa999999999", "ddd111111111"
+    task = say(["task", "Prove it"])[1]["created"][0]
+    spool("s-aaaa", sent("s-aaaa", a1, str(named)), line("stop", "s-aaaa", a1, str(named), agent_type="prover"), line("stop", "s-aaaa", a2, str(named), at="10:05"),
+          sent("s-aaaa", a3, str(named)))
+    spool("s-far", sent("s-far", far, os.path.realpath(elsewhere)), line("stop", "s-far", far, os.path.realpath(elsewhere)),
+          line("stop", "s-far", far2, os.path.realpath(elsewhere)))
+    spool("s-old", line("stop", "s-old", old, None))
+    spool("s-torn", "{", "[1]", '{"event": "stop", "root": 3}')
+    spool("s-bbbb", line("self", "s-bbbb", None), line("stop", "s-bbbb", b1, at="11:00"))
+    (state / "gone.jsonl").mkdir()  # listed and not readable, as a file removed between the listing and the read
+
+    said, p = say(["run", "pending"])
+    expect("run pending lists this session's runs alone, each row with its session",
+           [(x["agent"], x["session"]) for x in p["pending"]] == [(b1, "s-bbbb")] and "recorded" not in p["pending"][0] and "session s-" not in said)
+    said, p = say(["run", "pending", "--all"])
+    expect("run pending --all adds the project's other sessions, a linked root among them, this session once and no other project's",
+           [(x["agent"], x["session"], x["recorded"]) for x in p["pending"]] == [(b1, "s-bbbb", False), (a1, "s-aaaa", False), (a2, "s-aaaa", False)]
+           and f"{a1}  prover  ran m-sub at low  named sonnet, low  \"Prove it\"  session s-aaaa" in said and "far" not in said + json.dumps(p) and old not in said)
+    expect("--all with --session is refused", "takes no --session" in say(["run", "pending", "--all", "--session", "s-aaaa"], ok=False)[0])
+    expect("a spool that names no root is found by --session", [x["agent"] for x in say(["run", "pending", "--session", "s-old"])[1]["pending"]] == [old])
+    for given in (far, "fff", old):
+        said = say(["run", "add", given, "--role", "other"], ok=False)[0]
+        expect(f"planted: another project's agent and one of a spool with no root are not found ({given[:3]})",
+               "none of the project's other sessions" in said and "s-far" not in said and far2 not in said and (given == far or far not in said) and not record())
+    said = say(["run", "add", "aaa", "--role", "other"], ok=False)[0]
+    expect("planted: a prefix of several agents of other sessions is refused, each with its session, another project's not named",
+           all(f"{x} (session s-aaaa)" in said for x in (a1, a2)) and far2 not in said and "s-far" not in said and not record())
+
+    say(["run", "add", "aaa1", "--role", "prover", "--for", task])
+    expect("run add finds the agent in another session's spool, and its line carries that session and that spool's statement",
+           record()[-1] == {"date": today, "session": "s-aaaa", "agent": a1, "role": "prover", "harness": "claude-code", "harness_version": "2.1.358",
+                            "model": "m-sub", "effort": "low", "source": "harness", "named": {"model": "sonnet", "effort": "low"},
+                            "dispatcher": {"agent": None, "model": "m-root", "effort": "high"}, "tokens": 1200, "duration_ms": 3400,
+                            "for": [task], "produced": [], "outcome": None, "verdicts": []})
+    say(["run", "add", a3, "--role", "prover", "--for", task])
+    expect("a prover still out is recorded from its dispatch", (record()[-1]["session"], record()[-1]["model"], record()[-1]["effort"]) == ("s-aaaa", "m-resolved", None))
+    spool("s-ccc", line("self", "s-ccc", None))
+    say(["run", "add", "--role", "other", "--outcome", "done"], session="s-ccc")
+    say(["run", "add", "--elsewhere", "--role", "prover", "--for", task])
+    say(["run", "add", a2, "--role", "other"])
+    said, p = say(["run", "pending", "--all"])
+    expect("--all lists after the pending runs the recorded ones with no outcome, of a role that lists outcomes alone and of a line that can be replaced",
+           [(x["agent"], x["recorded"]) for x in p["pending"]] == [(b1, False), (a1, True), (a3, True)]
+           and f"{a1}  recorded prover for {task}, no outcome  ran m-sub at low  session s-aaaa" in said
+           and (p["pending"][1]["role"], p["pending"][1]["for"], p["pending"][1]["session"]) == ("prover", [task], "s-aaaa"))
+    expect("with no session id the recorded run is still listed", [x["agent"] for x in say(["run", "pending", "--all"], session=None)[1]["pending"]] == [b1, a1, a3])
+
+    was = record()[-1]
+    first = next(x for x in record() if x["agent"] == a1)
+    (state / "s-aaaa.jsonl").unlink()
+    refused = say(["run", "add", a1, "--role", "prover", "--outcome", "landed", "--model", "m-other"], ok=False)[0]
+    expect("--model is refused where the earlier line holds the harness's statement", "it stated m-sub at low" in refused and record()[-1] == was)
+    say(["run", "add", a1, "--role", "prover", "--for", task, "--outcome", "landed"], session=None)
+    kept = ("session", "agent", "model", "effort", "source", "harness", "harness_version", "named", "dispatcher", "tokens", "duration_ms")
+    expect("with the spool gone, and no session id, the recorded line is found and what it held of the run is carried whole",
+           all(record()[-1][k] == first[k] for k in kept) and record()[-1]["outcome"] == "landed")
+    expect("the line with an outcome replaces the earlier one, which --all then lists no more",
+           [x["agent"] for x in say(["run", "pending", "--all"])[1]["pending"]] == [b1, a3])
+    say(["run", "add", "--elsewhere", "--role", "other"])
+    expect("a line with a null session is never matched by agent", "is no agent of the session's spool" in say(["run", "add", "null", "--role", "other"], ok=False, session=None)[0])
+    for sid in ("s-ddd", "s-eee"):
+        spool(sid, line("stop", sid, "eee555555555"))
+    said = say(["run", "add", "eee555555555", "--role", "other"], ok=False)[0]
+    expect("planted: one id in two sessions is refused, both named", "(session s-ddd)" in said and "(session s-eee)" in said)
+    say(["run", "add", "eee555555555", "--role", "other", "--session", "s-ddd"])
+    expect("--session ID names one of them", record()[-1]["session"] == "s-ddd")
+    expect("--rest stays this session's alone", [x["agent"] for x in say(["run", "add", "--rest", "--role", "other"])[1]["runs"]] == [b1])
+
+    # one session working in two projects, and a subagent in a git worktree of this one
+    there, tree = os.path.realpath(elsewhere), str(tmp / "across-worktree")
+    ours, theirs, wt = "ab1111111111", "ab2222222222", "ab3333333333"
+    spool("s-mix", sent("s-mix", ours), line("stop", "s-mix", ours), sent("s-mix", theirs, there), line("stop", "s-mix", theirs, there),
+          line("self", "s-mix", theirs), sent("s-mix", wt), line("stop", "s-mix", wt, tree))
+    said, p = say(["run", "pending", "--all"])
+    expect("of a session that works in two projects, --all lists the agents of this one alone, a worktree's by its dispatch",
+           [x["agent"] for x in p["pending"] if x["session"] == "s-mix"] == [ours, wt] and theirs not in said + json.dumps(p))
+    for given in (theirs, "ab2"):
+        said = say(["run", "add", given, "--role", "other"], ok=False)[0]
+        expect(f"planted: the other project's agent of such a session is not matched ({len(given)})",
+               "none of the project's other sessions" in said and (given == theirs or theirs not in said))
+    said = say(["run", "add", "ab", "--role", "other"], ok=False)[0]
+    expect("planted: nor named among the agents a prefix fits", ours in said and wt in said and theirs not in said)
+    say(["run", "add", wt, "--role", "other"])
+    expect("a subagent whose stop names a worktree is matched", (record()[-1]["agent"], record()[-1]["session"]) == (wt, "s-mix"))
+
+    # this session's agent that only `self` lines name: a second add writes what the spool states, as before
+    selfish = "5e1f11111111"
+    spool("s-bbbb", line("self", "s-bbbb", selfish))
+    say(["run", "add", selfish, "--role", "other", "--model", "m-said"])
+    say(["run", "add", selfish, "--role", "other"])
+    expect("within one session a spool that names the agent decides its line, not the earlier one",
+           (record()[-1]["agent"], record()[-1]["model"], record()[-1]["source"]) == (selfish, None, "none"))
+
+    # the record alone, its spool gone: the line carried from, and the session `--session` names
+    worded = "c0de11111111"
+    spool("s-gone", line("stop", "s-gone", worded, model=None, effort=None))
+    say(["run", "add", worded, "--role", "other", "--model", "m-first"])
+    (state / "s-gone.jsonl").unlink()
+    say(["run", "add", worded, "--role", "other", "--model", "m-second"])
+    expect("--model is taken where the earlier line's words are the session's, not the harness's",
+           (record()[-1]["model"], record()[-1]["source"], record()[-1]["session"]) == ("m-second", "session", "s-gone"))
+    with runs.open("a", encoding="utf-8") as f:
+        f.write(json.dumps({**record()[-1], "role": "writer", "model": "m-writer"}) + "\n")
+    say(["run", "add", worded, "--role", "other"])
+    expect("the line carried from is the run's own, not a writer's written after it", record()[-1]["model"] == "m-second")
+    before = record()
+    said = say(["run", "add", worded, "--role", "other", "--session", "s-ddd"], ok=False)[0]
+    expect("planted: --session ID looks in that session's lines of the record alone", "no agent of the session's spool" in said and record() == before)
 
 
 def run_cases(root, state, session, tmp):
@@ -7584,7 +7740,7 @@ def run_cases(root, state, session, tmp):
 
     refused(["def", "--role", "judge"], "no role of the kit's", "a role neither the kit's nor bound is refused")
     refused(["zzz", "--role", "other"], "no agent of the session's spool, which holds", "an agent the spool does not hold is refused, the agents listed")
-    refused(["abc", "--role", "other"], f"several agents of the spool: {a1}, {a2}", "a prefix of two agents is refused, the candidates listed")
+    refused(["abc", "--role", "other"], f"several agents: {a1} (session {session}), {a2} (session {session})", "a prefix of two agents is refused, the candidates listed")
     refused(["def", "abc", "--role", "other"], "several agents", "several agents with one bad write nothing")
     refused(["def", "--role", "other", "--for", "task-0099"], "--for task-0099: no record", "an id of --for that is no record")
     refused(["def", "--role", "other", "--produced", "nope"], "--produced nope: no record", "an id of --produced that is no record")
