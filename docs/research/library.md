@@ -61,8 +61,19 @@ One refused row refuses the run: every row is tried, each refused one is printed
 That covers the copies: a copy's directory the run made is removed, one it replaced is put back, and a file `move` names is deleted only when every row is written.
 A quotation that does not stand in its copy refuses no row: `library check` says it, as after a single `library extract`.
 The index is rebuilt once, after the last row, and the run holds the lock the single writes hold.
-A run stopped by Ctrl-C or by SIGTERM, which an agent's tool sends at a time limit, is undone as a refused one is; a process killed outright (SIGKILL) may leave part of it written.
+A run that is stopped is undone as [any command that writes](#a-command-that-is-stopped) is.
 `--json` carries `rows` (each `{"row", "do", "created", "changed", "lines"}`), `refused` (each `{"row", "do", "msg"}`), `created`, `changed` (the cards that stood before and were changed) and `index`, and the exit is 1 where anything was refused.
+
+## A command that is stopped
+
+A command that writes, stopped by Ctrl-C or by SIGTERM, which an agent's tool sends at a time limit, leaves each file it wrote, made or removed as it was: its bytes, its mode, and no directory it made.
+That holds for the cards, the index, the watches, the candidates and the copies with their text, and `keep --move` deletes the file it names only once the whole write stands.
+It prints one line, `library: interrupted, nothing was written`, and exits 130.
+`library restore` keeps each copy it had restored, undoes the one it was at, and says how many it keeps: `library: interrupted, nothing was written past the 2 copies already restored`.
+Once the whole write stands, no signal is taken until its index is written.
+One sent after that, while the command prints, ends it with `library: interrupted`, the write standing.
+A command that writes nothing prints `library: interrupted`; `library check --staged` stopped by SIGTERM only removes its checkout and ends.
+`library init` is not undone, and a process killed outright (SIGKILL) may leave part of a write.
 
 ## The files it keeps
 

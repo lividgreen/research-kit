@@ -396,11 +396,21 @@ A name is given once, and only by a row that makes a record.
 The rows run in their order, each reading what the ones above wrote.
 One refused row refuses the run: nothing is written and no id is taken, every row is tried, each refused one is printed with its line's number and its reason, and one that needs what a refused row was to make is said as not tried.
 markdownlint runs once over the files written, and the index is rebuilt once, after the last row, so a violation is reported then, with the rows that wrote the file, beside any row already refused, and refuses the run too.
-A run stopped by Ctrl-C or by SIGTERM, which an agent's tool sends at a time limit, is undone as a refused one is; a process killed outright (SIGKILL) may leave part of it written.
+A run that is stopped is undone as [any command that writes](#a-command-that-is-stopped) is.
 Each written row's own lines are printed after its number, the notices among them, then one closing line.
 The run holds the lock the single writes hold, so a second writer waits for it.
 `--json` carries `rows` (each `{"row", "do", "created", "changed", "lines"}`), `refused` (each `{"row", "do", "msg"}`), `created`, `changed` (the records that stood before and were changed) and `index`, and the exit is 1 where anything was refused.
 A project that a newer release was brought to refuses the run once, as it refuses a single write.
+
+## A command that is stopped
+
+A command that writes, stopped by Ctrl-C or by SIGTERM, which an agent's tool sends at a time limit, leaves each file it wrote, moved, made or removed as it was: its bytes, its mode, and no directory it made.
+That holds for every transition, `flow batch`, `flow log`, `flow run add`, `flow index`, `flow reflow --write`, `flow doctor --fix` and `flow forms --offered`, and for the records, the ranked list, the index, the log and its archive, the record of runs and `flow.toml`.
+It prints one line, `flow: interrupted, nothing was written`, and exits 130.
+Once the whole write stands, no signal is taken until its index is written.
+One sent after that, while the command prints, ends it with `flow: interrupted`, the write standing.
+A command that writes nothing prints `flow: interrupted`; `flow check --staged` stopped by SIGTERM only removes its checkout and ends.
+`flow init` is not undone, and a process killed outright (SIGKILL) may leave part of a write.
 
 ## A card's body
 

@@ -101,6 +101,7 @@ import argparse
 import contextlib
 import datetime as dt
 import difflib
+import filecmp
 import functools
 import hashlib
 import html
@@ -110,6 +111,7 @@ import io
 import json
 import os
 import re
+import select
 import shlex
 import shutil
 import signal
@@ -548,6 +550,98 @@ BATCH_NAME = re.compile(r"^([+-]?)@([a-z][a-z0-9_-]*)$")
 _BATCH = [None]  # what a running batch holds: `texts`, the text a row gives for an argument that reads a file; None outside one
 
 
+_HOLD = [None]  # what a running writing command holds, to put back where it is stopped; None outside one
+_SAID = [""]  # what the line of a stopped command says after `interrupted`; empty for a read and once the write stands
+NOTHING = ", nothing was written"
+
+
+def hold_file(path):
+    """What stands at `path` before a writing command's first write to it, noted before the write: (where it links or None, its bytes
+    or None where there is no file, its mode)."""
+    held = _HOLD[0]
+    if held is None or path in held["files"]:
+        return
+    link = os.readlink(path) if path.is_symlink() else None
+    held["files"][path] = (link, path.read_bytes(), path.stat().st_mode) if path.is_file() else (link, None, None)
+
+
+def make_dirs(d):
+    """`d` made with its parents, each that was not there noted first, so that a stopped command leaves none behind."""
+    if _HOLD[0] is not None:
+        for p in (d, *d.parents):
+            if p.exists():
+                break
+            _HOLD[0]["made"].append(p)
+    d.mkdir(parents=True, exist_ok=True)
+
+
+def prune_dirs(made):
+    """The directories a command made, removed where nothing is left in them, the deepest first."""
+    for d in sorted(made, reverse=True):
+        with contextlib.suppress(OSError):
+            d.rmdir()
+
+
+def replace_file(path, write, mode):
+    """The file replaced in one step by what `write` puts in a temporary file beside it, given `mode` where one is named."""
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    try:
+        write(tmp)
+        if mode is not None:
+            os.chmod(tmp, mode & 0o7777)
+        os.replace(tmp, path)
+    except BaseException:  # no temporary file is left behind
+        tmp.unlink(missing_ok=True)
+        raise
+
+
+def put_back(path, held):
+    """A file as `hold_file` noted it: its bytes and its mode, or gone; one that stands so already is not written."""
+    link, data, mode = held
+    if link is not None:
+        if not path.is_symlink():
+            path.unlink(missing_ok=True)
+            os.symlink(link, path)
+        path = Path(os.path.realpath(path))
+    if data is None:
+        path.unlink(missing_ok=True)
+    elif not (path.is_file() and path.stat().st_mode == mode and path.read_bytes() == data):
+        replace_file(path, lambda tmp: tmp.write_bytes(data), mode)
+
+
+@contextlib.contextmanager
+def printed_after():
+    """What a writing command prints on the standard output, held until what it wrote stands or is undone, and printed with the
+    signals' own handlers back: a command blocked on a pipe nobody reads can still be stopped."""
+    said = io.StringIO()
+
+    def say():
+        sys.stdout.write(said.getvalue())
+        with contextlib.suppress(OSError):  # a closed pipe is told at exit, as it was
+            sys.stdout.flush()
+    try:
+        with contextlib.redirect_stdout(said):
+            yield
+    except KeyboardInterrupt:
+        raise
+    except BaseException:
+        say()
+        raise
+    _SAID[0] = ""  # nothing is left to write or to undo
+    say()
+
+
+def say_interrupted(tool):
+    """The one line of a stopped run, with no wait on a pipe nobody reads: a stream that takes nothing now is dropped."""
+    for fd in (1, 2):
+        with contextlib.suppress(OSError, ValueError):
+            if os.name != "nt" and not select.select([], [fd], [], 0)[1]:
+                null = os.open(os.devnull, os.O_WRONLY)
+                os.dup2(null, fd)
+                os.close(null)
+    print(f"{tool}: interrupted{_SAID[0]}", file=sys.stderr)
+
+
 @contextlib.contextmanager
 def batch_signals():
     """SIGTERM, what an agent's tool sends at a time limit, ends a run as Ctrl-C does, so that what it wrote is undone.
@@ -692,10 +786,9 @@ def batch_args(parser, row, n, may, bulk, texts, ids, names, failed):
 
 
 def write_whole(path, text):
-    """The file replaced in one step: a reader never sees it half-written, and a failure leaves the old file."""
-    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
-    tmp.write_text(text, encoding="utf-8")
-    os.replace(tmp, path)
+    """The file replaced in one step, its mode kept: a reader never sees it half-written, and a failure leaves the old file."""
+    hold_file(path)
+    replace_file(path, lambda tmp: tmp.write_text(text, encoding="utf-8"), path.stat().st_mode if path.is_file() else None)
 
 
 @contextlib.contextmanager
@@ -750,9 +843,7 @@ def project_lock(cfg, directory, tool):
 
 def write_card(cfg, card):
     card.body = cfg.reflow(card.body) if card.body else card.body
-    card.path.parent.mkdir(parents=True, exist_ok=True)
-    if _BATCH[0]:
-        batch_file(cfg, card.path)
+    make_dirs(card.path.parent)
     write_whole(card.path, render(card.fm, card.body))
 
 
@@ -1780,9 +1871,11 @@ def write_text(cfg, key, units, form):
     """The kept text of a copy, with the record of what made it: the copy's form and, for a PDF, the
     text command as the project binds it."""
     d = cfg.store / key / "text"
+    if _HOLD[0]:
+        batch_hold(cfg, d)
     if d.is_dir():
         shutil.rmtree(d)
-    d.mkdir(parents=True)
+    make_dirs(d)
     for i, (_, t) in enumerate(units, 1):
         (d / f"{i:04d}.txt").write_text(t, encoding="utf-8")
     (d / "units.json").write_text(json.dumps([lab for lab, _ in units], ensure_ascii=False), encoding="utf-8")
@@ -1859,10 +1952,10 @@ def store_copy(cfg, c, data, name, today, source, version):
                       "`--version` saying what it was converted from and the day")
     d, old = (cfg.kept if cfg.kept and not source else cfg.store) / c.key, copy_file(cfg, c)
     f = d / ("copy" + suffix_for(data, name))
-    if _BATCH[0]:
+    if _HOLD[0]:
         for x in {d, cfg.store / c.key} | ({old.parent} if old is not None else set()):
             batch_hold(cfg, x)
-    d.mkdir(parents=True, exist_ok=True)
+    make_dirs(d)
     tmp = d / ("copy.new" + suffix_for(data, name))
     tmp.write_bytes(data)
     try:
@@ -1894,7 +1987,7 @@ def cmd_keep(cfg, cards, a, today):
     """A file obtained by hand taken into the store as the card's copy."""
     c = by_ref(cards, a.ref)
     src = Path(a.file)
-    if not src.is_file() or _BATCH[0] and any(src.resolve() == m.resolve() for m in _BATCH[0]["moved"]):
+    if not src.is_file() or _HOLD[0] and any(src.resolve() == m.resolve() for m in _HOLD[0]["moved"]):
         raise Refused(f"file not found: {a.file}")  # a batch deletes what a row moved only at its end
     if c["file"]:
         raise Refused(f"{c.key} is an internal document: its tracked file {c['file']} is its copy")
@@ -1909,7 +2002,7 @@ def cmd_keep(cfg, cards, a, today):
         raise Refused(f"--on {a.on!r} is not a date")
     store_copy(cfg, c, src.read_bytes(), src.name, a.on or today, a.source, a.version)
     if a.move and src.resolve() != copy_file(cfg, c).resolve():
-        _BATCH[0]["moved"].append(src) if _BATCH[0] else src.unlink(missing_ok=True)
+        _HOLD[0]["moved"].append(src) if _HOLD[0] else src.unlink(missing_ok=True)  # deleted once the write stands
     return [], [c]
 
 
@@ -3185,6 +3278,7 @@ def cmd_restore(cfg, cards, a, today):
             else:
                 tally["on disk"] += 1
                 read_units(cfg, c)
+                keep_held()
             continue
         if not cp.get("from"):
             lines.append(f"{c.key}: obtained by hand, no address to fetch it from ({cp['path']}); "
@@ -3203,10 +3297,14 @@ def cmd_restore(cfg, cards, a, today):
             lines.append(f"{c.key}: its recorded path {cp['path']} is outside the store and the kept directory; nothing is written")
             ok = False
         else:
-            f.parent.mkdir(parents=True, exist_ok=True)
+            if _HOLD[0]:
+                batch_hold(cfg, f.parent)
+            make_dirs(f.parent)
+            hold_file(f)
             f.write_bytes(data)
             form, units, _ = extract_units(cfg, f)
             write_text(cfg, c.key, units, form)
+            keep_held(restored=tally["restored"] + 1)
             lines.append(f"{c.key}: restored from {cp['from']}")
             tally["restored"] += 1
     lines.append("restore: " + (", ".join(f"{n} {k}" for k, n in tally.items()) or "nothing to do"))
@@ -3261,7 +3359,7 @@ def save_watch(cfg, watches=None, cands=None):
     for path, text in ((cfg.watch_file, None if watches is None else toml_tables(WATCH_HEAD, "watch", watches, WATCH_FIELDS)),
                        (cfg.cand_file, None if cands is None else toml_tables(CAND_HEAD, "candidate", cands, CAND_FIELDS))):
         if text is not None and (not path.is_file() or path.read_text(encoding="utf-8") != text):
-            path.parent.mkdir(parents=True, exist_ok=True)
+            make_dirs(path.parent)
             write_whole(path, text)
 
 
@@ -4002,55 +4100,141 @@ def check_staged(root, argv, as_json, bindings):
 BATCH_IDS = ("ref", "via", "a", "b")  # the arguments that take a card, where a row writes `@NAME`
 
 
-def batch_file(cfg, path):
-    """A file a row is about to write, as it stood before the batch's first write to it: (its bytes, its mode), or None where
-    it was not."""
-    if path not in _BATCH[0]["files"]:
-        _BATCH[0]["files"][path] = (path.read_bytes(), path.stat().st_mode) if path.is_file() else None
-
-
 def batch_hold(cfg, d):
-    """A copy's directory as it stood before the batch's first write to it, set aside in the store so that a refused batch puts
-    it back; one that is not there is removed again."""
-    held = _BATCH[0]["dirs"]
-    if d in held or not any(h and h.resolve() in d.resolve().parents for h in (cfg.store, cfg.kept)):
+    """A copy's directory as it stood before the command's first write to it, set aside in the store so that a refused batch or a
+    stopped command puts it back; one that is not there is removed again."""
+    held = _HOLD[0]["dirs"]
+    if not any(h and h.resolve() in d.resolve().parents for h in (cfg.store, cfg.kept)):
         return
     if d.is_symlink():
         d = d.resolve()
+    if d in held or any(p in held for p in d.parents):  # held with the directory above it
+        return
     if d.is_dir():
-        if not _BATCH[0]["aside"]:
-            cfg.store.mkdir(parents=True, exist_ok=True)  # a fresh clone has a kept copy and no store yet
-            _BATCH[0]["aside"] = Path(tempfile.mkdtemp(prefix=".batch-", dir=cfg.store))
-        aside = _BATCH[0]["aside"] / str(len(held))
+        if not _HOLD[0]["aside"]:
+            make_dirs(cfg.store)  # a fresh clone has a kept copy and no store yet
+            _HOLD[0]["aside"] = cfg.store / f".batch-{os.getpid()}-{os.urandom(4).hex()}"
+            _HOLD[0]["aside"].mkdir()
+        _HOLD[0]["n"] += 1
+        aside = _HOLD[0]["aside"] / str(_HOLD[0]["n"])
         shutil.copytree(d, aside, symlinks=True)
     else:
         aside = None
     held[d] = aside  # only once the copy is whole: a directory half set aside is never put back
 
 
+def stands(d, aside):
+    """Whether a directory is as it was set aside, byte for byte and mode for mode: one that is, is not touched."""
+    def look(top):
+        return {p.relative_to(top).as_posix(): (p.lstat().st_mode, os.readlink(p) if p.is_symlink() else None, p) for p in top.rglob("*")}
+    a, b = look(d), look(aside)
+    return a.keys() == b.keys() and all(a[k][:2] == b[k][:2] and (not a[k][2].is_file() or a[k][1] is not None
+                                                                   or filecmp.cmp(a[k][2], b[k][2], shallow=False)) for k in a)
+
+
+def drop_aside(aside):
+    """What was set aside, removed once it is of no more use; a directory copied read-only is opened first."""
+    for p in (aside, *aside.rglob("*")):
+        with contextlib.suppress(OSError):
+            if p.is_dir() and not p.is_symlink():
+                p.chmod(p.stat().st_mode | 0o200)
+    shutil.rmtree(aside, ignore_errors=True)
+
+
 def batch_undo():
-    """Every file and every copy's directory as they stood before the batch.  One that cannot be put back stops no other:
-    the first such error is raised at the end."""
-    failed = None
-    for path, old in _BATCH[0]["files"].items():
+    """Every file and every copy's directory as they stood before the command, and no directory it made.  One that cannot be put
+    back stops no other: the first such error is raised at the end, and what was set aside stays, as it may hold the one copy."""
+    held, failed = _HOLD[0], None
+    for d, aside in reversed(list(held["dirs"].items())):  # the newest first: a directory held after one inside it holds that one changed
         try:
-            if old is None:
-                path.unlink(missing_ok=True)
-            else:
-                path.write_bytes(old[0])
-                path.chmod(old[1])  # a write replaces the file, and the new one has the default mode
+            if aside is not None and d.is_dir() and stands(d, aside):
+                del held["dirs"][d]
+                continue
+            now = d.with_name(f".{d.name}.undone-{os.urandom(4).hex()}") if d.is_dir() else None
+            if now:
+                os.rename(d, now)  # out of the way whole: nothing of it is deleted before what was set aside stands
+            if aside is not None:
+                try:
+                    d.parent.mkdir(parents=True, exist_ok=True)
+                    mode = aside.stat().st_mode
+                    aside.chmod(mode | 0o200)  # a directory is moved to another parent only where it may be written
+                    shutil.move(aside, d)  # a rename where it can be: it takes no room on a full disk
+                    d.chmod(mode)
+                except OSError:
+                    if now:
+                        shutil.rmtree(d, ignore_errors=True)
+                        os.rename(now, d)
+                    raise
+            del held["dirs"][d]  # put back once: a second pass finds what was set aside gone
+            if now:
+                drop_aside(now)
         except OSError as e:
             failed = failed or e
-    for d, aside in _BATCH[0]["dirs"].items():
+    for path, was in held["files"].items():
         try:
-            if d.is_dir():
-                shutil.rmtree(d)
-            if aside is not None:
-                shutil.copytree(aside, d, symlinks=True)
+            put_back(path, was)
         except OSError as e:
             failed = failed or e
     if failed:
+        held["aside"] = None
         raise failed
+    aside, made = held["aside"], held["made"]
+    held.update(files={}, dirs={}, made=[], aside=None)  # undone once: what is put back is not put back again from a copy that is gone
+    if aside:
+        drop_aside(aside)
+    prune_dirs(made)
+
+
+@contextlib.contextmanager
+def writing(every=False):
+    """A writing command: stopped by SIGINT or SIGTERM before `commit`, what it wrote is undone, with the signals held off;
+    `every`, a batch's, undone at any error."""
+    with batch_signals() as hush:
+        _HOLD[0] = {"files": {}, "dirs": {}, "made": [], "moved": [], "aside": None, "n": 0, "hush": hush, "done": False}
+        try:
+            yield
+        except BaseException as e:
+            while not _HOLD[0]["done"] and (every or isinstance(e, KeyboardInterrupt)):
+                try:  # begun again where a second signal cuts in before the first is held off
+                    hush()
+                    batch_undo()
+                    break
+                except KeyboardInterrupt:
+                    pass
+            raise
+        finally:
+            if not _HOLD[0]["done"] and _HOLD[0]["dirs"]:  # refused, or failed, past a copy's directory: it goes back as at a stop
+                hush()
+                try:
+                    batch_undo()
+                except OSError as e:  # the command's own error stands; this one is said beside it
+                    print(f"library: a copy could not be put back: {e}; what it held is under a `.batch-` directory of the store",
+                          file=sys.stderr)
+            if _HOLD[0]["aside"]:
+                drop_aside(_HOLD[0]["aside"])
+            _HOLD[0] = _BATCH[0] = None
+
+
+def keep_held(restored=0):
+    """What is written so far stands: a later signal undoes only what follows.  `restored`, the copies `library restore` holds as
+    restored by now."""
+    if _HOLD[0] is None:
+        return
+    _HOLD[0].update(files={}, dirs={}, made=[])  # in one call, which no signal cuts in two
+    if restored:
+        _SAID[0] = f", nothing was written past the {restored} cop{'y' if restored == 1 else 'ies'} already restored"
+
+
+def commit():
+    """The whole write stands: from here to the command's end no signal is taken, so it is done with its index; what a row or a
+    command moved is deleted."""
+    held = _HOLD[0]
+    if held:
+        held["hush"]()
+        held["done"] = True
+        _SAID[0] = ""
+        for src in held["moved"]:
+            src.unlink(missing_ok=True)
 
 
 def run_batch(cfg, a, rows, today, as_json, quiet):
@@ -4062,65 +4246,44 @@ def run_batch(cfg, a, rows, today, as_json, quiet):
     if not quiet:
         for x in broken:
             print(f"library: skipped {x['path']}: {x['msg']}", file=sys.stderr)
-    _BATCH[0] = {"texts": {}, "files": {}, "dirs": {}, "moved": [], "aside": None}
-    done = False
-    roots = [d for d in (cfg.cards, cfg.store, cfg.kept, cfg.cand_file.parent) if d]
-    absent = {p for d in roots for p in (d, *d.parents) if not p.exists()}
-    with batch_signals() as hush:
+    _BATCH[0] = {"texts": {}}
+    for n, row, why in rows:
+        do = row["do"] if row else None
+        name = None
         try:
-            for n, row, why in rows:
-                do = row["do"] if row else None
-                name = None
-                try:
-                    if row:
-                        name = batch_name(row, given)
-                        if name:
-                            given[name] = n
-                    if why:
-                        raise Refused(why)
-                    args = batch_args(build_parser(), row, n, tuple(WRITERS), (), ("notes",), BATCH_IDS, names, failed)
-                    NOTES.clear()
-                    created, changed = WRITERS[do](cfg, cards, args, today)
-                    if name and not created:
-                        raise Refused(f'"as" names what a row makes, and {do} makes nothing')
-                except Refused as e:
-                    out["refused"].append({"row": n, "do": do, "msg": str(e)})
-                    if name:
-                        failed.add(name)
-                    cards, _ = load_all(cfg)  # a refused write may have touched the ones in memory
-                    continue
-                for c in created + changed:
-                    cards[c.key] = parse(c.path)
-                batch_file(cfg, cfg.cand_file)  # per row, as after a single write: a card's identifiers may change in a later one
-                sync_candidates(cfg, cards)
+            if row:
+                name = batch_name(row, given)
                 if name:
-                    names[name] = created[0].key
-                out["rows"].append({"row": n, "do": do, "created": [c.key for c in created], "changed": [c.key for c in changed],
-                                    "lines": [f"{w} {line_of(c)}  ({rel(cfg, c.path)})" for w, cs in (("created", created), ("changed", changed)) for c in cs] + list(NOTES)})
-            if not out["refused"]:
-                cards, _ = load_all(cfg)
-                cfg.dir.mkdir(parents=True, exist_ok=True)
-                batch_file(cfg, cfg.index)
-                write_whole(cfg.index, render_index(cfg, cards))
-                out["index"] = rel(cfg, cfg.index)
-                done = True
-        finally:  # an interrupt, or an error that is no refusal, leaves the tree as a refused row does
-            hush()
-            held = _BATCH[0]
-            try:
-                if done:
-                    for src in held["moved"]:
-                        src.unlink(missing_ok=True)
-                else:
-                    batch_undo()
-                if held["aside"]:  # kept where the undo failed: it may hold the one copy
-                    shutil.rmtree(held["aside"], ignore_errors=True)
-                if not done:
-                    for d in sorted(absent, reverse=True):  # made for a file that is now gone
-                        if d.is_dir() and not any(d.iterdir()):
-                            d.rmdir()
-            finally:
-                _BATCH[0] = None
+                    given[name] = n
+            if why:
+                raise Refused(why)
+            args = batch_args(build_parser(), row, n, tuple(WRITERS), (), ("notes",), BATCH_IDS, names, failed)
+            NOTES.clear()
+            created, changed = WRITERS[do](cfg, cards, args, today)
+            if name and not created:
+                raise Refused(f'"as" names what a row makes, and {do} makes nothing')
+        except Refused as e:
+            out["refused"].append({"row": n, "do": do, "msg": str(e)})
+            if name:
+                failed.add(name)
+            cards, _ = load_all(cfg)  # a refused write may have touched the ones in memory
+            continue
+        for c in created + changed:
+            cards[c.key] = parse(c.path)
+        sync_candidates(cfg, cards)  # per row, as after a single write: a card's identifiers may change in a later one
+        if name:
+            names[name] = created[0].key
+        out["rows"].append({"row": n, "do": do, "created": [c.key for c in created], "changed": [c.key for c in changed],
+                            "lines": [f"{w} {line_of(c)}  ({rel(cfg, c.path)})" for w, cs in (("created", created), ("changed", changed)) for c in cs] + list(NOTES)})
+    if not out["refused"]:
+        cards, _ = load_all(cfg)
+        make_dirs(cfg.dir)
+        write_whole(cfg.index, render_index(cfg, cards))
+        out["index"] = rel(cfg, cfg.index)
+        commit()
+    else:  # an interrupt, or an error that is no refusal, is undone the same way by `writing`
+        _HOLD[0]["hush"]()
+        batch_undo()
     if out["refused"]:
         out.update(ok=False, rows=[], problems=[{"code": "REFUSED", "key": None, "path": None, "msg": f"row {r['row']}: {r['msg']}"}
                                                 for r in out["refused"]])
@@ -4163,15 +4326,19 @@ def dispatch(cfg, argv, today=None, as_json=False, quiet=False):
             rows = batch_rows(batch_text(a.file))  # read before the lock: a slow pipe holds up no other writer
             if not rows:
                 raise Refused(f"{'the standard input' if a.file == '-' else a.file} holds no row: nothing was written")
-            with project_lock(cfg, cfg.dir, "library"):
+            _SAID[0] = NOTHING
+            with printed_after(), project_lock(cfg, cfg.dir, "library"), writing(every=True):
                 return run_batch(cfg, a, rows, today, as_json, quiet)
         except Refused as e:
             if not quiet:
                 refused("batch", str(e), as_json)
             return 1, {"ok": False, "command": "batch", "problems": [{"code": "REFUSED", "key": None, "path": None, "msg": str(e)}]}
     writes = a.cmd in WRITERS or a.cmd in ONLINE or (a.cmd == "index" and not a.check)
-    with project_lock(cfg, cfg.dir, "library") if writes else contextlib.nullcontext():
-        return _dispatch(cfg, a, today, as_json, quiet)
+    _SAID[0] = NOTHING if writes else ""
+    with printed_after() if writes else contextlib.nullcontext():
+        with project_lock(cfg, cfg.dir, "library") if writes else contextlib.nullcontext():
+            with writing() if writes else contextlib.nullcontext():
+                return _dispatch(cfg, a, today, as_json, quiet)
 
 
 def _dispatch(cfg, a, today, as_json, quiet):
@@ -4192,6 +4359,7 @@ def _dispatch(cfg, a, today, as_json, quiet):
         if a.cmd in WRITERS:
             NOTES.clear()
             created, changed = WRITERS[a.cmd](cfg, cards, a, today)
+            commit()
             out["created"] = [c.key for c in created]
             out["changed"] = [c.key for c in changed]
             out["records"] = [summary_of(cfg, c) for c in created + changed]
@@ -4204,13 +4372,14 @@ def _dispatch(cfg, a, today, as_json, quiet):
             for line in NOTES:
                 emit(line)
             cards, _ = load_all(cfg)
-            cfg.dir.mkdir(parents=True, exist_ok=True)
+            make_dirs(cfg.dir)
             write_whole(cfg.index, render_index(cfg, cards))
             emit(f"index refreshed: {rel(cfg, cfg.index)}")
             sync_candidates(cfg, cards)
         elif a.cmd in ONLINE:
             _CALLS[:] = [0, 0]
             touched, lines, ok = ONLINE[a.cmd](cfg, cards, a, today)
+            commit()
             out["lines"], out["ok"] = lines, ok
             offline = not ok and _CALLS[0] > 0 and not _CALLS[1]  # nothing answered: could not run
             if a.cmd == "candidates" and not a.exclude:
@@ -4360,8 +4529,9 @@ def _dispatch(cfg, a, today, as_json, quiet):
                 if stale:
                     out["ok"] = False
             else:
-                cfg.dir.mkdir(parents=True, exist_ok=True)
+                make_dirs(cfg.dir)
                 write_whole(cfg.index, text)
+                commit()
                 emit(f"wrote {rel(cfg, cfg.index)}")
         elif a.cmd == "check":
             problems, cov = validate(cfg, cards, broken, today)
@@ -4447,9 +4617,21 @@ def refused(command, msg, as_json):
 
 
 def main():
-    """The command line; a crash exits 2, could not run, never 1, which says problems were found."""
+    """The command line; a crash exits 2, could not run, never 1, which says problems were found.  A run stopped by SIGINT or SIGTERM
+    exits 130 with one line."""
+    _SAID[0] = ""
     try:
-        return _main()
+        with contextlib.nullcontext() if "--selftest" in sys.argv else batch_signals() as hush:
+            try:
+                rc = _main()
+                with contextlib.suppress(OSError):  # printed here, where a blocked pipe can still be stopped; a closed one is told at exit
+                    sys.stdout.flush()
+                return rc
+            except KeyboardInterrupt:
+                if hush:
+                    hush()
+                say_interrupted("library")
+                return 130
     except Exception:
         traceback.print_exc()
         print("library: could not run (the error above)", file=sys.stderr)

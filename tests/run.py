@@ -28,7 +28,8 @@ SCRIPTS = {"flow": SKILLS / "flow/scripts/flow.py", "library": SKILLS / "library
            "dashboard": SKILLS / "dashboard/scripts/dashboard.py", "formal": PLUGINS["formal"] / "skills/land/scripts/formal.py",
            "setup": SKILLS / "research-init/scripts/setup.py"}
 SHARED = ("_SENT", "BUILTIN_ABBREVIATIONS", "BUILTIN_LOCATORS", "FENCE_RUN", "fence_after", "in_code_span", "_builtin_reflow", "reflow_abbreviations", "project_lock", "unknown_command", "staged_tree", "check_staged",
-          "BATCH_NAME", "_BATCH", "batch_signals", "batch_rows", "batch_name", "batch_args", "tex_bare")  # the helpers duplicated into each single-file script
+          "BATCH_NAME", "_BATCH", "batch_signals", "batch_rows", "batch_name", "batch_args", "tex_bare",
+          "_HOLD", "_SAID", "NOTHING", "hold_file", "make_dirs", "prune_dirs", "replace_file", "put_back", "write_whole", "printed_after", "say_interrupted")  # the helpers duplicated into each single-file script
 # the pins' helpers and the LaTeX documents' globs, duplicated into the two setup probes (research's setup.py, formal's `formal probe`)
 PINS = ("KIT_REPO", "KIT_LATEST", "KIT_FOLLOW", "skill_version", "hooks_pin", "install_record", "kit_installed", "kit_tag", "kit_changelog",
         "kit_latest", "kit_dirty", "kit_main_tree", "kit_pins", "KIT_ENTRY", "hook_repos", "local_kit_hooks", "hooks_kind", "latex_globs")
@@ -85,15 +86,16 @@ def first_titles():
 
 
 def selftest(path, *share):
-    """One script's selftest, as (whether it passed, the last line it wrote, what it wrote to standard output).  A run over the limit is stopped and fails;
+    """One script's selftest, as (whether it passed, the last line it wrote, of each stream where it failed, what it wrote to standard output).  A run over the limit is stopped and fails;
     the child is unbuffered (`-u`), so that what it had written by then is still there to read."""
     text = lambda out: out.decode(errors="replace") if isinstance(out, bytes) else out or ""  # bytes where a run timed out
-    last = lambda out, err: ((text(out) + text(err)).strip().splitlines() or [""])[-1]
+    # each stream's last line: the summary that names the failed cases is on the one, a crash or a case's own refusal on the other
+    last = lambda out, err: " | ".join(lines[-1] for lines in (text(out).strip().splitlines(), text(err).strip().splitlines()) if lines)
     try:
         r = subprocess.run([sys.executable, "-u", str(path), "--selftest", *share], capture_output=True, text=True, timeout=SELFTEST_LIMIT)
     except subprocess.TimeoutExpired as e:
         return False, f"stopped at the limit of {SELFTEST_LIMIT} s; last line: {last(e.stdout, e.stderr)}", text(e.stdout)
-    return r.returncode == 0, last(r.stdout, r.stderr), r.stdout
+    return r.returncode == 0, last(r.stdout, "" if r.returncode == 0 else r.stderr), r.stdout
 
 
 def main():

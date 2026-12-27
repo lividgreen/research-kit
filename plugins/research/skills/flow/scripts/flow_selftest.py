@@ -7390,6 +7390,12 @@ def section_33():
             expect("a batch holds the writers' lock over every row, and waits for a writer that holds it",
                    held == [True, True] and "waiting for it to finish" in line and unwritten and waiting.returncode == 0
                    and "after the wait" in load_all(cfg)["idea-0001"].body)
+            for words in (["doctor", "--fix"], ["forms", "--offered", "stated"]):
+                with project_lock(cfg, cfg.research, "flow"):
+                    waiting = subprocess.Popen([sys.executable, __file__, "--root", str(root), *words], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                    line = waiting.stderr.readline()
+                waiting.communicate(timeout=60)
+                expect(f"flow {' '.join(words)} waits for a writer that holds the lock", "waiting for it to finish" in line)
 
         if shutil.which("markdownlint"):
             _MDLINT_STANDIN[0] = False  # the cases that test linting run the real linter
@@ -8124,11 +8130,254 @@ strong = "s-model"
     toml.write_text(written, encoding="utf-8")
 
 
-SECTIONS = [section_01, section_02, section_03, section_04, section_05, section_06, section_07, section_08, section_09, section_10, section_11, section_12, section_13, section_14, section_15, section_16, section_17, section_18, section_19, section_20, section_21, section_22, section_23, section_24, section_25, section_26, section_27, section_28, section_29, section_30, section_31, section_32, section_33, section_34, section_35, lambda: staged_selftest(expect), latex_selftest]
+def section_36():
+    """A writing command stopped by SIGTERM at each of its writes leaves the tree as it was, or as the finished command leaves it,
+    byte for byte and mode for mode; then the line and the exit code of a stopped process."""
+    snapshot = lambda root: {p.relative_to(root).as_posix(): (p.read_bytes() if p.is_file() else None, p.stat().st_mode) for p in root.rglob("*")}
+
+    def restore(root, pristine):
+        shutil.rmtree(root)
+        shutil.copytree(pristine, root, symlinks=True)
+
+    def stopped_at(root, pristine, run):
+        """(the number of points at which the run was stopped, the points that left some third tree)"""
+        before = snapshot(root)
+        run()
+        finished, stopped, bad, n = snapshot(root), 0, [], 0
+        real = hold_file, os.replace, shutil.move, os.write
+        while True:
+            restore(root, pristine)
+            n, seen = n + 1, [0]
+
+            def after(f):
+                def ticked(*args, **kw):
+                    result = f(*args, **kw)
+                    seen[0] += 1
+                    if seen[0] >= n and _HOLD[0] is not None:  # every later point too, the undo's own among them: a second signal
+                        signal.raise_signal(signal.SIGTERM)
+                    return result
+                return ticked
+            globals()["hold_file"], os.replace, shutil.move, os.write = map(after, real)
+            try:
+                run()
+                left = snapshot(root) != finished
+            except KeyboardInterrupt:
+                stopped += 1
+                left = snapshot(root) != before
+            finally:
+                globals()["hold_file"], os.replace, shutil.move, os.write = real
+            bad += [n] if left else []
+            if seen[0] < n:
+                restore(root, pristine)
+                return stopped, bad
+
+    def child(root, patch, *argv):
+        """The command in a process of its own with `patch` run in the script's names first: (its exit code, its standard error)."""
+        code = ("import importlib.util, signal, sys\n"
+                "spec = importlib.util.spec_from_file_location('kit', sys.argv[1])\n"
+                "kit = importlib.util.module_from_spec(spec)\n"
+                "spec.loader.exec_module(kit)\n" + patch + "\nsys.argv = sys.argv[1:]\nsys.exit(kit.main())\n")
+        r = subprocess.run([sys.executable, "-c", code, str(Path(__file__).resolve()), "--root", str(root), *argv], capture_output=True, text=True)
+        return r.returncode, r.stderr
+
+    def after_write(name):
+        return (f"real = kit.{name}\ndef stop(*a, **k):\n    real(*a, **k)\n    signal.raise_signal(signal.SIGTERM)\nkit.{name} = stop")
+
+    def blocked(root, *argv):
+        """The command printing into a pipe that is full and that nobody reads, sent SIGTERM once it prints: its exit code and
+        its standard error, or None where it did not end."""
+        r, w = os.pipe()
+        os.set_blocking(w, False)
+        for chunk in (b"x" * 4096, b"x"):
+            with contextlib.suppress(BlockingIOError):
+                while True:
+                    os.write(w, chunk)
+        os.set_blocking(w, True)
+        told, tell = os.pipe()  # the child writes a byte there at its first write to the standard output: its handlers stand by then
+        code = ("import os, runpy, sys\n"
+                "tell = int(sys.argv[1])\n"
+                "class Out:\n"
+                "    def __init__(self, f): self.f = f\n"
+                "    def __getattr__(self, k): return getattr(self.f, k)\n"
+                "    def write(self, s): os.write(tell, b'.'); return self.f.write(s)\n"
+                "sys.stdout = Out(sys.stdout)\n"
+                "sys.argv = sys.argv[2:]\n"
+                "runpy.run_path(sys.argv[0], run_name='__main__')\n")
+        p = subprocess.Popen([sys.executable, "-c", code, str(tell), str(Path(__file__).resolve()), "--root", str(root), *argv], stdout=w, stderr=subprocess.PIPE, text=True,
+                             pass_fds=(tell,))
+        os.close(w)
+        os.close(tell)
+        try:
+            os.read(told, 1)  # empty where the child ended with nothing printed
+            time.sleep(0.2)  # on to the write that blocks; the outcome is the same before it
+            p.send_signal(signal.SIGTERM)
+            return p.wait(timeout=20), p.stderr.read()
+        except subprocess.TimeoutExpired:
+            return None
+        finally:
+            p.kill()
+            p.wait()
+            p.stderr.close()
+            os.close(r)
+            os.close(told)
+
+    today = "2026-10-13"
+    with tempfile.TemporaryDirectory() as tmp:
+        root, pristine, outside = Path(tmp) / "tree", Path(tmp) / "pristine", Path(tmp)
+        root.mkdir()
+        do_init(root, argparse.Namespace(force=False, records="records", log="LOG.md", owner=None))
+        run = lambda *argv: dispatch(Config(root), minted(list(argv)), today=today, as_json=True, quiet=True)
+
+        def file(name, text):
+            (outside / name).write_text(text, encoding="utf-8")
+            return str(outside / name)
+        for argv in (("question", "Which", "--size", "small"), ("task", "First"), ("task", "Second"), ("idea", "Third"),
+                     ("rank", "question-0001", "1"), ("rank", "task-0001", "2")):
+            assert run(*argv)[0] == 0, (argv, run(*argv)[1]["problems"])
+        (root / "D.md").write_text("# D\n\n## Theorem 1\n\nWords.\n", encoding="utf-8")
+        log = root / "LOG.md"
+        log.write_text("# Log\n\n## 2026-10-01 — set up\n\n**State.** New.\n\n## 2026-09-01 — older\n\n**State.** Old.\n", encoding="utf-8")
+        next(root.rglob("task-0001*.md")).chmod(0o600)
+        (root / "records" / "goals" / ".gitkeep").unlink()
+        (root / "records" / "goals").rmdir()  # a mint makes it, and a stopped one takes it away again
+        entry = file("entry.md", "## 2026-10-13 — here\n\n**State.** Now.\n")
+        rows = file("rows.jsonl", '{"id": "task-0001", "field": "title", "value": "One"}\n{"id": "task-0002", "field": "title", "value": "Two"}\n')
+        done = file("done.md", "Done.\n")
+        batch = file("batch.jsonl", '{"do": "goal", "title": "G", "body": "b"}\n{"do": "make", "task": "task-0001", "resolution": "Done."}\n')
+        shutil.copytree(root, pristine, symlinks=True)
+        commands = [("a finding's mint", ("finding", "F", "--evidence", "stated:D.md#theorem-1", "--answers", "question-0001")),
+                    ("a goal's mint into a directory it makes", ("goal", "G", "--body", done)),
+                    ("`log add`", ("log", "add", entry)), ("`log archive`", ("log", "archive", "--before", "2026-09-15")),
+                    ("`set --from`", ("set", "--from", rows)), ("`make`, which moves a task to the archive", ("make", "task-0001", "--resolution", done)),
+                    ("`flow batch`", ("batch", batch))]
+        for name, argv in commands:
+            assert run(*argv)[0] == 0, (argv, run(*argv)[1]["problems"])
+            restore(root, pristine)
+            stopped, bad = stopped_at(root, pristine, lambda: run(*argv))
+            expect(f"planted: {name} stopped at any of its writes is undone whole, or done with its index{f', not at {bad}' if bad else ''}", stopped > 1 and not bad)
+
+        # an older model's tree, for the doctor
+        card = next(root.rglob("idea-0001*.md"))
+        card.write_text(card.read_text(encoding="utf-8").replace("\nstate: open", "\nstate: open\nrank: 3"), encoding="utf-8")
+        card.chmod(0o755)
+        (root / "records" / "INBOX.md").unlink(missing_ok=True)
+        Config(root).inbox.unlink(missing_ok=True)
+        toml = root / "flow.toml"
+        toml.write_text(re.sub(r"(?m)^offered = .*\n", "", toml.read_text(encoding="utf-8")), encoding="utf-8")
+        toml.chmod(0o600)
+        shutil.rmtree(pristine)
+        shutil.copytree(root, pristine, symlinks=True)
+        stopped, bad = stopped_at(root, pristine, lambda: run("doctor", "--fix"))
+        expect(f"planted: `doctor --fix` stopped at any of its writes is undone whole, flow.toml and the log included{f', not at {bad}' if bad else ''}",
+               stopped > 3 and not bad)
+
+        # the mode a write keeps, and the default one a new file gets
+        probe = outside / "probe"
+        kept = []
+        for mode in (0o600, 0o755):
+            probe.write_text("a", encoding="utf-8")
+            probe.chmod(mode)
+            mode = probe.stat().st_mode
+            write_whole(probe, "b")
+            kept.append(probe.stat().st_mode == mode)
+        probe.unlink()
+        probe.write_text("a", encoding="utf-8")
+        default = probe.stat().st_mode
+        probe.unlink()
+        write_whole(probe, "b")
+        expect("a file written over keeps its mode, and a new one gets the default", all(kept) and probe.stat().st_mode == default)
+
+        before = snapshot(root)
+        real_note, real_rollback, inbox = TRANSITIONS["note"], rollback, Config(root).log
+        note = ("note", "task-0002", "--body", done)
+
+        def refusing(*x):
+            real_note(*x)
+            raise Refused("planted")
+
+        def cut_short():
+            signal.raise_signal(signal.SIGTERM)
+            real_rollback()
+
+        def edited(*x):
+            real_note(*x)
+            inbox.write_text("the person's own words\n", encoding="utf-8")
+            signal.raise_signal(signal.SIGINT)
+        TRANSITIONS["note"], globals()["rollback"] = refusing, cut_short
+        try:
+            run(*note)
+            raised = False
+        except KeyboardInterrupt:
+            raised = True
+        finally:
+            TRANSITIONS["note"], globals()["rollback"] = real_note, real_rollback
+        expect("planted: a signal during the rollback of a refusal leaves no half undone tree", raised and snapshot(root) == before)
+        had = inbox.read_bytes()
+        TRANSITIONS["note"] = edited
+        try:
+            run(*note)
+            raised = False
+        except KeyboardInterrupt:
+            raised = True
+        finally:
+            TRANSITIONS["note"] = real_note
+        expect("a file the person edits and the command never wrote is left as they wrote it",
+               raised and inbox.read_text(encoding="utf-8") == "the person's own words\n" and {**snapshot(root), "LOG.md": before["LOG.md"]} == before)
+        inbox.write_bytes(had)
+
+        worker = []
+        thread = __import__("threading").Thread(target=lambda: worker.append(run(*note)[0]))
+        thread.start()
+        thread.join()
+        was = signal.signal(signal.SIGINT, signal.SIG_IGN)
+
+        def ignored(*x):
+            result = real_note(*x)
+            signal.raise_signal(signal.SIGINT)
+            return result
+        TRANSITIONS["note"] = ignored
+        try:
+            worker.append(run(*note)[0])
+        finally:
+            TRANSITIONS["note"] = real_note
+            signal.signal(signal.SIGINT, was)
+        expect("a command off the main thread runs, and one with SIGINT ignored goes on at it", worker == [0, 0])
+
+        before = snapshot(root)
+        single = child(root, after_write("write_whole"), *note)
+        many = child(root, after_write("write_whole"), "batch", batch)
+        read = child(root, "def stop(*a, **k):\n    signal.raise_signal(signal.SIGINT)\nkit.load_all = stop", "tags")
+        stood = snapshot(root) == before
+        late = child(root, after_write("commit"), *note)
+        expect("a stopped command exits 130 with one line, a batch the same, a read with `interrupted` alone; one whose write stands is done",
+               single == many == (130, "flow: interrupted, nothing was written\n") and read == (130, "flow: interrupted\n") and stood
+               and late == (0, "") and snapshot(root) != before)
+
+        before, ran = snapshot(root), {k: None for k in RUN_KEYS}
+        try:
+            with writing():
+                for n in (1, 2):
+                    append_runs(Config(root), today, [{**ran, "agent": f"made-up-{n}"}])
+                signal.raise_signal(signal.SIGTERM)
+        except KeyboardInterrupt:
+            pass
+        _JOURNAL.clear()
+        expect("a stopped command takes out every line it appended to the record of runs, and the file it made", snapshot(root) == before)
+        if os.name != "nt":
+            card = next(root.rglob("task-0002*.md"))  # a run that prints more than any buffer of the standard output holds, so it blocks in the command
+            many_rows = [{"id": "task-0002", "field": "title", "value": "Stalled"}] + [{"id": f"task-{n}", "field": "x" * 1000, "value": "x"} for n in range(7000, 7300)]
+            held = blocked(root, "set", "--from", file("many.jsonl", "".join(json.dumps(x) + "\n" for x in many_rows)))
+            expect("a command blocked on a pipe nobody reads still ends at SIGTERM, its write and its index standing",
+                   held == (130, "flow: interrupted\n") and "Stalled" in card.read_text(encoding="utf-8") and run("index", "--check")[0] == 0)
+            expect("a read blocked on a pipe nobody reads ends at SIGTERM too",
+                   blocked(root, "tags") == (130, "flow: interrupted\n"))
+
+
+SECTIONS = [section_01, section_02, section_03, section_04, section_05, section_06, section_07, section_08, section_09, section_10, section_11, section_12, section_13, section_14, section_15, section_16, section_17, section_18, section_19, section_20, section_21, section_22, section_23, section_24, section_25, section_26, section_27, section_28, section_29, section_30, section_31, section_32, section_33, section_34, section_35, section_36, lambda: staged_selftest(expect), latex_selftest]
 
 
 # the seconds of the sections that take two or more, as measured on 2026-12-23; they only deal the sections out evenly
-SECONDS = {section_01: 18, SECTIONS[-1]: 11, section_08: 8, section_30: 6, section_16: 4, section_24: 3, section_03: 3, section_07: 2}
+SECONDS = {section_01: 18, SECTIONS[-1]: 11, section_08: 8, section_30: 6, section_16: 4, section_24: 3, section_03: 3, section_36: 3, section_07: 2}
 
 
 def shares(n):
