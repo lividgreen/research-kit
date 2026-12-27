@@ -22,7 +22,7 @@ This page is the tool — its commands, the generator and the manifest it reads,
 6. The summary sites are swept — the status label, the abstract, the contributions, the settled-and-open lists, an earlier row's boundary, every negative-coverage sentence about the result's kind — found by the claims' own words.
 7. Where the research plugin is set up, the flow closes the prover's task with `flow make`, adds the document's row, as a `stated` item, to each finding of step 5 that has one, where the project's `[evidence] forms` accepts `stated`, which clears the read so that the freeze's reader takes the finding again, and answers the question by the one that settles it, `flow answer Q --by F`; a failed handoff is `flow abort`, its refuting finding minted after it, tagged `refuted`, and read the same way.
    Every point the handback and the read-back raise has its line in the log entry, and the commit names its paths.
-   Where the project keeps the record of runs, the landing records the prover's run, each cold reader's and the reader's of step 5 with `flow run add` before the commit, each with its outcome or its verdicts, a prover you ran in a session of your own with `--elsewhere`.
+   Where the project keeps the record of runs, the landing records the prover's run, each cold reader's and the reader's of step 5 with `flow run add` before the commit, each with its outcome or its verdicts, a prover you ran in a session of your own with `--elsewhere`, a prover an earlier session dispatched found with `flow run pending --all`.
 
 ## The commands
 

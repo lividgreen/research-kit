@@ -47,7 +47,12 @@ With no name it prints every role; `--harness NAME` names a harness, `claude-cod
 A finding's mint, `flow finding` or a `finding` row of `flow batch`, writes the writer's line itself and prints `run recorded: writer …`.
 
 - `flow run pending` lists the session's subagents that stopped and have no line, each with what it ran on and what its dispatch named.
+  `--all` adds those of the project's other sessions on this machine, each with its session, and then the recorded runs that have no outcome yet, of any session and of a role that lists outcomes; it takes no `--session`.
+  A recorded run is listed until a line of it carries an outcome, so it is ended by `flow run add` with `--outcome`, its `--for` and `--produced` given again, since the new line replaces the earlier one.
 - `flow run add 1a2b3c --role prover --for task-0012 --outcome landed` records a run; the agent's id, or a prefix of one, comes from that list; several agents, or `--rest` for every pending one, take the same arguments; with no agent and no `--rest` the line is the session's own.
+  An agent this session's spool does not hold is looked for among the project's other sessions and in the record, so the run one session dispatched is recorded, or given its outcome, by another; an id or a prefix that fits several is refused with each one's session.
+  The line carries the session the agent ran in, so it replaces that agent's earlier line; where that session's spool is gone, the model, the effort and the rest the harness stated are carried from that line.
+  `--rest` takes this session's pending runs alone.
   A run outside this session, such as a prover the person ran in a session of their own, takes `--elsewhere`, with `--model` and `--effort` where they are known.
   A second reader takes `--verdict finding-0003:supported finding-0004:overstated:changed` and no `--outcome`.
 - `flow run list --count` prints a row for each role, model, effort and outcome or verdict; `flow run list` prints the runs, and `--json` the lines whole.
@@ -57,4 +62,6 @@ A finding's mint, `flow finding` or a `finding` row of `flow batch`, writes the 
 
 Under Claude Code the plugin's hook appends what the harness states, at a subagent's stop, at a dispatch and before a flow command, to a spool of the session's on this machine: `SESSION.jsonl` in the directory `RESEARCH_KIT_STATE` names, else `$XDG_STATE_HOME/research-kit/runs`, else `~/.local/state/research-kit/runs`.
 The commands read the model and the effort from it, and never from what a dispatch asked for.
+Each line names the project's directory.
+An agent of another session is listed or matched only where a `dispatch` or a `stop` line of its own names this project's; a spool that names no directory, written before the hook did, is read with `--session ID`.
 Another agent has no such hook: its session records a run with `--model` and `--effort`, or with neither.

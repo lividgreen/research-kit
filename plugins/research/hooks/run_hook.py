@@ -2,18 +2,19 @@
 """The research plugin's Claude Code hook for the record of runs: what the harness states of a session's model, effort and subagents is written into the session's spool, where the flow reads it.
 
 `hooks.json` runs this script on three events, told apart by the `hook_event_name` of the JSON on the standard input, in a project whose
-`flow.toml`, at or above the input's `cwd`, binds `[paths] runs`.  Each writes at most one JSON line, its keys in this order:
+`flow.toml`, at or above the input's `cwd`, binds `[paths] runs`.  Each writes at most one JSON line, its keys in this order, `root` the real path of the directory whose `flow.toml` it found, which is how
+another session of the project knows the line's agent as the project's:
 
   SubagentStop
-      A subagent ended: `event` `stop`, `time`, `session`, `agent`, `agent_type`, `model`, `effort` (the subagent's own), `harness`,
+      A subagent ended: `event` `stop`, `time`, `session`, `root`, `agent`, `agent_type`, `model`, `effort` (the subagent's own), `harness`,
       `harness_version`.
   PostToolUse (matcher Agent|Task)
-      A subagent was dispatched: `event` `dispatch`, `time`, `session`, `agent` (the response's `agentId`; without one, no line),
+      A subagent was dispatched: `event` `dispatch`, `time`, `session`, `root`, `agent` (the response's `agentId`; without one, no line),
       `dispatcher` (`agent`, `model`, `effort` of who dispatched), `subagent_type`, `description`, `named` (the `model` and `effort`
       the dispatch named), `resolved_model`, `tokens`, `duration_ms`, `background`.
   PreToolUse (matcher Bash, where the input names `flow`)
       A flow command may be about to run: `event` `self` with the keys of `stop`, `agent` null in the session itself, written only
-      where `agent`, `model` or `effort` differs from the spool's last `self` line, so that the newest one is the statement for the
+      where `root`, `agent`, `model` or `effort` differs from the spool's last `self` line, so that the newest one is the statement for the
       context whose command runs.
 
 `time` is UTC to the second; a field the input lacks is null.  The line goes to `STATE/SESSION.jsonl`, SESSION being the session's id with
@@ -53,16 +54,17 @@ def table(value):
 
 
 def records_runs(cwd):
-    """Whether the `flow.toml` at or above the working directory, the nearest one, binds `[paths] runs`."""
+    """The real path of the directory of the `flow.toml` at or above the working directory, the nearest one, where it binds
+    `[paths] runs`; else None."""
     d = os.path.realpath(cwd)
     while not os.path.isfile(os.path.join(d, "flow.toml")):
         parent = os.path.dirname(d)
         if parent == d:
-            return False
+            return None
         d = parent
     import tomllib
     with open(os.path.join(d, "flow.toml"), "rb") as f:
-        return text(table(tomllib.load(f).get("paths")).get("runs")) is not None
+        return d if text(table(tomllib.load(f).get("paths")).get("runs")) is not None else None
 
 
 def state_dir():
@@ -109,7 +111,7 @@ def dispatch_line(head, data):
 
 
 def repeats(path, line):
-    """Whether the spool's last `self` line states the same agent, model and effort; a line that does not read is skipped."""
+    """Whether the spool's last `self` line states the same root, agent, model and effort; a line that does not read is skipped."""
     try:
         with open(path, encoding="utf-8", errors="replace") as f:
             lines = f.read().split("\n")
@@ -121,7 +123,7 @@ def repeats(path, line):
         except (ValueError, RecursionError):
             continue
         if isinstance(old, dict) and old.get("event") == "self":
-            return all(old.get(k) == line[k] for k in ("agent", "model", "effort"))
+            return all(old.get(k) == line[k] for k in ("root", "agent", "model", "effort"))
     return False
 
 
@@ -152,9 +154,10 @@ def handle(data):
     if not (event == "SubagentStop" or (event == "PostToolUse" and tool in DISPATCH_TOOLS) or (event == "PreToolUse" and tool == "Bash")):
         return
     session = text(data.get("session_id"))
-    if not session or not text(data.get("cwd")) or not records_runs(data["cwd"]):
+    root = records_runs(data["cwd"]) if session and text(data.get("cwd")) else None
+    if not root:
         return
-    head = {"time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "session": session}
+    head = {"time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "session": session, "root": root}
     path = os.path.join(state_dir(), ident(session) + ".jsonl")
     if event == "PostToolUse":
         line = dispatch_line(head, data)

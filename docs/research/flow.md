@@ -307,13 +307,22 @@ A `writer` line is of one finding, so it replaces none and none replaces it.
 
 What a run ran at is the harness's statement and never what a dispatch asked for.
 Under Claude Code the plugin's hook appends it to a *spool* of the session's on this machine, `SESSION.jsonl` in the directory `RESEARCH_KIT_STATE` names, else `$XDG_STATE_HOME/research-kit/runs`, else `~/.local/state/research-kit/runs`; the spool is no part of the repository.
+Each of its lines names the real path of the project's directory, `root`.
+An agent of another session is listed, matched or named only where a `dispatch` or a `stop` line of its own names this project's, since one session may work in two projects.
 Another agent has no such hook, and its session records a run with `--model` and `--effort`, or with neither.
 
 A finding's mint, `flow finding` or a `finding` row of `flow batch`, appends the line of role `writer` with the record and prints `run recorded: writer …`; a refused mint or batch leaves no line, and `flow split` and a composite's parts write none.
 The writer is taken from the newest statement of a running context in the spool, which is the command's own unless two contexts of one session start a flow command in the same instant: a heuristic at that one point.
 
 - `flow run pending` lists the session's subagents that stopped and have no line, oldest first, each with its id, type, what it ran at, what its dispatch named and the dispatch's description.
-- `flow run add [AGENT…] --role ROLE [--for ID…] [--produced ID…] [--outcome WORD] [--verdict ID:WORD[:changed]…]` writes a line a run; AGENT is an id from the spool or a prefix of exactly one, `--rest` takes every pending run, and with neither the line is the session's own.
+  `--all` lists after them those of the project's other sessions on this machine, each with its session, and then the recorded runs, of any session, that have no outcome yet and whose role lists outcomes, each said as recorded, with its role and what it was for; it takes no `--session`.
+  A recorded run is listed until a line of it carries an outcome, one that ended without any included: `flow run add AGENT --role ROLE --outcome WORD` ends it, with its `--for` and `--produced` again, since the new line replaces the earlier one.
+  A spool that names no directory, written before the hook named it, is read with `--session ID`.
+  Under `--json` each row has its `session`, and under `--all` a `recorded` key, true for a recorded run, which also has `role` and `for`.
+- `flow run add [AGENT…] --role ROLE [--for ID…] [--produced ID…] [--outcome WORD] [--verdict ID:WORD[:changed]…]` writes a line a run; AGENT is an agent's id or a prefix of exactly one, `--rest` takes every pending run, and with neither the line is the session's own.
+  An AGENT this session's spool does not hold is looked for among the spools of the project's other sessions and the lines of the record; the line written carries the session the agent ran in, so it replaces that agent's earlier line.
+  Its model and effort come from that session's spool, and where the spool is gone the earlier line's model, effort, source, harness, version, dispatch, tokens and duration are carried whole.
+  An id or a prefix that fits several agents is refused, each named with its session, and `--session ID` names one; `--rest` takes this session's pending runs alone, as `flow state --check` counts them alone.
   `--elsewhere` records a run outside this session, such as a prover the person ran in a session of their own: its line names no session, and the spool is not read for it.
   `--model`, `--effort` and `--harness` are taken only where the harness stated nothing for the run.
   Every refusal comes before the one write, so several agents are recorded all or none.
