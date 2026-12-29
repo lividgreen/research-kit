@@ -18,7 +18,9 @@ import tempfile
 import time
 import tomllib
 from concurrent.futures import ThreadPoolExecutor
+from html.parser import HTMLParser
 from pathlib import Path
+from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parent.parent
 PLUGINS = {n: ROOT / "plugins" / n for n in ("research", "formal")}
@@ -40,6 +42,10 @@ os.environ["RESEARCH_KIT_STATE"] = STATE.name
 failures = []
 FLOW_SHARES = 3  # the flow's selftest is the longest: its sections run in so many processes
 SELFTEST_LIMIT = 600  # seconds, for each script's selftest
+SITE_HOST = "research-kit.livid.work"
+SITE_LIMIT = 25 * 1024 * 1024  # bytes, for each file of site/
+# the names the website keeps for itself at the root of site/, in either case
+SITE_TAKEN = re.compile(r"(index|404|og)\..*|(docs|changelog|plugins)(\..*)?|robots\.txt|llms.*\.txt|sitemap.*|favicon\.svg|logo\.svg|_.*", re.I)
 
 
 def check(name, cond, detail=""):
@@ -83,6 +89,75 @@ def first_titles():
             elif line.startswith("# "):
                 yield page, line[2:].strip()
                 break
+
+
+def site_own(url):
+    """Whether a page of site/ may load a script, a style or a font from this address: a relative one, or one of the site's own host."""
+    at = urlsplit(url.strip())
+    return (at.scheme, at.netloc) == ("", "") or at.scheme in ("", "https") and at.netloc.lower() == SITE_HOST
+
+
+def css_faults(css):
+    """The style sheets and fonts a style sheet loads from another host."""
+    urls = re.findall(r"""@import\s+(?:url\(\s*)?["']?([^"')\s;]+)""", css, re.I)
+    for face in re.findall(r"@font-face\s*\{([^}]*)\}", css, re.I):
+        urls += re.findall(r"""url\(\s*["']?([^"')\s]+)""", face, re.I)
+    return [f"a style or font from another host, {u[:80]}" for u in urls if not site_own(u)]
+
+
+class SitePage(HTMLParser):
+    """What the site's response headers block in an HTML file of site/, in `faults`.  What a script fetches when it runs is not read."""
+
+    def __init__(self, text):
+        super().__init__()
+        self.faults, self.style = [], False
+        self.feed(text)
+        self.close()
+
+    def handle_starttag(self, tag, attrs):
+        a = {k: v or "" for k, v in attrs}
+        self.style = tag == "style"
+        self.faults += [f"an event handler attribute, {k}" for k in a if k.startswith("on")]
+        self.faults += [f"a javascript: address in {k}" for k, v in a.items() if v.strip().lower().startswith("javascript:")]
+        if tag == "script" and "src" not in a and a.get("type", "").strip().lower() not in ("application/json", "application/ld+json"):  # these two are data, never run
+            self.faults.append("an inline script")
+        loads = a.get("src") if tag == "script" else a.get("href") if tag == "base" or tag == "link" and {"stylesheet", "preload", "modulepreload"} & set(a.get("rel", "").lower().split()) else None
+        if loads and not site_own(loads):
+            self.faults.append(f"a {tag} from another host, {loads[:80]}")
+
+    def handle_endtag(self, tag):
+        self.style = False
+
+    def handle_data(self, data):
+        if self.style:
+            self.faults += css_faults(data)
+
+
+def site_faults(site):
+    """Each file of site/ that stops a release on the website's side, or that the site's response headers would break, as `path: why`."""
+    if site.is_symlink() or not site.is_dir():
+        return [f"{site.name}: not a directory"]
+    faults = []
+    for p in sorted(site.rglob("*")):
+        parts, why = p.relative_to(site).parts, []
+        if p.is_symlink():
+            why.append("a symbolic link")
+        elif p.is_dir():
+            continue
+        elif not p.is_file():
+            why.append("not a regular file")
+        elif p.stat().st_size > SITE_LIMIT:
+            why.append("over 25 MiB")
+        elif p.suffix.lower() in (".html", ".htm"):
+            why += SitePage(p.read_text(encoding="utf-8", errors="replace")).faults
+        elif p.suffix.lower() == ".css":
+            why += css_faults(p.read_text(encoding="utf-8", errors="replace"))
+        if SITE_TAKEN.fullmatch(parts[0]):
+            why.append(f"{parts[0]} at the root is a name the website keeps")
+        if any(part.startswith(".") for part in parts[parts[0] == ".well-known":]):
+            why.append("a hidden file")
+        faults += [f"{'/'.join(parts)}: {w}" for w in why]
+    return faults
 
 
 def selftest(path, *share):
@@ -749,6 +824,46 @@ def main():
     check("the README shows docs/assets/logo/logo.svg", "docs/assets/logo/logo.svg" in shown)
     gone = [f for f in shown if not (ROOT / f).is_file()]
     check("every picture the README shows is a file of the repository", not gone, ", ".join(gone))
+
+    print("the pages the website serves as they are (site/, optional)")
+    # what is taken, and beside it one planted file at a time, each breaking one rule: a text, a size in bytes, or None for a symbolic link
+    taken = {"demo/index.html": '<base href="/demo/"><style>@font-face { src: url("a.woff2") } p { color: red }</style><link rel="stylesheet" href="a.css">'
+                                '<link rel="canonical" href="https://example.org/"><script src="a.js"></script><script type="application/ld+json">{}</script>'
+                                f'<script src="https://{SITE_HOST}/demo/b.js"></script><a href="https://example.org/">out</a>',
+             "demo/a.css": '@import "b.css";', "demo/docs/_a.txt": "", "demo/robots.txt": "", "indexes.html": "", "docs-demo/a.txt": "", ".well-known/a.txt": ""}
+    planted = [*((name, "") for name in ("index.html", "404.html", "docs/a.html", "docs.html", "changelog/a.txt", "changelog.txt", "plugins/a.txt", "plugins.json", "robots.txt",
+                                         "llms.txt", "llms-full.txt", "sitemap.xml", "sitemap-0.xml", "favicon.svg", "logo.svg", "og.png", "_headers", "_a/b.txt",
+                                         ".a", "demo/.a", ".a/b.txt", ".well-known/.a")),
+               ("demo/link", None), ("demo/large.bin", SITE_LIMIT + 1),
+               *(("demo/b.html", text) for text in ("<script>a()</script>", '<script type="module">a()</script>', '<p onclick="a()">x</p>', '<a href="javascript:a()">x</a>',
+                                                    '<script src="https://example.org/a.js"></script>', '<script src="//example.org/a.js"></script>',
+                                                    '<link rel="stylesheet" href="https://example.org/a.css">', '<base href="https://example.org/">',
+                                                    '<style>@import url("https://example.org/a.css");</style>')),
+               ("demo/b.css", "@font-face { font-family: a; src: url(https://example.org/a.woff2) }")]
+    missed = []
+    for name, what in [(None, None), *planted]:
+        with tempfile.TemporaryDirectory() as tmp:
+            site = Path(tmp) / "site"
+            for path, text in {**taken, **({name: what} if name else {})}.items():
+                (site / path).parent.mkdir(parents=True, exist_ok=True)
+                if text is None:
+                    (site / path).symlink_to("index.html")
+                elif isinstance(text, int):
+                    with open(site / path, "wb") as f:
+                        f.truncate(text)
+                else:
+                    (site / path).write_text(text, encoding="utf-8")
+            found = site_faults(site)
+            if name is None:
+                check("the check of site/ takes files that follow the rules", not found, "; ".join(found))
+            elif len(found) != 1 or not found[0].startswith(f"{name}: "):
+                missed.append(f"{name} ({what!r}): {found}")
+    check(f"the check of site/ refuses each of {len(planted)} planted files, for one reason each", not missed, "; ".join(missed))
+    if os.path.lexists(ROOT / "site"):
+        found = site_faults(ROOT / "site")
+        check("every file of site/ follows the rules in docs/development.md, The website", not found, "; ".join(found))
+    else:
+        print("  -- no site/ in the repository; only the planted files were read")
 
     print("the documentation is true of the tools")
     with tempfile.TemporaryDirectory() as tmp:
