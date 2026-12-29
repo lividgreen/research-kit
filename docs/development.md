@@ -135,6 +135,9 @@ The rules are the website's project convention, and a file that breaks one of th
 - at the root of `site/`, no name the website keeps: `index.*`, `404.*`, `og.*`, `docs`, `changelog` and `plugins` as a directory or with any extension, `robots.txt`, `llms*.txt`, `sitemap*`, `favicon.svg`, `logo.svg`, and any name that starts with `_`; below a directory of its own any name is free;
 - no symbolic link, and no hidden file outside `.well-known/`;
 - no file over 25 MiB;
-- scripts, styles, fonts and what a script fetches come from the site's own host, with no inline script and no event handler attribute, which the site's response headers block; an inline `<style>` works.
+- scripts, styles, fonts and what a script fetches come from the site's own host, with no inline script and no event handler attribute, which the site's response headers block; an inline `<style>` works;
+- images come from the site's own host, `https://*.livid.work` or `https://raw.githubusercontent.com`, and no `data:` address loads as an image, a script, a style or a font;
+- audio and video come from the site's own host, and nothing loads in a frame, an `<object>` or an `<embed>`, a page of the site included;
+- no form is submitted, to any address: a script sends what it holds with `fetch`, to the site's own host.
 
-The tests read the last rule in the HTML and the CSS; what a script fetches when it runs they do not see.
+The tests read the last four rules in the HTML and the CSS; what a script does when it runs they do not see.
