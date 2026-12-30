@@ -58,6 +58,7 @@ runs each script's `--selftest` (one planted defect per rule; `formal`'s over a 
 - the hooks' entries, `flow check --staged` and `library check --staged`, and the two scripts' `--staged`, each selftest running it against a scratch git repository (skipped where `git` is not on PATH, run in CI);
 - the shell blocks of [Getting started](research/getting-started.md) run in order in one fresh directory;
 - every picture the README shows is a file of the repository, the logo among them;
+- every file of `site/`, where the repository has one, follows the rules in [The website](#the-website), and the check refuses a planted file for each rule;
 - every relative link of the README, `CONTRIBUTING.md`, `SECURITY.md`, this documentation and the plugins' READMEs resolves, and every repository path their prose names in backticks exists;
 - [The flow](research/flow.md), [The library](research/library.md) and [The formal setup](formal/formal-init.md) show the bindings files as each `init` writes them, the first two name every code their checks can report, and [Flow cards](research/flow-cards.md) and [Library cards](research/library-cards.md) list the fields as the tools write them.
 
@@ -105,7 +106,7 @@ The announcement needs the repository secret `WWW_DISPATCH_TOKEN`, a fine-graine
 
 ## The website
 
-[research-kit.livid.work](https://research-kit.livid.work) is this repository's Markdown at the latest tag, rendered by the `www.livid.work` repository (a private repository); nothing here builds or configures it.
+[research-kit.livid.work](https://research-kit.livid.work) is this repository's Markdown at the latest tag, rendered by the `www.livid.work` repository (a private repository), with the files of `site/` beside it where there are any; nothing here builds or configures it.
 What it renders:
 
 | Repository path | Route | Notes |
@@ -117,9 +118,26 @@ What it renders:
 | `plugins/<plugin>/README.md` | `/plugins/<plugin>/` | |
 | `plugins/<plugin>/skills/<skill>/SKILL.md` | `/plugins/<plugin>/skills/<skill>/` | The frontmatter's `name` and `description` feed the skills list of the navigation |
 | `docs/project-card.md` | not rendered | The project's card on [www.livid.work](https://www.livid.work/projects/research-kit/), copied there at each release with its links rewritten; the tests hold it to the card's rules |
+| `site/**` | the same path without `site` | Optional; served as it is, not rendered: `site/demo/index.html` is `/demo/` |
 | anything else, `README.md` included | not rendered | A relative link to it is rewritten to the file on GitHub at the tag; an image to its raw URL |
 
 On every page the first heading is the page title, removed from the body, and every page also exists as `<route>.md`, the source file as is.
 `README.md` is GitHub's front page and is not rendered: it follows README conventions, with the badges and the install commands, and points at the site; `docs/index.md` is the site's home and carries no badges.
 The card's rules are the website's project convention: a front matter with `title`, `summary`, `tags` and `status`, a body starting at a level-2 heading, and relative links.
 So the documents link each other by relative path only, as the tests already require (every relative link must resolve), and carry no HTML; the README alone does, for its logo and the dashboard's picture in light and dark, which Markdown cannot say; `docs/README.md` does not list `index.md`, which the site's header links; a document is added to the site by a line in `docs/README.md`, whose sections order the list by the kit and then by plugin while the site's navigation is that list flat, so a page's label says what it is of (`The formal setup`).
+
+### Pages served as they are
+
+`site/`, a folder the repository need not have, is for what a rendered page cannot be: a demo, a form, a page with a look of its own.
+The documentation stays in Markdown: a file of `site/` gets no header, navigation, `.md` copy, line in `llms.txt`, sitemap entry or count of its views, and a document links to it by its full URL, since a relative link goes to the file on GitHub.
+The rules are the website's project convention, and a file that breaks one of the first three stops the release on the website's side, with nothing published until the next tag, so the tests refuse it first:
+
+- at the root of `site/`, no name the website keeps: `index.*`, `404.*`, `og.*`, `docs`, `changelog` and `plugins` as a directory or with any extension, `robots.txt`, `llms*.txt`, `sitemap*`, `favicon.svg`, `logo.svg`, and any name that starts with `_`; below a directory of its own any name is free;
+- no symbolic link, and no hidden file outside `.well-known/`;
+- no file over 25 MiB;
+- scripts, styles, fonts and what a script fetches come from the site's own host, with no inline script and no event handler attribute, which the site's response headers block; an inline `<style>` works;
+- images come from the site's own host, `https://*.livid.work` or `https://raw.githubusercontent.com`, and no `data:` address loads as an image, a script, a style or a font;
+- audio and video come from the site's own host, and nothing loads in a frame, an `<object>` or an `<embed>`, a page of the site included;
+- no form is submitted, to any address: a script sends what it holds with `fetch`, to the site's own host.
+
+The tests read the last four rules in the HTML and the CSS; what a script does when it runs they do not see.

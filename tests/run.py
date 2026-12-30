@@ -18,7 +18,9 @@ import tempfile
 import time
 import tomllib
 from concurrent.futures import ThreadPoolExecutor
+from html.parser import HTMLParser
 from pathlib import Path
+from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parent.parent
 PLUGINS = {n: ROOT / "plugins" / n for n in ("research", "formal")}
@@ -40,6 +42,10 @@ os.environ["RESEARCH_KIT_STATE"] = STATE.name
 failures = []
 FLOW_SHARES = 3  # the flow's selftest is the longest: its sections run in so many processes
 SELFTEST_LIMIT = 600  # seconds, for each script's selftest
+SITE_HOST = "research-kit.livid.work"
+SITE_LIMIT = 25 * 1024 * 1024  # bytes, for each file of site/
+# the names the website keeps for itself at the root of site/, in either case
+SITE_TAKEN = re.compile(r"(index|404|og)\..*|(docs|changelog|plugins)(\..*)?|robots\.txt|llms.*\.txt|sitemap.*|favicon\.svg|logo\.svg|_.*", re.I)
 
 
 def check(name, cond, detail=""):
@@ -83,6 +89,89 @@ def first_titles():
             elif line.startswith("# "):
                 yield page, line[2:].strip()
                 break
+
+
+def site_own(url, image=False):
+    """Whether a page of site/ may load what is at this address: a relative one, or one of the site's own host; an image from the two other hosts the site allows too."""
+    at = urlsplit(url.strip())
+    host = at.netloc.lower()
+    return (at.scheme, host) == ("", "") or at.scheme in ("", "https") and (host == SITE_HOST or image and (host.endswith(".livid.work") or host == "raw.githubusercontent.com"))
+
+
+def css_faults(css):
+    """The style sheets, fonts and images a style sheet loads from a host the site does not allow."""
+    css = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+    url, sheet, face = r"""url\(\s*["']?([^"')\s]+)""", r"""@import\s+(?:url\(\s*)?["']?([^"')\s;]+)""", r"@font-face\s*\{[^}]*\}"
+    loads = re.findall(sheet, css, re.I) + [u for f in re.findall(face, css, re.I) for u in re.findall(url, f, re.I)]
+    images = re.findall(url, re.sub(rf"{sheet}|{face}|@namespace[^;]*;", "", css, flags=re.I), re.I)
+    return [f"a style or font from another host, {u[:80]}" for u in loads if not site_own(u)] + [f"an image from another host, {u[:80]}" for u in images if not site_own(u, image=True)]
+
+
+class SitePage(HTMLParser):
+    """What the site's response headers block in an HTML file of site/, in `faults`.  What a script does when it runs is not read."""
+
+    def __init__(self, text):
+        super().__init__()
+        self.faults, self.style = [], False
+        self.feed(text)
+        self.close()
+
+    def handle_starttag(self, tag, attrs):
+        a = {k: v or "" for k, v in attrs}
+        rel = set(a.get("rel", "").lower().split()) if tag == "link" else set()
+        self.style = tag == "style"
+        self.faults += [f"an event handler attribute, {k}" for k in a if k.startswith("on")]
+        self.faults += [f"a javascript: address in {k}" for k, v in a.items() if v.strip().lower().startswith("javascript:")]
+        self.faults += css_faults(a.get("style", ""))
+        if tag == "script" and "src" not in a and a.get("type", "").strip().lower() not in ("application/json", "application/ld+json"):  # these two are data, never run
+            self.faults.append("an inline script")
+        if tag in ("object", "embed") or tag in ("iframe", "frame") and "src" in a:  # the site's own pages refuse to be framed, and every other host is blocked
+            self.faults.append(f"an {tag}, which loads from no host")
+        if tag == "form" and "action" in a or "formaction" in a:
+            self.faults.append("a form with an address, which cannot be submitted")
+        # an attribute a tag loads from, and whether what it loads is an image
+        image = bool(rel & {"icon", "apple-touch-icon", "mask-icon"}) or a.get("as", "").lower() == "image"
+        loads = [(a[k], False) for k in ("src",) if k in a and tag in ("script", "audio", "video", "source", "track")]
+        loads += [(a[k], True) for k in ("src",) if k in a and tag in ("img", "input")]
+        loads += [(a[k], True) for k in ("href", "xlink:href") if k in a and tag in ("image", "feimage")]
+        loads += [(a["poster"], True)] if tag == "video" and "poster" in a else []
+        loads += [(one.split()[0], True) for one in a.get("srcset", "").split(",") if one.strip()]
+        loads += [(a["href"], image)] if "href" in a and (tag == "base" or image or rel & {"stylesheet", "preload", "modulepreload"}) else []
+        self.faults += [f"{'an image' if img else 'a ' + tag} from another host, {u[:80]}" for u, img in loads if not site_own(u, img)]
+
+    def handle_endtag(self, tag):
+        self.style = False
+
+    def handle_data(self, data):
+        if self.style:
+            self.faults += css_faults(data)
+
+
+def site_faults(site):
+    """Each file of site/ that stops a release on the website's side, or that the site's response headers would break, as `path: why`."""
+    if site.is_symlink() or not site.is_dir():
+        return [f"{site.name}: not a directory"]
+    faults = []
+    for p in sorted(site.rglob("*")):
+        parts, why = p.relative_to(site).parts, []
+        if p.is_symlink():
+            why.append("a symbolic link")
+        elif p.is_dir():
+            continue
+        elif not p.is_file():
+            why.append("not a regular file")
+        elif p.stat().st_size > SITE_LIMIT:
+            why.append("over 25 MiB")
+        elif p.suffix.lower() in (".html", ".htm"):
+            why += SitePage(p.read_text(encoding="utf-8", errors="replace")).faults
+        elif p.suffix.lower() == ".css":
+            why += css_faults(p.read_text(encoding="utf-8", errors="replace"))
+        if SITE_TAKEN.fullmatch(parts[0]):
+            why.append(f"{parts[0]} at the root is a name the website keeps")
+        if any(part.startswith(".") for part in parts[parts[0] == ".well-known":]):
+            why.append("a hidden file")
+        faults += [f"{'/'.join(parts)}: {w}" for w in why]
+    return faults
 
 
 def selftest(path, *share):
@@ -749,6 +838,54 @@ def main():
     check("the README shows docs/assets/logo/logo.svg", "docs/assets/logo/logo.svg" in shown)
     gone = [f for f in shown if not (ROOT / f).is_file()]
     check("every picture the README shows is a file of the repository", not gone, ", ".join(gone))
+
+    print("the pages the website serves as they are (site/, optional)")
+    # what is taken, and beside it one planted file at a time, each breaking one rule: a text, a size in bytes, or None for a symbolic link
+    taken = {"demo/index.html": '<base href="/demo/"><style>@font-face { src: url("a.woff2") } p { color: red }</style><link rel="stylesheet" href="a.css">'
+                                '<link rel="canonical" href="https://example.org/"><script src="a.js"></script><script type="application/ld+json">{}</script>'
+                                f'<script src="https://{SITE_HOST}/demo/b.js"></script><a href="https://example.org/">out</a>'
+                                '<img src="a.png" srcset="a.png 1x, https://raw.githubusercontent.com/a/b/c/a.png 2x"><img src="https://www.livid.work/a.png">'
+                                '<video src="a.mp4" poster="a.png"></video><p style="background: url(a.png)">x</p><form><button>Send</button></form>',
+             "demo/a.css": '@import "b.css"; /* url(https://example.org/a.png) */ p { background: url(https://www.livid.work/a.png) }', "demo/docs/_a.txt": "", "demo/robots.txt": "", "indexes.html": "", "docs-demo/a.txt": "", ".well-known/a.txt": ""}
+    planted = [*((name, "") for name in ("index.html", "404.html", "docs/a.html", "docs.html", "changelog/a.txt", "changelog.txt", "plugins/a.txt", "plugins.json", "robots.txt",
+                                         "llms.txt", "llms-full.txt", "sitemap.xml", "sitemap-0.xml", "favicon.svg", "logo.svg", "og.png", "_headers", "_a/b.txt",
+                                         ".a", "demo/.a", ".a/b.txt", ".well-known/.a")),
+               ("demo/link", None), ("demo/large.bin", SITE_LIMIT + 1),
+               *(("demo/b.html", text) for text in ("<script>a()</script>", '<script type="module">a()</script>', '<p onclick="a()">x</p>', '<a href="javascript:a()">x</a>',
+                                                    '<script src="https://example.org/a.js"></script>', '<script src="//example.org/a.js"></script>',
+                                                    '<link rel="stylesheet" href="https://example.org/a.css">', '<base href="https://example.org/">',
+                                                    '<style>@import url("https://example.org/a.css");</style>',
+                                                    '<img src="https://example.org/a.png">', '<img src="data:image/png;base64,AAAA">', '<img src="a.png" srcset="https://example.org/a.png 2x">',
+                                                    '<link rel="icon" href="https://example.org/a.png">', '<p style="background: url(https://example.org/a.png)">x</p>',
+                                                    '<svg><image href="https://example.org/a.png"/></svg>', '<video poster="https://example.org/a.png"></video>',
+                                                    '<video src="https://example.org/a.mp4"></video>', '<audio><source src="https://example.org/a.mp3"></audio>',
+                                                    '<iframe src="https://example.org/"></iframe>', '<iframe src="/demo/"></iframe>', '<object data="a.pdf"></object>', '<embed src="a.pdf">',
+                                                    '<form action="/demo/"></form>', '<button formaction="https://example.org/">x</button>')),
+               ("demo/b.css", "@font-face { font-family: a; src: url(https://example.org/a.woff2) }"), ("demo/b.css", "p { background: url(data:image/png;base64,AAAA) }")]
+    missed = []
+    for name, what in [(None, None), *planted]:
+        with tempfile.TemporaryDirectory() as tmp:
+            site = Path(tmp) / "site"
+            for path, text in {**taken, **({name: what} if name else {})}.items():
+                (site / path).parent.mkdir(parents=True, exist_ok=True)
+                if text is None:
+                    (site / path).symlink_to("index.html")
+                elif isinstance(text, int):
+                    with open(site / path, "wb") as f:
+                        f.truncate(text)
+                else:
+                    (site / path).write_text(text, encoding="utf-8")
+            found = site_faults(site)
+            if name is None:
+                check("the check of site/ takes files that follow the rules", not found, "; ".join(found))
+            elif len(found) != 1 or not found[0].startswith(f"{name}: "):
+                missed.append(f"{name} ({what!r}): {found}")
+    check(f"the check of site/ refuses each of {len(planted)} planted files, for one reason each", not missed, "; ".join(missed))
+    if os.path.lexists(ROOT / "site"):
+        found = site_faults(ROOT / "site")
+        check("every file of site/ follows the rules in docs/development.md, The website", not found, "; ".join(found))
+    else:
+        print("  -- no site/ in the repository; only the planted files were read")
 
     print("the documentation is true of the tools")
     with tempfile.TemporaryDirectory() as tmp:

@@ -4,6 +4,10 @@ Each release is a tag; the version is read from the tag and the version fields `
 
 ## Unreleased
 
+The repository:
+
+- The repository may keep pages of its own for the website in a folder `site/`, served as they are at the same path: `docs/development.md` has the rules, and `tests/run.py` holds each file of the folder to them where there is one.
+
 ## v0.19.1 — 2026-12-27
 
 **Upgrading**: move the plugins and the hooks' `rev` as [Install](docs/install.md#following-the-releases) says and restart, which loads the changed hook; no record changes and there is no step for the hand.
