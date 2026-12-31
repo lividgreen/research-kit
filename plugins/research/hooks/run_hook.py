@@ -7,11 +7,13 @@ another session of the project knows the line's agent as the project's:
 
   SubagentStop
       A subagent ended: `event` `stop`, `time`, `session`, `root`, `agent`, `agent_type`, `model`, `effort` (the subagent's own), `harness`,
-      `harness_version`.
+      `harness_version`, `tokens` and `duration_ms` (what the run has cost so far, `spent`), `transcript` (whether the transcript the
+      input names is a file).  The harness ends agents of its own the same way, a prompt suggestion's for one, with no transcript kept and the session's own type or none.
   PostToolUse (matcher Agent|Task)
       A subagent was dispatched: `event` `dispatch`, `time`, `session`, `root`, `agent` (the response's `agentId`; without one, no line),
       `dispatcher` (`agent`, `model`, `effort` of who dispatched), `subagent_type`, `description`, `named` (the `model` and `effort`
-      the dispatch named), `resolved_model`, `tokens`, `duration_ms`, `background`.
+      the dispatch named), `resolved_model`, `duration_ms`, `background`.  The response's `totalTokens` is left out: it is the size of
+      the run's last request and no sum.
   PreToolUse (matcher Bash, where the input names `flow`)
       A flow command may be about to run: `event` `self` with the keys of `stop`, `agent` null in the session itself, written only
       where `root`, `agent`, `model` or `effort` differs from the spool's last `self` line, so that the newest one is the statement for the
@@ -34,6 +36,8 @@ import time
 
 KEEP_SECONDS = 30 * 24 * 3600  # a spool file older than this is removed when a line is written
 DISPATCH_TOOLS = ("Agent", "Task")
+# the four counts of a run's `tokens`, each with its key in the `usage` of a transcript's line
+TOKENS = {"input": "input_tokens", "cache_write": "cache_creation_input_tokens", "cache_read": "cache_read_input_tokens", "output": "output_tokens"}
 
 
 def ident(value):
@@ -85,8 +89,54 @@ def stated(data):
     return {"agent": text(data.get("agent_id")), "model": text(data.get("model")), "effort": text(table(data.get("effort")).get("level"))}
 
 
+def spent(path):
+    """What a subagent's transcript says its run has cost, as (`tokens`, `duration_ms`), each None where it says nothing.  `tokens` sums
+    the usage of every request, one a message id, since a message of several blocks is a line each with the same usage.  A fork's
+    transcript opens with the request that dispatched it, which is its dispatcher's: nothing before the first user line is counted.
+    `duration_ms` runs from the first line to the last, less each wait before a message that continued the agent."""
+    from datetime import datetime
+    usage, asked, first, last, waited = {}, False, None, None, 0.0
+    with open(path, encoding="utf-8", errors="replace") as f:
+        for raw in f:
+            try:
+                x = json.loads(raw)
+            except (ValueError, RecursionError):
+                continue
+            if not isinstance(x, dict) or x.get("type") not in ("user", "assistant"):
+                continue
+            asked = asked or x["type"] == "user"
+            if not asked:
+                continue
+            message = table(x.get("message"))
+            if x["type"] == "assistant" and isinstance(message.get("usage"), dict):
+                usage[text(message.get("id")) or len(usage)] = message["usage"]
+            try:
+                at = datetime.fromisoformat(x["timestamp"]).timestamp()
+            except (KeyError, TypeError, ValueError):
+                continue
+            content = message.get("content")
+            answers = isinstance(content, list) and any(table(b).get("type") == "tool_result" for b in content)
+            if last is not None and x["type"] == "user" and not answers:
+                waited += max(at - last, 0)
+            first, last = at if first is None else first, at if last is None else max(last, at)
+    tokens = {k: sum(number(u.get(key)) or 0 for u in usage.values()) for k, key in TOKENS.items()} if usage else None
+    return tokens, None if first is None else max(round((last - first - waited) * 1000), 0)
+
+
+def stop_line(head, data):
+    """The line of a `stop`; a transcript that cannot be read leaves the cost null and the line written."""
+    path, tokens, duration = text(data.get("agent_transcript_path")), None, None
+    kept = bool(path) and os.path.isfile(path)
+    if kept:
+        try:
+            tokens, duration = spent(path)
+        except Exception:
+            pass
+    return {**context_line("stop", head, data), "tokens": tokens, "duration_ms": duration, "transcript": kept}
+
+
 def context_line(event, head, data):
-    """The line of a `stop` or a `self` event."""
+    """What the line of a `stop` and that of a `self` event both hold."""
     who = stated(data)
     return {"event": event, **head, "agent": who["agent"], "agent_type": text(data.get("agent_type")), "model": who["model"], "effort": who["effort"],
             "harness": "claude-code", "harness_version": harness_version()}
@@ -106,7 +156,7 @@ def dispatch_line(head, data):
         background = asked.get("run_in_background") if isinstance(asked.get("run_in_background"), bool) else None
     return {"event": "dispatch", **head, "agent": got["agentId"], "dispatcher": stated(data), "subagent_type": text(asked.get("subagent_type")),
             "description": text(asked.get("description")), "named": {"model": text(asked.get("model")), "effort": text(asked.get("effort"))},
-            "resolved_model": text(got.get("resolvedModel")), "tokens": number(got.get("totalTokens")), "duration_ms": number(got.get("totalDurationMs")),
+            "resolved_model": text(got.get("resolvedModel")), "duration_ms": number(got.get("totalDurationMs")),
             "background": background}
 
 
@@ -161,9 +211,11 @@ def handle(data):
     path = os.path.join(state_dir(), ident(session) + ".jsonl")
     if event == "PostToolUse":
         line = dispatch_line(head, data)
+    elif event == "SubagentStop":
+        line = stop_line(head, data)
     else:
-        line = context_line("stop" if event == "SubagentStop" else "self", head, data)
-        if event == "PreToolUse" and repeats(path, line):
+        line = context_line("self", head, data)
+        if repeats(path, line):
             return
     if line:
         append(path, line)

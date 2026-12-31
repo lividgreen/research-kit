@@ -486,22 +486,50 @@ def main():
         quiet = [run(stop) == (0, "")]
         line = (spool() or [{}])[-1]
         check("SubagentStop writes the subagent's line, its keys in order, with the subagent's model and effort and the harness's version",
-              quiet == [True] and list(line) == ["event", "time", "session", "root", "agent", "agent_type", "model", "effort", "harness", "harness_version"] and timed(line)
+              quiet == [True] and list(line) == ["event", "time", "session", "root", "agent", "agent_type", "model", "effort", "harness", "harness_version", "tokens", "duration_ms", "transcript"] and timed(line)
               and line == {"event": "stop", "session": session, "root": real, "agent": agent, "agent_type": "general-purpose", "model": "claude-sonnet-5-6", "effort": "low",
-                           "harness": "claude-code", "harness_version": "2.1.358"}, str(line))
+                           "harness": "claude-code", "harness_version": "2.1.358", "tokens": None, "duration_ms": None, "transcript": False}, str(line))
+
+        def block(kind, at, content, ident=None, usage=None):
+            message = {"role": kind, "content": content, **({"id": ident, "usage": usage} if kind == "assistant" else {})}
+            return json.dumps({"type": kind, "timestamp": f"2026-01-01T10:{at}Z", "message": message})
+        usage = lambda *n: dict(zip(("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens"), n), service_tier="standard")
+        first, result = usage(2, 100, 1000, 50), [{"type": "tool_result", "content": "x"}]
+        transcript = Path(tmp) / "agent.jsonl"
+        lines = [block("user", "00:00.000", "the prompt"), block("assistant", "00:10.000", [{"type": "thinking"}], "m1", first),
+                 block("assistant", "00:11.000", [{"type": "tool_use"}], "m1", first), json.dumps({"type": "attachment", "timestamp": "2026-01-01T10:59:00.000Z"}), "{torn",
+                 block("user", "00:20.500", result), block("assistant", "00:30.500", [{"type": "text"}], "m2", usage(3, 0, 1100, 70))]
+        costs = []
+        for more in ([], [block("user", "30:30.500", "go on"), block("assistant", "30:40.500", [{"type": "text"}], "m3", usage(4, 7, 1200, 30))]):
+            lines += more
+            transcript.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            costs.append((run({**stop, "session_id": "cost", "agent_transcript_path": str(transcript)}), [spool("cost")[-1][k] for k in ("tokens", "duration_ms", "transcript")]))
+        check("a stop sums the usage of every request in the subagent's transcript, a message of two lines once, and its time without the wait before it was continued",
+              costs == [((0, ""), [{"input": 5, "cache_write": 100, "cache_read": 2100, "output": 120}, 30500, True]),
+                        ((0, ""), [{"input": 9, "cache_write": 107, "cache_read": 3300, "output": 150}, 40500, True])], str(costs))
+        transcript.write_text("\n".join([block("assistant", "00:00.000", [{"type": "tool_use"}], "m0", usage(9, 9, 9, 9)), *lines]) + "\n", encoding="utf-8")
+        run({**stop, "session_id": "fork", "agent_transcript_path": str(transcript)})
+        check("a fork's transcript, which opens with its dispatcher's request, is summed without it",
+              [spool("fork")[-1][k] for k in ("tokens", "duration_ms")] == costs[1][1][:2], str(spool("fork")))
+        transcript.write_text('[1]\n{"type": "assistant", "message": 3, "timestamp": "soon"}\n', encoding="utf-8")
+        check("a transcript that states nothing gives nulls, and the line is written",
+              run({**stop, "session_id": "cost", "agent_transcript_path": str(transcript)}) == (0, "") and len(spool("cost")) == 3
+              and [spool("cost")[-1][k] for k in ("tokens", "duration_ms", "transcript")] == [None, None, True])
+        check("an agent of the harness's own, its type empty and no transcript kept, is written with no type and `transcript` false",
+              run({**stop, "session_id": "own", "agent_type": ""}) == (0, "") and [(x["agent_type"], x["transcript"]) for x in spool("own")] == [(None, False)])
         check("the spool's directory and file are the user's alone", os.name != "posix" or ((state.stat().st_mode & 0o777, (state / f"{session}.jsonl").stat().st_mode & 0o777) == (0o700, 0o600)))
         quiet = run(foreground) == (0, "")
         line = spool()[-1]
-        keys = ["event", "time", "session", "root", "agent", "dispatcher", "subagent_type", "description", "named", "resolved_model", "tokens", "duration_ms", "background"]
-        check("PostToolUse of a foreground dispatch writes what it named, what the dispatcher ran at, the resolved model, the tokens and the duration, and nothing of the prompt",
+        keys = ["event", "time", "session", "root", "agent", "dispatcher", "subagent_type", "description", "named", "resolved_model", "duration_ms", "background"]
+        check("PostToolUse of a foreground dispatch writes what it named, what the dispatcher ran at, the resolved model and the duration, and neither the last request's size nor the prompt",
               quiet and list(line) == keys and timed(line) and "cut" not in json.dumps(line)
               and line == {"event": "dispatch", "session": session, "root": real, "agent": agent, "dispatcher": {"agent": None, "model": "claude-sonnet-5-6", "effort": "medium"},
                            "subagent_type": "general-purpose", "description": "Print effort env var", "named": {"model": "sonnet", "effort": "low"},
-                           "resolved_model": "claude-sonnet-5-6", "tokens": 29608, "duration_ms": 2310, "background": False}, str(line))
+                           "resolved_model": "claude-sonnet-5-6", "duration_ms": 2310, "background": False}, str(line))
         quiet = run({**background, "tool_name": "Task", **sub}) == (0, "")
         line = spool()[-1]
-        check("a background dispatch, under the tool's other name and from a subagent, has no tokens and no duration and says who dispatched",
-              quiet and list(line) == keys and (line["agent"], line["tokens"], line["duration_ms"], line["background"]) == ("a0000000000000002", None, None, True)
+        check("a background dispatch, under the tool's other name and from a subagent, has no duration and says who dispatched",
+              quiet and list(line) == keys and (line["agent"], line["duration_ms"], line["background"]) == ("a0000000000000002", None, True)
               and line["dispatcher"] == {"agent": agent, "model": "claude-sonnet-5-6", "effort": "medium"} and line["named"] == {"model": "sonnet", "effort": "high"}, str(line))
         count = len(spool())
         check("a dispatch whose response holds no agent's id, another tool and another event write nothing",

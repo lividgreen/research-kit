@@ -97,8 +97,8 @@ no --summary, and an idea, a question and a task with no --body (`-` for the sta
                                  pending one, --elsewhere a run outside this session, with none of them the session itself;
                                  what a run ran on is the harness's statement, read from the session's spool.  `flow run
                                  pending [--all]` lists the subagents with no line, --all the project's
-                                 other sessions' too and the recorded runs with no outcome yet, `flow run list [--count]` the record, `flow run
-                                 line` the line a log entry carries; a finding's mint appends the writer's line
+                                 other sessions' too and the recorded runs with no outcome yet, `flow run list [--count|--sum]` the record,
+                                 --sum what the runs cost, `flow run line` the line a log entry carries; a finding's mint appends the writer's line
   flow role [NAME] [--harness H] a read: the model and the effort `[roles]` and `[tiers]` of flow.toml bind for a role's dispatch,
                                  every role where NAME is not given
   flow batch FILE                many transitions of one card in one run, all or none: FILE, or `-`, holds one JSON
@@ -6222,7 +6222,9 @@ WRITER_ROLE = "writer"  # the role of the line a finding's mint appends, one a f
 VERDICT_ROLE = "second-reader"  # the role whose line carries a verdict a finding, and no outcome
 VERDICTS = ("supported", "overstated", "not-supported", "could-not-check")
 RUN_KEYS = ("date", "session", "agent", "role", "harness", "harness_version", "model", "effort", "source", "named", "dispatcher",
-            "tokens", "duration_ms", "for", "produced", "outcome", "verdicts")
+            "tokens", "duration_ms", "ended", "for", "produced", "outcome", "verdicts")
+RUN_LATER = ("ended",)  # the keys a line written before v0.19.2 lacks
+RUN_TOKENS = ("input", "cache_write", "cache_read", "output")  # the counts of a line's `tokens`
 RUN_SOURCES = ("harness", "session", "none")
 RUN_FILE = re.compile(r"^\d{4}-\d{2}\.jsonl$")
 RUN_WORD = re.compile(r"^[a-z]+(?:-[a-z]+)*$")
@@ -6389,10 +6391,8 @@ def parse_spool(path):
     return out
 
 
-def project_spools(cfg, session):
-    """(session, spool, agents) of the project's other sessions on this machine.  `agents` are those of the session of which a
-    `stop` or a `dispatch` line of their own names the project's root, both sides by real path: a session may work in two
-    projects, so no other agent of its spool is listed, matched or named.  A spool with no such agent is not yielded."""
+def root_test(cfg):
+    """Whether a directory a spool's line names is this project's, both sides by real path."""
     here = os.path.realpath(cfg.root)
 
     def is_here(root):
@@ -6400,7 +6400,14 @@ def project_spools(cfg, session):
             return os.path.realpath(root) == here
         except (OSError, ValueError):
             return False
+    return is_here
 
+
+def project_spools(cfg, session):
+    """(session, spool, agents) of the project's other sessions on this machine.  `agents` are those of the session of which a
+    `stop` or a `dispatch` line of their own names the project's root, both sides by real path: a session may work in two
+    projects, so no other agent of its spool is listed, matched or named.  A spool with no such agent is not yielded."""
+    is_here = root_test(cfg)
     own = spool_path(session or "")
     try:
         files = sorted(p for p in own.parent.iterdir() if p.suffix == ".jsonl" and not (session and p.name == own.name))
@@ -6423,12 +6430,36 @@ def pair(x, keys=("model", "effort")):
     return {k: stated_word(x, k) for k in keys}
 
 
+def is_count(v):
+    return isinstance(v, int) and not isinstance(v, bool)
+
+
+def is_time(v):
+    """Whether a value is a UTC time as the hook writes one, `2026-01-31T08:00:00Z`, so that two compare as text."""
+    return isinstance(v, str) and bool(re.fullmatch(r"\d{4}-\d\d-\d\dT(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\dZ", v)) and is_date(v[:10])
+
+
+def is_tokens(v):
+    return isinstance(v, dict) and set(v) == set(RUN_TOKENS) and all(map(is_count, v.values()))
+
+
+def run_cost(stop):
+    """What a `stop` line states of its run's cost and end; null each where it states none, as any other line does."""
+    stop = stop if isinstance(stop, dict) and stop.get("event") == "stop" else {}
+    ended = stated_word(stop, "time")
+    return {"tokens": {k: stop["tokens"][k] for k in RUN_TOKENS} if is_tokens(stop.get("tokens")) else None,
+            "duration_ms": stop["duration_ms"] if is_count(stop.get("duration_ms")) else None,
+            "ended": ended if is_time(ended) else None}
+
+
 def run_entry(today, session, agent, role, spool, stated, for_=(), produced=(), outcome=None, verdicts=(), model=None, effort=None, harness=None):
     """One line of the record, its keys in their order: `stated` is the harness's statement of the run (a `stop` or a `self` line,
     or None), `spool` the session's, read for the subagent's dispatch, and `model`, `effort` and `harness` the command's own words."""
     dispatch = spool["dispatch"].get(agent) if spool and agent else None
     heard = pair(stated)
-    number = lambda k: dispatch[k] if dispatch and isinstance(dispatch.get(k), int) and not isinstance(dispatch.get(k), bool) else None
+    cost = run_cost(stated)
+    if cost["duration_ms"] is None and dispatch and is_count(dispatch.get("duration_ms")):
+        cost["duration_ms"] = dispatch["duration_ms"]
     by = dispatch.get("dispatcher") if dispatch else None
     return {"date": today, "session": session, "agent": agent, "role": role,
             "harness": stated_word(stated, "harness") or harness, "harness_version": stated_word(stated, "harness_version"),
@@ -6436,7 +6467,7 @@ def run_entry(today, session, agent, role, spool, stated, for_=(), produced=(), 
             "source": "harness" if any(heard.values()) else "session" if model or effort else "none",
             "named": pair(dispatch.get("named")) if dispatch else None,
             "dispatcher": pair(by, ("agent", "model", "effort")) if dispatch else None,
-            "tokens": number("tokens"), "duration_ms": number("duration_ms"),
+            **cost,
             "for": list(for_), "produced": list(produced), "outcome": outcome, "verdicts": list(verdicts)}
 
 
@@ -6507,22 +6538,23 @@ def run_shape(x):
     """What is wrong with a line's shape, or None: the keys, and the kind of value each holds."""
     if not isinstance(x, dict):
         return "is no JSON object"
-    if lacks := [k for k in RUN_KEYS if k not in x]:
+    if lacks := [k for k in RUN_KEYS if k not in x and k not in RUN_LATER]:
         return f"lacks the key `{lacks[0]}`"
     if unknown := [k for k in x if k not in RUN_KEYS]:
         return f"holds the unknown key `{unknown[0]}`"
     text = lambda v: isinstance(v, str)
     opt = lambda v: v is None or isinstance(v, str)
-    count = lambda v: v is None or isinstance(v, int) and not isinstance(v, bool)
+    count = lambda v: v is None or is_count(v)
     ids = lambda v: isinstance(v, list) and all(map(text, v))
     verdict = lambda v: isinstance(v, dict) and set(v) == {"id", "verdict", "changed"} and text(v["id"]) and text(v["verdict"]) \
         and isinstance(v["changed"], bool)
     kinds = {"date": text, "session": opt, "agent": opt, "role": text, "harness": opt, "harness_version": opt, "model": opt, "effort": opt,
              "source": text, "named": lambda v: v is None or isinstance(v, dict), "dispatcher": lambda v: v is None or isinstance(v, dict),
-             "tokens": count, "duration_ms": count, "for": ids, "produced": ids, "outcome": opt,
+             "tokens": lambda v: count(v) or is_tokens(v), "duration_ms": count,
+             "ended": lambda v: v is None or is_time(v), "for": ids, "produced": ids, "outcome": opt,
              "verdicts": lambda v: isinstance(v, list) and all(map(verdict, v))}
     for k, ok in kinds.items():
-        if not ok(x[k]):
+        if k in x and not ok(x[k]):
             return f"holds no value of its kind under `{k}`"
     return None
 
@@ -6555,13 +6587,21 @@ def recorded_runs(cfg):
     return [x for _, x in sorted(held.values(), key=lambda v: v[0])], unread
 
 
+def harness_own(spool, agent):
+    """Whether a stopped agent is one the harness ran for itself, a prompt suggestion's or a side question's: no `dispatch` line names
+    it, and its `stop` names no type, or the type the session itself runs as (`claude --agent`) and no transcript kept."""
+    stop = spool["stop"][agent]
+    kind = stated_word(stop, "agent_type")
+    return agent not in spool["dispatch"] and (kind is None or stop.get("transcript") is False and kind in {stated_word(x, "agent_type") for x in spool["own"]})
+
+
 def pending_runs(cfg, session, spool, runs=None):
-    """The subagents the spool holds a `stop` line for and the record holds no line for, oldest first; `runs` is the record
-    where the caller has read it."""
+    """The subagents the spool holds a `stop` line for and the record holds no line for, oldest first, the harness's own left out;
+    `runs` is the record where the caller has read it."""
     if not spool:
         return []
     held = {x["agent"] for x in (recorded_runs(cfg)[0] if runs is None else runs) if x["session"] == session}
-    return [a for a in spool["stop"] if a not in held]
+    return [a for a in spool["stop"] if a not in held and not harness_own(spool, a)]
 
 
 def run_problems(cfg, recs, today, unread_ids=()):
@@ -6752,7 +6792,7 @@ def run_add(cfg, recs, a, today):
                           f"{stated['harness']}")
         entry = run_entry(today, sid, agent, role, heard_in, stated, for_, produced, a.outcome, verdicts, a.model, a.effort, a.harness)
         if earlier:
-            entry.update((k, earlier[k]) for k in ("harness_version", "named", "dispatcher", "tokens", "duration_ms"))
+            entry.update((k, earlier.get(k)) for k in ("harness_version", "named", "dispatcher", "tokens", "duration_ms", "ended"))
             entry["harness"] = a.harness or earlier["harness"]  # a.harness was refused above where the harness stated one
             if a.model is None and a.effort is None:
                 entry.update((k, earlier[k]) for k in ("model", "effort", "source"))
@@ -6820,13 +6860,16 @@ def cmd_run(cfg, recs, a, today):
     if a.run_cmd == "line":
         line = session_line(cfg, session, read_spool(session))
         return [line], {"bound": True, "line": line}
-    if a.since is not None and not is_date(a.since):
-        raise Refused(f"--since {a.since!r} is no day (YYYY-MM-DD)")
+    since = run_since(a.since)
     runs, unread = recorded_runs(cfg)
-    runs = [x for x in runs if (a.role is None or x["role"] == a.role) and (a.since is None or x["date"] >= a.since)
-            and (a.session is None or x["session"] == a.session)]
+    if a.sum:
+        runs = agent_costs(cfg, session, a, runs)
+    runs = [x for x in runs if (a.role is None or x["role"] == a.role) and since(x) and (a.session is None or x["session"] == a.session)]
     keys = {"bound": True, "runs": runs, "unread": unread}
-    if a.count:
+    if a.sum:
+        lines, sums = sum_runs(runs)
+        keys = {"bound": True, **sums, "unread": unread}
+    elif a.count:
         lines, keys["counts"] = count_runs(runs)
     else:
         lines = ["  ".join([x["date"], x["role"], x["agent"][:8] if x["agent"] else "session", ran_words(x["model"], x["effort"])]
@@ -6837,6 +6880,80 @@ def cmd_run(cfg, recs, a, today):
     if unread:
         lines = lines + [f"{unread} line(s) of the record do not read and are left out: `flow check` names them"]
     return lines, keys
+
+
+def run_since(given):
+    """`--since` as a test of a line: a day against the line's `date`, a UTC time against its `ended`, and against its `date` where it
+    has none."""
+    if given is None:
+        return lambda x: True
+    if is_date(given):
+        return lambda x: x["date"] >= given
+    time = re.sub(r"(T\d\d:\d\d)Z$", r"\1:00Z", given)
+    if not is_time(time):
+        raise Refused(f"--since {given!r} is no day (YYYY-MM-DD) and no UTC time (YYYY-MM-DDTHH:MMZ)")
+    return lambda x: x["ended"] >= time if x.get("ended") else x["date"] >= time[:10]
+
+
+def agent_costs(cfg, session, a, runs):
+    """One line a subagent for `run list --sum`: the recorded ones, a writer's line only where the agent has no other, each with the cost
+    its spool states now where there is one, since an agent continued after its line was written has cost more; then the pending
+    ones of the project's sessions on this machine, their role `pending`; an agent whose lines name other projects alone is left out.
+    A line's `date` is the local day its run ended, where the end is stated, whenever it was recorded."""
+    is_here, spool = root_test(cfg), read_spool(session)
+    spools = {session: (spool, {x for x in spool["agents"] if x not in spool["roots"] or any(map(is_here, spool["roots"][x]))} if spool else set())}
+    if not a.session:
+        spools.update((sid, (spool, of_here)) for sid, spool, of_here in project_spools(cfg, session))
+    held = {}
+    for i, x in enumerate(runs):
+        if x["agent"] is None and x["session"] is not None:
+            continue  # the session's own line, whose cost nothing states
+        key = (x["session"], x["agent"]) if x["agent"] is not None else i
+        if key not in held or x["role"] != WRITER_ROLE:
+            held[key] = x
+    out = []
+    for x in held.values():
+        spool = spools.get(x["session"], (None, None))[0] if x["session"] else None
+        stop = spool["stop"].get(x["agent"]) if spool else None
+        now = run_cost(stop)
+        # a run recorded before it stopped may hold no model, which its stop then states
+        out.append({**x, **now, **({} if x["model"] else pair(stop))} if now["tokens"] else dict(x))
+    for sid, (spool, of_here) in spools.items():
+        for agent in pending_runs(cfg, sid, spool, runs):
+            if agent in of_here:
+                stop = spool["stop"][agent]
+                out.append({"date": "", "session": sid, "agent": agent, "role": "pending", **pair(stop), **run_cost(stop)})
+    for x in out:
+        if x.get("ended"):
+            x["date"] = dt.datetime.fromisoformat(x["ended"]).astimezone().date().isoformat()
+    return out
+
+
+def sum_runs(runs):
+    """`run list --sum`: a row for each role and model, and their total, over the runs whose tokens are stated; the others are counted
+    alone.  A line's `tokens` that is one number, from before v0.19.2, was the size of a last request and is no cost."""
+    rows = {}
+    for x in runs:
+        if is_tokens(x["tokens"]):
+            for key in ((x["role"], x["model"] or "-"), None):
+                row = rows.setdefault(key, {"role": key[0] if key else "total", "model": key[1] if key else "", "runs": 0,
+                                            **dict.fromkeys(RUN_TOKENS, 0), "duration_ms": 0})
+                row["runs"] += 1
+                row["duration_ms"] += x["duration_ms"] or 0
+                for k in RUN_TOKENS:
+                    row[k] += x["tokens"][k]
+    total = rows.pop(None, None)
+    sums = [rows[k] for k in sorted(rows)]
+    unstated = sum(not is_tokens(x["tokens"]) for x in runs)
+    lines = []
+    if total:
+        table = [["role", "model", "runs", "input", "cache write", "cache read", "output", "minutes"]]
+        table += [[r["role"], r["model"], str(r["runs"]), *(f"{r[k]:,}" for k in RUN_TOKENS), str(round(r["duration_ms"] / 60000))] for r in (*sums, total)]
+        width = [max(len(r[i]) for r in table) for i in range(8)]
+        lines = ["  ".join(c.ljust(w) if i < 2 else c.rjust(w) for i, (c, w) in enumerate(zip(r, width))) for r in table]
+    if unstated:
+        lines.append(f"{unstated} run(s) state no tokens and are not in the sum")
+    return lines, {"sums": sums, "total": total, "unstated": unstated}
 
 
 def count_runs(runs):
@@ -9390,8 +9507,11 @@ def build_parser():
     q.add_argument("--rest", action="store_true", help="every pending run")
     q.add_argument("--elsewhere", action="store_true", help="a run outside this session, such as a prover the person ran in a session of their own: the spool is not read, and --model and --effort say what is known")
     q = rp.add_parser("list", help="the record, the newest line of each run, oldest first")
-    q.add_argument("--role"); q.add_argument("--since", metavar="DAY"); q.add_argument("--session", metavar="ID")
-    q.add_argument("--count", action="store_true", help="a row for each role, model, effort and outcome or verdict, with its count")
+    q.add_argument("--role"); q.add_argument("--since", metavar="DAY|TIME", help="the lines from a day on, or the runs that ended at or after a UTC time, 2026-01-31T08:00Z")
+    q.add_argument("--session", metavar="ID")
+    g = q.add_mutually_exclusive_group()
+    g.add_argument("--sum", action="store_true", help="what the subagents' runs cost, the pending ones too: tokens and minutes for each role and model, and the total")
+    g.add_argument("--count", action="store_true", help="a row for each role, model, effort and outcome or verdict, with its count")
     q = rp.add_parser("line", help="the one line a log entry carries for the session"); q.add_argument("--session", metavar="ID", help=of_session)
     p = sp.add_parser("role", help="the model and the effort flow.toml binds for a role's dispatch; writes nothing")
     p.add_argument("name", nargs="?", metavar="NAME", help="a role of the kit's or of `[roles]`; every role where not given")

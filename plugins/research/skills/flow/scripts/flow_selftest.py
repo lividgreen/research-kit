@@ -7479,9 +7479,103 @@ def section_34():
         try:
             run_cases(root, state, session, Path(tmp))
             across_cases(Path(tmp))
+            cost_cases(Path(tmp))
         finally:
             for k, v in held.items():
                 os.environ.pop(k, None) if v is None else os.environ.update({k: v})
+
+
+def cost_cases(tmp):
+    """The harness's own agents left out of the pending runs, and `run list --sum` over the record and the spools."""
+    today = "2026-09-25"
+    root, state = tmp / "costs", tmp / "costs-state"
+    root.mkdir()
+    state.mkdir()
+    do_init(root, build_parser().parse_args(["init"]))
+    os.environ["RESEARCH_KIT_STATE"], os.environ["CLAUDE_CODE_SESSION_ID"] = str(state), "s-one"
+    cfg, here = Config(root), os.path.realpath(root)
+    (root / "papers").mkdir()
+    (root / "papers" / "a.md").write_text("# A\n\n**Theorem 1.** Something.\n", encoding="utf-8")
+    runs = cfg.runs / "2026-09.jsonl"
+
+    def say(argv, ok=True):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc, p = dispatch(cfg, minted(argv), today=today, as_json=False, quiet=False)
+        if (rc == 0) != ok:
+            expect(" ".join(argv[:4]) + (" runs" if ok else " refused"), False)
+            print("      ", (out.getvalue() + err.getvalue()).strip()[-400:])
+        return out.getvalue() + err.getvalue(), p
+
+    def stop(agent, cost=None, at="10:00", sid="s-one", model="m-a", kind="general-purpose", **more):
+        tokens = dict(zip(("input", "cache_write", "cache_read", "output"), cost)) if cost else None
+        return {"event": "stop", "time": f"2026-09-25T{at}:00Z", "session": sid, "root": here, "agent": agent, "agent_type": kind, "model": model, "effort": "low",
+                "harness": "claude-code", "harness_version": "2.1.358", "tokens": tokens, "duration_ms": 60000 if cost else None, "transcript": True, **more}
+
+    def spool(sid, *lines):
+        (state / f"{sid}.jsonl").write_text("".join(json.dumps(x) + "\n" for x in lines), encoding="utf-8")
+
+    sent = lambda agent: {"event": "dispatch", "time": "2026-09-25T09:00:00Z", "session": "s-one", "root": here, "agent": agent, "subagent_type": None}
+    spool("s-one", stop("a1"), stop("a2", kind=None), stop("a3", transcript=False), sent("a4"), stop("a4", kind=None, transcript=False),
+          {"event": "self", "session": "s-one", "root": here, "agent": None, "agent_type": "lead"}, stop("a5", kind="lead", transcript=False))
+    expect("planted: a stop nobody dispatched, of no type, or of the session's own type with no transcript kept, is the harness's own and not pending",
+           [x["agent"] for x in say(["run", "pending"])[1]["pending"]] == ["a1", "a3", "a4"])
+    expect("--rest records none of the harness's own", [x["agent"] for x in say(["run", "add", "--rest", "--role", "other"])[1]["runs"]] == ["a1", "a3", "a4"])
+    expect("the harness's own agent is recorded where it is named", [x["agent"] for x in say(["run", "add", "a2", "--role", "other"])[1]["runs"]] == ["a2"])
+    said, p = say(["run", "list", "--sum"])
+    expect("--sum over runs of no stated tokens sums nothing and says how many", said == "4 run(s) state no tokens and are not in the sum\n" and p["total"] is None and p["sums"] == [])
+    runs.unlink()
+
+    spool("s-one", stop("b1", (1, 20, 300, 4000), at="08:00"), stop("b2", (2, 0, 0, 5), at="09:30", model="m-b"),
+          {"event": "self", "time": "2026-09-25T09:31:00Z", "session": "s-one", "root": here, "agent": "b1", "model": "m-a", "effort": "low"})
+    spool("s-two", stop("c1", (10, 0, 0, 10), at="09:45", sid="s-two"))
+    say(["finding", "One", "--evidence", "stated:papers/a.md#Theorem 1"])
+    say(["finding", "Two", "--evidence", "stated:papers/a.md#Theorem 1"])
+    say(["run", "add", "b1", "--role", "prover"])
+    say(["run", "add", "--role", "other"])
+    held = json.loads(runs.read_text(encoding="utf-8").splitlines()[2])
+    expect("run add writes the tokens, the duration and the end the stop line states",
+           (held["tokens"], held["duration_ms"], held["ended"]) == ({"input": 1, "cache_write": 20, "cache_read": 300, "output": 4000}, 60000, "2026-09-25T08:00:00Z"))
+    of = lambda p: [(x["role"], x["model"], x["runs"], x["input"], x["output"]) for x in p["sums"]]
+    said, p = say(["run", "list", "--sum"])
+    expect("--sum counts a subagent once however many findings it minted, the session's own line not at all, and the pending runs of every session of the project",
+           of(p) == [("pending", "m-a", 1, 10, 10), ("pending", "m-b", 1, 2, 5), ("prover", "m-a", 1, 1, 4000)] and p["unstated"] == 0
+           and p["total"] | {"runs": 3, "input": 13, "cache_write": 20, "cache_read": 300, "output": 4015, "duration_ms": 180000} == p["total"])
+    expect("--sum prints a row for each role and model and the total",
+           [x.split() for x in said.splitlines()][1:] == [["pending", "m-a", "1", "10", "0", "0", "10", "1"], ["pending", "m-b", "1", "2", "0", "0", "5", "1"],
+                                                          ["prover", "m-a", "1", "1", "20", "300", "4,000", "1"], ["total", "3", "13", "20", "300", "4,015", "3"]])
+    expect("--sum --since a time takes the runs that ended at it or after it", of(say(["run", "list", "--sum", "--since", "2026-09-25T09:30Z"])[1])
+           == [("pending", "m-a", 1, 10, 10), ("pending", "m-b", 1, 2, 5)] and of(say(["run", "list", "--sum", "--since", "2026-09-25T09:30:01Z"])[1]) == [("pending", "m-a", 1, 10, 10)])
+    expect("--sum takes --role and --session", of(say(["run", "list", "--sum", "--role", "prover"])[1]) == [("prover", "m-a", 1, 1, 4000)]
+           and of(say(["run", "list", "--sum", "--session", "s-two"])[1]) == [("pending", "m-a", 1, 10, 10)])
+    spool("s-one", stop("b1", (1, 20, 300, 4000), at="08:00"), stop("b1", (3, 20, 300, 6000), at="09:50"))
+    expect("an agent continued after its line was written is summed at what its spool states now, and by its new end",
+           of(say(["run", "list", "--sum", "--role", "prover", "--since", "2026-09-25T09:00Z"])[1]) == [("prover", "m-a", 1, 3, 6000)])
+    spool("s-one", stop("b1", (1, 0, 0, 1)), {**stop("far", (9, 9, 9, 9)), "root": here + "-other"}, {k: v for k, v in stop("bare", (5, 0, 0, 5)).items() if k != "root"},
+          {"event": "self", "session": "s-one", "root": here, "agent": "w1", "model": "m-w", "effort": "low"})
+    expect("planted: an agent of another project in this session's spool is not summed, named or not, and one whose line names none is",
+           all(of(say(["run", "list", "--sum", *x])[1])[0] == ("pending", "m-a", n, i, i) for x, n, i in (([], 2, 15), (["--session", "s-one"], 1, 5))))
+    say(["run", "add", "b1", "--role", "prover"])
+    say(["finding", "Three", "--evidence", "stated:papers/a.md#Theorem 1"])
+    say(["run", "add", "w1", "--role", "other"])
+    say(["finding", "Four", "--evidence", "stated:papers/a.md#Theorem 1"])
+    spool("s-one", stop("w1", (7, 0, 0, 7), model="m-w"))
+    expect("a subagent with writer lines on both sides of its own is summed once, under its own role and the model its stop states", of(say(["run", "list", "--sum", "--session", "s-one"])[1])[0] == ("other", "m-w", 1, 7, 7))
+    noon = "2026-09-24T23:30:00Z"
+    local = dt.datetime.fromisoformat(noon).astimezone().date()
+    spool("s-two", {**stop("night", (2, 0, 0, 2), sid="s-two"), "time": noon})
+    by_day = lambda day: [x["runs"] for x in say(["run", "list", "--sum", "--session", "s-two", "--since", day.isoformat()])[1]["sums"]]
+    was = (by_day(local), by_day(local + dt.timedelta(days=1)))
+    say(["run", "add", "night", "--role", "other", "--session", "s-two"])
+    expect("--sum holds a day against the local day a run ended, before it is recorded and after", was == (by_day(local), by_day(local + dt.timedelta(days=1))) == ([1], []))
+    (state / "s-one.jsonl").unlink()
+    expect("with the spool gone the recorded cost is summed", of(say(["run", "list", "--sum", "--role", "prover"])[1]) == [("prover", "m-a", 1, 1, 1)])
+    old = {k: v for k, v in held.items() if k != "ended"} | {"agent": "old", "tokens": 1200}
+    with open(runs, "a", encoding="utf-8") as fh:
+        fh.write(json.dumps(old) + "\n")
+    say(["index"])
+    expect("a line from before the end was kept passes the check, and its one number, a last request's size, is no cost",
+           not [x for x in say(["check"])[1]["problems"] if x["code"] == "V26"] and say(["run", "list", "--sum", "--role", "prover"])[1]["unstated"] == 1)
 
 
 def across_cases(tmp):
@@ -7517,13 +7611,13 @@ def across_cases(tmp):
 
     def line(event, sid, agent, root_=here, model="m-sub", effort="low", at="10:00", **more):
         x = {"event": event, "time": f"2026-09-25T{at}:00Z", "session": sid, "root": root_, "agent": agent, "model": model, "effort": effort,
-             "harness": "claude-code", "harness_version": "2.1.358", **more}
+             "harness": "claude-code", "harness_version": "2.1.358", **({"agent_type": "general-purpose"} if event == "stop" else {}), **more}
         return x if root_ else {k: v for k, v in x.items() if k != "root"}
 
     def sent(sid, agent, root_=here):
         return {"event": "dispatch", "time": "2026-09-25T09:59:00Z", "session": sid, "root": root_, "agent": agent, "subagent_type": "prover",
                 "dispatcher": {"agent": None, "model": "m-root", "effort": "high"}, "description": "Prove it", "named": {"model": "sonnet", "effort": "low"},
-                "resolved_model": "m-resolved", "tokens": 1200, "duration_ms": 3400}
+                "resolved_model": "m-resolved", "duration_ms": 3400}
 
     def spool(sid, *lines):
         (state / f"{sid}.jsonl").write_text("{torn\n" + "".join((x if isinstance(x, str) else json.dumps(x)) + "\n" for x in lines), encoding="utf-8")
@@ -7561,7 +7655,7 @@ def across_cases(tmp):
     expect("run add finds the agent in another session's spool, and its line carries that session and that spool's statement",
            record()[-1] == {"date": today, "session": "s-aaaa", "agent": a1, "role": "prover", "harness": "claude-code", "harness_version": "2.1.358",
                             "model": "m-sub", "effort": "low", "source": "harness", "named": {"model": "sonnet", "effort": "low"},
-                            "dispatcher": {"agent": None, "model": "m-root", "effort": "high"}, "tokens": 1200, "duration_ms": 3400,
+                            "dispatcher": {"agent": None, "model": "m-root", "effort": "high"}, "tokens": None, "duration_ms": 3400, "ended": "2026-09-25T10:00:00Z",
                             "for": [task], "produced": [], "outcome": None, "verdicts": []})
     say(["run", "add", a3, "--role", "prover", "--for", task])
     expect("a prover still out is recorded from its dispatch", (record()[-1]["session"], record()[-1]["model"], record()[-1]["effort"]) == ("s-aaaa", "m-resolved", None))
@@ -7582,7 +7676,7 @@ def across_cases(tmp):
     refused = say(["run", "add", a1, "--role", "prover", "--outcome", "landed", "--model", "m-other"], ok=False)[0]
     expect("--model is refused where the earlier line holds the harness's statement", "it stated m-sub at low" in refused and record()[-1] == was)
     say(["run", "add", a1, "--role", "prover", "--for", task, "--outcome", "landed"], session=None)
-    kept = ("session", "agent", "model", "effort", "source", "harness", "harness_version", "named", "dispatcher", "tokens", "duration_ms")
+    kept = ("session", "agent", "model", "effort", "source", "harness", "harness_version", "named", "dispatcher", "tokens", "duration_ms", "ended")
     expect("with the spool gone, and no session id, the recorded line is found and what it held of the run is carried whole",
            all(record()[-1][k] == first[k] for k in kept) and record()[-1]["outcome"] == "landed")
     expect("the line with an outcome replaces the earlier one, which --all then lists no more",
@@ -7664,7 +7758,7 @@ def run_cases(root, state, session, tmp):
     def sent(agent, model, effort, description="Prove the lemma"):
         return {"event": "dispatch", "time": "2026-09-25T10:01:00Z", "session": session, "agent": agent, "subagent_type": "prover",
                 "dispatcher": {"agent": None, "model": "m-root", "effort": "high"}, "description": description,
-                "named": {"model": model, "effort": effort}, "resolved_model": "m-sub", "tokens": 1200, "duration_ms": 3400, "background": False}
+                "named": {"model": model, "effort": effort}, "resolved_model": "m-sub", "duration_ms": 3400, "background": False}
 
     write = lambda *lines: spool.write_text("".join((x if isinstance(x, str) else json.dumps(x)) + "\n" for x in lines), encoding="utf-8")
 
@@ -7676,7 +7770,7 @@ def run_cases(root, state, session, tmp):
     expect("a mint with no spool writes the writer's line with nulls and `source` none, the session kept",
            record() == [{"date": today, "session": session, "agent": None, "role": "writer", "harness": None, "harness_version": None,
                          "model": None, "effort": None, "source": "none", "named": None, "dispatcher": None, "tokens": None,
-                         "duration_ms": None, "for": [], "produced": [first], "outcome": None, "verdicts": []}]
+                         "duration_ms": None, "ended": None, "for": [], "produced": [first], "outcome": None, "verdicts": []}]
            and tuple(record()[0]) == RUN_KEYS and "run recorded: writer session\n" in said)
     write("{torn", {"event": "unknown"}, stated("self", model="m-old", effort="low", at="09:00"), stated("self", model="m-root", effort="high"))
     said, p = say(["finding", "The second", "--evidence", "stated:papers/a.md#Theorem 1"])
@@ -7771,7 +7865,7 @@ def run_cases(root, state, session, tmp):
     expect("run add by a prefix writes the facts of the stop line and the dispatch line",
            record()[-1] == {"date": today, "session": session, "agent": a1, "role": "prover", "harness": "claude-code", "harness_version": "2.1.358",
                             "model": "m-sub", "effort": "low", "source": "harness", "named": {"model": "sonnet", "effort": "low"},
-                            "dispatcher": {"agent": None, "model": "m-root", "effort": "high"}, "tokens": 1200, "duration_ms": 3400,
+                            "dispatcher": {"agent": None, "model": "m-root", "effort": "high"}, "tokens": None, "duration_ms": 3400, "ended": "2026-09-25T10:00:00Z",
                             "for": [task], "produced": [first], "outcome": "walled", "verdicts": []}
            and f"run recorded: prover abc11111 m-sub at low (named sonnet, low) for {task}: walled\n" == said)
     expect("run pending no longer lists what the record holds", [x["agent"] for x in say(["run", "pending"])[1]["pending"]] == [a2, a3])
@@ -7804,6 +7898,8 @@ def run_cases(root, state, session, tmp):
     expect("run list takes --role and --since", len(say(["run", "list", "--role", "prover"])[1]["runs"]) == 1
            and say(["run", "list", "--since", "2026-09-26"])[0] == "no run is recorded\n"
            and "is no day" in say(["run", "list", "--since", "soon"], ok=False)[0])
+    refused_time = [say(["run", "list", "--since", x], ok=False)[0] for x in ("2026-09-25T25:00Z", "2026-09-25T10:00", "2026-09-31T10:00Z")]
+    expect("planted: --since takes no time out of range, with no Z or of no day", all("no UTC time" in x for x in refused_time))
     line = say(["run", "line"])[0]
     expect("run line gives the session's own models in order, a change a clause, a repeat and a subagent's none",
            line == f"Session sess:one: m-root at high, then m-new at high from 11:30Z (claude-code 2.1.358); 3 subagent runs recorded, 0 pending; "
@@ -7858,7 +7954,10 @@ def run_cases(root, state, session, tmp):
                ({**good, "outcome": "landed"}, "no outcome of the role writer"),
                ({**second_read, "verdicts": [{"id": first, "verdict": "fine", "changed": False}]}, "is no verdict"),
                ({**second_read, "verdicts": []}, "holds no verdict"), ({**good, "source": "guess"}, "`source` 'guess'"),
-               ({**good, "source": "none", "model": "m"}, "states a model or an effort"), ({**good, "for": "x"}, "under `for`")]
+               ({**good, "source": "none", "model": "m"}, "states a model or an effort"), ({**good, "for": "x"}, "under `for`"),
+               ({**good, "tokens": {"input": 1, "output": 2}}, "under `tokens`"),
+               ({**good, "tokens": {"input": 1, "cache_write": 2, "cache_read": 3, "output": "4"}}, "under `tokens`"), ({**good, "ended": "10:00"}, "under `ended`"),
+               ({**good, "ended": "2026-13-99T99:99:99Z"}, "under `ended`")]
     with open(runs, "ab") as fh:
         fh.write("".join((x if isinstance(x, str) else json.dumps(x)) + "\n" for x, _ in planted).encode())
     n = was.count(b"\n")
