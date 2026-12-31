@@ -2,7 +2,7 @@
 
 Each release is a tag; the version is read from the tag and the version fields `docs/development.md` names, and each release's section is headed by its tag and date; a change not yet released goes under an `## Unreleased` heading above them, which becomes the tag and the date at the release.
 
-## Unreleased
+## v0.19.2 — 2026-12-31
 
 **Upgrading**: move the plugins and the hooks' `rev` together, as [Install](docs/install.md#following-the-releases) says, and restart, which loads the changed hook.
 A line of the record of runs written from now on has a key more, `ended`, and its `tokens` is a table of four counts; the older lines stand as they are and pass, and `flow check` of an older version fails the new ones (V26), so a hook left at the old `rev` refuses the commit.
