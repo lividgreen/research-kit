@@ -4,6 +4,18 @@ Each release is a tag; the version is read from the tag and the version fields `
 
 ## Unreleased
 
+**Upgrading**: move the plugins and the hooks' `rev` together, as [Install](docs/install.md#following-the-releases) says, and restart, which loads the changed hook.
+A line of the record of runs written from now on has a key more, `ended`, and its `tokens` is a table of four counts; the older lines stand as they are and pass, and `flow check` of an older version fails the new ones (V26), so a hook left at the old `rev` refuses the commit.
+What a run cost before the restart was not kept and is not filled in.
+
+The `research` plugin:
+
+- The record of runs holds what a subagent's run cost: at its stop the hook sums the usage of every request in its transcript into `tokens`, as `input`, `cache_write`, `cache_read` and `output`, and writes its time without the waits before it was continued; both were null for a subagent in the background, and `tokens` of one in the foreground was the size of its last request.
+- `flow run list --sum` prints that cost for each role and model with the total, the pending runs of the project's sessions on this machine included, so a session can pace itself.
+- `flow run list --since` takes a UTC time, `2026-01-31T08:00Z`, beside a day, held against a run's new key `ended`.
+- `flow run pending`, `flow run add --rest` and the freeze's check leave out the agents Claude Code runs for itself, for a prompt suggestion or a side question, which had to be recorded as runs nobody dispatched; an agent whose dispatch the hook saw is always listed.
+- The `whatsnext` skill asks nothing and draws nothing into the person's hand where the person has said that the session runs without them, and its report names the cards it would have proposed.
+
 The repository:
 
 - The repository may keep pages of its own for the website in a folder `site/`, served as they are at the same path: `docs/development.md` has the rules, and `tests/run.py` holds each file of the folder to them where there is one.

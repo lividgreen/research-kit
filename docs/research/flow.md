@@ -297,7 +297,9 @@ The record is one file a month, `YYYY-MM.jsonl`, the month of each line's date, 
 | `source` | `harness` where the hook's statement gave them, `session` where `--model` or `--effort` did, `none` |
 | `named` | the model and effort the dispatch named; `null` for the session itself and where no dispatch was seen |
 | `dispatcher` | who dispatched the run and what it ran at then; `null` as `named` is |
-| `tokens`, `duration_ms` | the run's, where the harness gave them |
+| `tokens` | what the run's requests add up to, `{"input": …, "cache_write": …, "cache_read": …, "output": …}`, or `null`; one number in a line from before v0.19.2, the size of a last request |
+| `duration_ms` | the run's time in milliseconds, without the waits before the messages that continued it, or `null` |
+| `ended` | when the run last stopped, in UTC, or `null`; absent from a line from before v0.19.2 |
 | `for`, `produced` | the ids of the records the run worked on or read, and of those it produced |
 | `outcome` | one word of the role's: `landed`, `walled`, `refuted`, `withdrawn` for a prover, `matched`, `mismatch` for a cold reader, any lowercase word for `other`, none for a writer, or what [`[roles]`](#roles-and-tiers) lists |
 | `verdicts` | a second reader's, a finding each: `supported`, `overstated`, `not-supported` or `could-not-check`, and whether the finding was changed |
@@ -308,6 +310,7 @@ A `writer` line is of one finding, so it replaces none and none replaces it.
 What a run ran at is the harness's statement and never what a dispatch asked for.
 Under Claude Code the plugin's hook appends it to a *spool* of the session's on this machine, `SESSION.jsonl` in the directory `RESEARCH_KIT_STATE` names, else `$XDG_STATE_HOME/research-kit/runs`, else `~/.local/state/research-kit/runs`; the spool is no part of the repository.
 Each of its lines names the real path of the project's directory, `root`.
+At a subagent's stop the hook reads the subagent's transcript, sums the usage of its requests, each once and a fork's without the one that dispatched it, and writes the four counts, the time and whether there was a transcript, and nothing else of it.
 An agent of another session is listed, matched or named only where a `dispatch` or a `stop` line of its own names this project's, since one session may work in two projects.
 Another agent has no such hook, and its session records a run with `--model` and `--effort`, or with neither.
 
@@ -315,18 +318,25 @@ A finding's mint, `flow finding` or a `finding` row of `flow batch`, appends the
 The writer is taken from the newest statement of a running context in the spool, which is the command's own unless two contexts of one session start a flow command in the same instant: a heuristic at that one point.
 
 - `flow run pending` lists the session's subagents that stopped and have no line, oldest first, each with its id, type, what it ran at, what its dispatch named and the dispatch's description.
+  The harness ends agents of its own the same way, for a prompt suggestion or a side question; one that no dispatch names, and that has no type, or the type the session itself was started as and no transcript, is left out here, by `--rest` and by `flow state --check`.
   `--all` lists after them those of the project's other sessions on this machine, each with its session, and then the recorded runs, of any session, that have no outcome yet and whose role lists outcomes, each said as recorded, with its role and what it was for; it takes no `--session`.
   A recorded run is listed until a line of it carries an outcome, one that ended without any included: `flow run add AGENT --role ROLE --outcome WORD` ends it, with its `--for` and `--produced` again, since the new line replaces the earlier one.
   A spool that names no directory, written before the hook named it, is read with `--session ID`.
   Under `--json` each row has its `session`, and under `--all` a `recorded` key, true for a recorded run, which also has `role` and `for`.
 - `flow run add [AGENT…] --role ROLE [--for ID…] [--produced ID…] [--outcome WORD] [--verdict ID:WORD[:changed]…]` writes a line a run; AGENT is an agent's id or a prefix of exactly one, `--rest` takes every pending run, and with neither the line is the session's own.
   An AGENT this session's spool does not hold is looked for among the spools of the project's other sessions and the lines of the record; the line written carries the session the agent ran in, so it replaces that agent's earlier line.
-  Its model and effort come from that session's spool, and where the spool is gone the earlier line's model, effort, source, harness, version, dispatch, tokens and duration are carried whole.
+  Its model and effort come from that session's spool, and where the spool is gone the earlier line's model, effort, source, harness, version, dispatch, tokens, duration and end are carried whole.
   An id or a prefix that fits several agents is refused, each named with its session, and `--session ID` names one; `--rest` takes this session's pending runs alone, as `flow state --check` counts them alone.
   `--elsewhere` records a run outside this session, such as a prover the person ran in a session of their own: its line names no session, and the spool is not read for it.
   `--model`, `--effort` and `--harness` are taken only where the harness stated nothing for the run.
   Every refusal comes before the one write, so several agents are recorded all or none.
-- `flow run list [--role R] [--since DAY] [--session ID]` prints the record, the newest line of each run; `--count` prints a row for each role, model, effort and outcome or verdict with its count, a second reader's line counted once a verdict and `changed` in a column of its own; `--json` prints the lines whole, as `runs`.
+- `flow run list [--role R] [--since DAY|TIME] [--session ID]` prints the record, the newest line of each run; `--count` prints a row for each role, model, effort and outcome or verdict with its count, a second reader's line counted once a verdict and `changed` in a column of its own; `--json` prints the lines whole, as `runs`.
+  `--since` takes a day, held against a line's `date`, or a UTC time such as `2026-01-31T08:00Z`, held against its `ended`, or its `date` where it has none; under `--sum` a day is held against the local day the run ended.
+- `flow run list --sum` prints what the subagents' runs cost: a row for each role and model with the runs, the four counts of tokens and the minutes, and the total; `--json` gives them as `sums` and `total`, the time as `duration_ms`.
+  The pending runs of the project's sessions on this machine are in it under the role `pending`, and a recorded run counts what its spool states now, where the spool is there, since an agent continued after its line was written has cost more.
+  A subagent that only minted findings has no line that holds its cost, so it is in the sum while its spool stands, thirty days.
+  The session's own requests are not in it, nor an agent that has not stopped; a run that states no tokens is counted in a line below, as `unstated` under `--json`.
+  How the harness weighs the four counts against a usage limit is not stated, and the command adds no weight of its own.
 - `flow run line` prints the one line a log entry carries: the session's models and efforts in order, the harness, the subagent runs recorded and pending, and the plugin's version.
 
 `--session ID` names a session other than the one the command runs in, `CLAUDE_CODE_SESSION_ID`, for `pending`, `add` and `line`.
