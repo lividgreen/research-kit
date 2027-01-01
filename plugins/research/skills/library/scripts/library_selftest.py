@@ -708,7 +708,8 @@ def interrupted_selftest(expect):
 
 
 def citing_forms_selftest(expect):
-    """citecheck: a possessive surname, an en dash between surnames, a particle written with a capital."""
+    """citecheck: a possessive surname, an en dash between surnames, a particle written with a capital, an entry's numeral, `and others`
+    and a possessive with words before the year."""
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         (root / "library.toml").write_text(SELFTEST_TOML)
@@ -716,14 +717,21 @@ def citing_forms_selftest(expect):
                    "Jones, D., & Brown, E. (2004). Four. *J.* 4.\n\nKermack, F., Brown, E., & Lee, G. (1927). Five. *J.* 5.\n\n"
                    "Bagnoli, F., El Yacoubi, S., & Rechtman, R. (2016). Six. *J.* 6.\n\nEl Yacoubi, S. (2008). Seven. *J.* 7.\n\n"
                    "Van den Broeck, J. (2010). Eight. *J.* 8.\n\nGarcia-Lopez, H. (2003). Nine. *J.* 9.\n\n"
-                   "Vries, I. de (1995). Ten. *J.* 10.\n\nOwen–Park, C. (1990). Eleven. *J.* 11.\n")
+                   "Vries, I. de (1995). Ten. *J.* 10.\n\nOwen–Park, C. (1990). Eleven. *J.* 11.\n\n"
+                   "Culik II, K., & Yu, S. (1988). Twelve. *J.* 12.\n\nReed Jr., A. (1961). Thirteen. *J.* 13.\n\n"
+                   "Hale Sr (1962). Fourteen. *J.* 14.\n\nAmes III, B. (1963). Fifteen. *J.* 15.\n\n"
+                   "Boyd IV (1964). Sixteen. *J.* 16.\n\nIto, K., & Park II, L. (1970). Seventeen. *J.* 17.\n")
+
+        def checked(body, refs=entries):
+            """What citecheck answers for a document of `body` over the references `refs`."""
+            doc = root / "doc.md"
+            doc.write_text(f"# A\n\n{body}\n\n## References\n\n{refs}", encoding="utf-8")
+            return dispatch(Config(root), ["citecheck", str(doc)], today="2026-10-13", as_json=True, quiet=True)[1]
 
         def unanswered(body):
             """The citations of `body` no entry answers, as (name, year)."""
-            doc = root / "doc.md"
-            doc.write_text(f"# A\n\n{body}\n\n## References\n\n{entries}", encoding="utf-8")
-            _, out = dispatch(Config(root), ["citecheck", str(doc)], today="2026-10-13", as_json=True, quiet=True)
-            return [re.search(r"is by (.*) and dated (.*)$", p["msg"]).groups() for p in out["problems"] if ": no entry under" in p["msg"]]
+            return [re.search(r"is by (.*) and dated (.*)$", p["msg"]).groups() for p in checked(body)["problems"]
+                    if ": no entry under" in p["msg"]]
 
         for what, text, name, year in (
                 ("a possessive, either apostrophe, leaves the surname", "Smith's (1990) and Smith’s (1990) bound; O'Connor's (1991) and James' (1992).", "Smith", "1990"),
@@ -739,7 +747,11 @@ def citing_forms_selftest(expect):
                  "El Yacoubi", "2008"),
                 ("a particle in the other case than the entry's", "See el Yacoubi (2008), van den Broeck (2010) and De Vries (1995).",
                  "el Yacoubi", "2008"),
-                ("a hyphen stays inside one name", "Garcia-Lopez's (2003) result (Garcia-Lopez, 2003).", "Garcia-Lopez", "2003")):
+                ("a hyphen stays inside one name", "Garcia-Lopez's (2003) result (Garcia-Lopez, 2003).", "Garcia-Lopez", "2003"),
+                ("an entry's numeral after the surname is left off by the text", "Culik and Yu (1988) proved it.", "Culik", "1988"),
+                ("an entry's numeral is left off inside parentheses", "Known (Culik and Yu, 1988).", "Culik", "1988"),
+                ("`and others` is read as `et al.`", "Jones and others (2004) and Jones and others' (2004) bound.", "Jones", "2004"),
+                ("`and others` inside parentheses", "Known (Jones and others, 2004; see Jones and others 2004).", "Jones", "2004")):
             expect(f"citecheck: {what}", unanswered(text) == [])
             wrong = str(int(year) + 31)
             expect(f"citecheck: {what}; a wrong year still fails", (name, wrong) in unanswered(text.replace(year, wrong)))
@@ -748,8 +760,57 @@ def citing_forms_selftest(expect):
                and unanswered("Owen–Park (2021).") == [("Owen", "2021")])
         expect("citecheck: a hyphenated name is not answered by its first part's entry", unanswered("Jones-Brown (2004).") == [("Jones-Brown", "2004")])
         expect("citecheck: a second author of an en-dash pair answers nothing", unanswered("Brown–Jones (2004).") == [("Brown", "2004")])
-        expect("citecheck: a possessive with a word between it and the year is not read, and a word before the names in one parenthesis "
-               "is read as the first name", unanswered("Nobody's lemma (1999) and (Coq, Nobody & Never 2021).") == [("Coq", "2021")])
+        expect("citecheck: each numeral an entry may write, Jr., Sr, III and IV, is left off by the text, and one written with no period "
+               "is answered as before", unanswered("Reed (1961), Hale (1962), Ames (1963), Boyd (1964) and Reed Jr (1961).") == [])
+        expect("citecheck: a second author's numeral answers nothing", unanswered("Park (1970).") == [("Park", "1970")])
+        expect("citecheck: a wrong year after an entry's numeral or `and others` fails on its line",
+               [p["path"] for p in checked("Fine.\nCulik and Yu (1989).\nJones and others (2005).")["problems"]
+                if ": no entry under" in p["msg"]] == ["doc.md:4", "doc.md:5"])
+        expect("citecheck: a possessive with words before the year that no entry answers fails nothing, and a word before the names in "
+               "one parenthesis is read as the first name",
+               unanswered("Nobody's lemma (1999) and (Coq, Nobody & Never 2021).") == [("Coq", "2021")])
+        expect("citecheck: a possessive with words before another work's year passes, in the text and inside parentheses",
+               unanswered("Smith's lemma (1990) and Turing's death (1954); (after Smith's lemma (1999) and Turing's death (1954)).") == [])
+
+        expect("citecheck: a list of names before `et al.` or `and others` is answered by its first, in the text and inside parentheses",
+               unanswered("Kermack, Brown et al. (1927) and Kermack, Brown and others' (1927) bound (Kermack, Brown et al., 1927) and "
+                          "Kermack, Brown, Lee et al. (1927).") == [])
+        expect("citecheck: an opening word and its comma are no first name of a list, and stay out of the line's message",
+               [p["msg"] for p in checked("However, Jones et al. (2005) differ.")["problems"] if ": no entry under" in p["msg"]]
+               == ["Jones et al. (2005): no entry under `## References` is by Jones and dated 2005"])
+        expect("citecheck: a comma between two names with no `et al.` or `and others` starts no list",
+               unanswered("Kermack, Nobody (1927).") == [("Nobody", "1927")])
+        expect("citecheck: where the name before `et al.` is answered, the list's first name cites nothing",
+               any("Four" in p["msg"] for p in checked("Kermack, Bagnoli et al. (2016).", "Bagnoli, F. (2016). Six. *J.* 6.\n\n"
+                                                       "Kermack, F. (2016). Four. *J.* 4.\n")["problems"]))
+
+        body = "Known (OECD, 1999)."
+        expect("citecheck: a name in capitals that an entry writes with a numeral is read as a citation",
+               checked(body, "OECD II (1999). Five. *J.* 5.\n")["coverage"]["citations"] == 1
+               and checked(body, "OECD II (1999). Five. *J.* 5.\n")["problems"] == [])
+
+        one = "Kneser, M. (1953). Abschätzung. *Math. Z.* 58.\n"
+
+        def reads(body):
+            """The citations read in `body` over Kneser's one entry, and whether the entry stays uncited; no other problem may show."""
+            out = checked(body, one)
+            assert all("is cited nowhere" in p["msg"] for p in out["problems"]), out["problems"]
+            return out["coverage"]["citations"], bool(out["problems"])
+
+        for what, text in (("in the text", "Kneser's theorem (1953) gives it."),
+                           ("inside parentheses", "It follows (by Kneser’s theorem (1953, p. 4))."),
+                           ("of three words, one hyphenated", "Kneser's lower-bound sumset theorem (1953)."),
+                           ("with a hyphenated word that opens like a preposition", "Kneser's by-product bound (1953)."),
+                           ("with an accented letter", "Kneser's théorème (1953)."),
+                           ("after `and others`", "Kneser and others' theorem (1953)."),
+                           ("with a second year no entry has", "Kneser's theorems (1953, 1999).")):
+            expect(f"citecheck: a possessive with words before the year {what} cites the entry that answers it", reads(text) == (1, False))
+        expect("citecheck: a possessive with words before a wrong year cites nothing, so the entry shows as uncited",
+               reads("Kneser's theorem (1954).") == (0, True) and reads("(Kneser's theorem (1954))") == (0, True))
+        expect("citecheck: four words, a capitalized word, a conjunction or a preposition before the year end the possessive",
+               all(reads(f"Kneser's {words} (1953).") == (0, True) for words in
+                   ["very long sumset theorem", "Addition theorem"] +
+                   [f"bound {w}" for w in "and or nor but in since until before after during from by".split()]))
         expect("citecheck: an en dash between years or pages is no author, a word joined to a name by one hides no citation, and a "
                "capitalized word that is no author stays so",
                unanswered("Over 1990–1995 (March 2021), pp. 3–4 (In 2019); the pre–Nobody (1999) bound.") == [("Nobody", "1999")])

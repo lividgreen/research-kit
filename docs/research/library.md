@@ -196,8 +196,10 @@ The hooks' entry is `library check --staged`, because the runner sets aside the 
 - an entry the text never cites;
 - a line under the heading written like an entry and not read as one, which no citation can reach.
 
+A `II`, `III`, `IV`, `Jr` or `Sr` after an entry's first surname (`Culik II, K.`) may be left off (`Culik (1988)`), and `and others` is read as `et al.`.
+A list of names before either (`Kapoor, Bloom et al. (2017)`) is answered by its first where no entry answers its last.
 A possessive right after the surname is no part of it (`Smith's (1990)` cites Smith), an en dash between surnames joins two authors, the first of them the one an entry answers (`Jones–Brown (2004)`), as is an entry that lists the whole of it as one surname, where a hyphen stays inside one name, and a particle is read with a capital as well (`El Yacoubi`, `Van den Broeck`).
-A possessive with a word between it and the year (`Smith's lemma (1990)`) is not read.
+A possessive with one to three lower-case words before the year (`Kneser's theorem (1953)`) is read only where an entry answers both the name and the year, and never fails a line of its own, since the year may be another's (`Smith's lemma (1990)`).
 
 Under `--json` each is a problem of code `CITE`; the last line counts the documents, the citations and the entries read.
 It ties no entry to a card, which is `library check`'s L12, and it does not read a LaTeX document, whose citations `library check` holds to the `.bib`.
