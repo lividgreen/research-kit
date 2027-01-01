@@ -27,6 +27,9 @@ A research thread, from a remark at a talk to a result, looks like this:
 - **"Do the two papers still agree?"**, `/research:audit`, `/research:scrutinize the main lemma` or `/research:attribution`
   The agent runs the checks first, then reads what no script sees: each import against the statement it comes from, one argument for its gaps, each claim about a named external result against its primary source.
   It reports before it edits, then corrects each sentence it found false of the work and asks you what is yours to decide.
+- **"Are the records still research?"** or `/research:checkup`
+  The agent reads the records against what they are for: each finding a fact that reads without the project, no decision or list of things built among them.
+  It reports with counts and a plan before it writes anything, and applies the parts you take.
 - **"Let's freeze here."** or `/research:freeze`
   The agent saves what the conversation found and no record holds, sweeps what the session made stale, runs the checks and commits, and leaves one directive for the next session in the inbox.
 - **Next week: "Where were we?"**

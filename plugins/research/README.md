@@ -3,7 +3,7 @@
 A plugin for Claude Code and other coding agents that keeps a research project's ideas, questions, tasks, findings and cited works as checked Markdown files in the project's own repository.
 
 The record side of research-kit: what a research project keeps in its own repository so that a coding agent works from it instead of from memory.
-Ideas, questions, tasks and findings are Markdown records the `flow` command moves through their states; the works the project cites are cards in a library that records how far each was read; a dashboard shows both; three reviews hold the documents to one another, an argument to its premises and a claim to its source; three working rules say how the agent reviews, designs and debugs.
+Ideas, questions, tasks and findings are Markdown records the `flow` command moves through their states; the works the project cites are cards in a library that records how far each was read; a dashboard shows both; a checkup says whether the records still hold research; three reviews hold the documents to one another, an argument to its premises and a claim to its source; three working rules say how the agent reviews, designs and debugs.
 It needs nothing else, and the [`formal` plugin](../formal/README.md) builds on it for a project with a Lean 4 library.
 
 In Claude Code it installs from the marketplace at `latest`, the branch that follows the releases; [Install](../../docs/install.md) covers every other agent:
@@ -13,7 +13,7 @@ In Claude Code it installs from the marketplace at `latest`, the branch that fol
 /plugin install research@research-kit
 ```
 
-Twelve skills: four over a script each, two over the flow for a session's start and its freeze, three reviews, three working rules with no script behind them; the sections below take them one by one, and each tool has a page of its own in the documentation with its commands, the files it keeps, its bindings, its check and its words.
+Thirteen skills: four over a script each, two over the flow for a session's start and its freeze, one over it for a checkup of the records, three reviews, three working rules with no script behind them; the sections below take them one by one, and each tool has a page of its own in the documentation with its commands, the files it keeps, its bindings, its check and its words.
 
 ## Records that hold
 
@@ -34,6 +34,15 @@ A session starts with `flow state` and then does what your message asks; a fresh
 A session ends with `/research:freeze`: what the conversation found and no record holds is saved, `flow state --check` and the gates run, and the work is committed, so a cold session on another machine continues without asking.
 
 The [`whatsnext`](skills/whatsnext/SKILL.md) and [`freeze`](skills/freeze/SKILL.md) skills; [What is next](../../docs/research/whatsnext.md) and [The freeze](../../docs/research/freeze.md) are their pages.
+
+## A checkup of the records
+
+`/research:checkup` reads the records against what they are for: a standing finding is a fact that reads without the project and contradicts no other, and a decision is no record.
+It looks for findings that demand something or only say what the project did, copies, questions a decision answered, cards that wait for something no block names, and the project's own rules that made them so.
+It reports with counts and a plan before it writes anything, and applies on your word the parts you take, removed cards being kept.
+You call it, and a move to a new release proposes it; nothing else does.
+
+The [`checkup`](skills/checkup/SKILL.md) skill; [The checkup](../../docs/research/checkup.md) is its page.
 
 ## Three reviews
 
