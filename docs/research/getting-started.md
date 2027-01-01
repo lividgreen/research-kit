@@ -2,7 +2,7 @@
 
 A first project, step by step, as the commands the agent runs and the files they write; you never need to type them, but they show what the agent does and what a record holds.
 From "The records" on, the shell blocks run in order in one empty directory, and the kit's tests run them exactly so.
-In a project with an agent, `/research:research-init` does the setup of the first block and more; [The research setup](research-init.md) says what it probes, asks and writes.
+In a project with an agent, `/research:init` does the setup of the first block and more; [The research setup](init.md) says what it probes, asks and writes.
 
 ## A fresh project in Claude Code
 
@@ -26,7 +26,7 @@ Both record the install for this project, so a collaborator who clones it has th
 Say the setup, the first thing in the session:
 
 ```text
-/research:research-init
+/research:init
 ```
 
 The agent probes the project and the machine and says in one message what exists, what it will write and what is missing, with the line for each.
@@ -252,4 +252,4 @@ The skills name no project path themselves; the bindings files do.
 ## An existing project
 
 A project that already keeps its research in notes, a roadmap, a to-do list or a bibliography is set up the same way, then asked to bring that material in: "Move our notes and the reading list into research-kit."
-The agent maps the material onto the records and the cards by the research-init skill's [`references/migration.md`](../../plugins/research/skills/research-init/references/migration.md), which [The research setup](research-init.md) summarizes; a record the commands cannot express is written by hand with `origin: legacy`, and an older reading list loads as seeded cards.
+The agent maps the material onto the records and the cards by the `init` skill's [`references/existing-material.md`](../../plugins/research/skills/init/references/existing-material.md), which [The research setup](init.md) summarizes; a record the commands cannot express is written by hand with `origin: legacy`, and an older reading list loads as seeded cards.

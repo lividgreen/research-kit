@@ -21,8 +21,8 @@ A document the project's part names as one a review reports and asks you about f
 
 ## What the project tells it
 
-[The research setup](research-init.md) forms with you the conventions an argument is held to and writes them into the instructions file under a `### Reviews` heading, inside its `## Records and method` section, since no script reads them: how a regime condition is written, which objects form an abstract class and which are its instances, the status labels the project uses, and which documents a review may correct in the session and which it reports and asks you about first.
-Where it is missing, or does not say what the review needs, the review says so and advises the [setup](research-init.md), which forms it in a project set up before as well; where only this review's part is missing and a full setup is not needed, it asks you for that part in place and, on your word, writes it where the setup would.
+[The research setup](init.md) forms with you the conventions an argument is held to and writes them into the instructions file under a `### Reviews` heading, inside its `## Records and method` section, since no script reads them: how a regime condition is written, which objects form an abstract class and which are its instances, the status labels the project uses, and which documents a review may correct in the session and which it reports and asks you about first.
+Where it is missing, or does not say what the review needs, the review says so and advises the [setup](init.md), which forms it in a project set up before as well; where only this review's part is missing and a full setup is not needed, it asks you for that part in place and, on your word, writes it where the setup would.
 
 ## Words
 

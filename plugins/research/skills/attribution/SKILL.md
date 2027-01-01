@@ -17,8 +17,8 @@ Crediting the work with settling a named external result requires reading that r
 ## The project's part
 
 The claim shapes `library claims` matches are `[claims] shapes` in `library.toml`, where a project with a prover adds its own words.
-The setup (`/research:research-init`) forms with the person the documents a reader sees beyond those `library.toml` binds (a blog, a front page), and which documents a review may correct in the session and which it reports and asks the person about first, and writes them under a `### Reviews` heading of the instructions file, inside its `## Records and method` section; the check reads them there.
-Where the instructions file has no such part, or it does not say what this review needs, the review says so and advises `/research:research-init`, which forms it with the person in a project set up before as well; where only this review's part is missing and a full setup is not needed, it asks the person for that part in place and, on their word, writes it where the setup would.
+The setup (`/research:init`) forms with the person the documents a reader sees beyond those `library.toml` binds (a blog, a front page), and which documents a review may correct in the session and which it reports and asks the person about first, and writes them under a `### Reviews` heading of the instructions file, inside its `## Records and method` section; the check reads them there.
+Where the instructions file has no such part, or it does not say what this review needs, the review says so and advises `/research:init`, which forms it with the person in a project set up before as well; where only this review's part is missing and a full setup is not needed, it asks the person for that part in place and, on their word, writes it where the setup would.
 The documents of a run are what the person gives with the command, and otherwise the bound ones with those the instructions add; the report says which it took.
 
 ## The steps

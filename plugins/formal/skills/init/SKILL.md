@@ -1,6 +1,6 @@
 ---
-name: formal-init
-description: Sets a project up for the formal plugin — `formal.toml` over its Lean workspace, the manifest generator in the workspace, the prover session's standing instructions, the `formal-check` hook and the document gates' hooks — and checks an existing setup. Use as `/formal:formal-init`, or when asked to set up the prover side, the formal plugin or the handoff and landing of Lean work in a project. Probes the workspace, the project and the machine with `formal probe`, proposes what is missing and installs it only on the person's word, re-checks on every run what exists against the workspace as it stands, adds what is missing on the person's word and rewrites nothing without it, and reports. When the person says 'formal-init' or 'set up the prover side', they mean this skill — call it every time, even if it ran earlier in the session, and take every step.
+name: init
+description: Sets a project up for the formal plugin — `formal.toml` over its Lean workspace, the manifest generator in the workspace, the prover session's standing instructions, the `formal-check` hook and the document gates' hooks — and checks an existing setup. Use as `/formal:init`, or when asked to set up the prover side, the formal plugin or the handoff and landing of Lean work in a project. Probes the workspace, the project and the machine with `formal probe`, proposes what is missing and installs it only on the person's word, re-checks on every run what exists against the workspace as it stands, adds what is missing on the person's word and rewrites nothing without it, takes no step of a move to another release and proposes `/formal:migrate` where the probe names the pins off or a generator stale, and reports. When the person says 'set up the prover side' or 'check the prover setup', they mean this skill — call it every time, even if it ran earlier in the session, and take every step.
 license: Apache-2.0
 compatibility: Python 3.11 or later for `scripts/formal.py` of the `land` skill; git; the prover, its build and `lake` are the project's, proposed when absent.
 metadata:
@@ -11,6 +11,7 @@ metadata:
 # Lean 4 workspace setup: the prover side for a coding agent
 
 This skill sets a project's Lean 4 workspace up for proof sessions run by a coding agent, and checks a setup that exists.
+What a move to another release asks of the prover side, the pins and a generator the release changed, is the `migrate` skill's (`/formal:migrate`), which reads the same probe.
 
 The prover side is what the `handoff` and `land` skills need: a workspace the probe can name, `formal.toml` binding it, a declaration manifest the landing reads and the flow asks about, the standing instructions the prover session reads first, and the check as a hook.
 `formal probe` (the `land` skill's `scripts/formal.py`) is the evidence; it writes nothing and installs nothing.
@@ -34,8 +35,7 @@ Recommended: the prover's language server registered in the project's `.mcp.json
 
 1. Probe.
    Run `formal probe` from the project root (`--root DIR` for another; `--json` for the same as data) and read the whole report: the tools, each workspace with its package, roots, toolchain and generator (present, absent, or stale where the workspace's `DeclManifest.lean` differs from the `land` skill's copy, a release having changed it), the project's bindings and its pins, the proposals, the coverage line.
-   The project's item `pins at one tag` holds the hooks' `rev`, the marketplace's `ref` in `.claude/settings.json` (to be `latest`, which each release moves to its tag; a tag or no ref is off), the version of each research-kit plugin Claude Code installed for the project (its install record `~/.claude/plugins/installed_plugins.json`; where that is absent the item says so; a linked git worktree reads the install of the main work tree as its own) and this plugin's version to the kit's latest release, which the probe asks GitHub for, and where one is off, the proposal `pins` lists the releases from the oldest pin up to the latest whose **Upgrading** paragraphs to read and the steps that move every pin to it, as the research plugin's setup probe does; where the hooks are `repo: local` entries running the kit's scripts, one of the steps replaces them, named by their ids, with the kit's hooks pinned by `rev`, an upgrade step and never a failure.
-   The probe asks with one retry after a timeout; where the latest release cannot be read, offline, refused or with `RESEARCH_KIT_OFFLINE=1` set, the item says so and why, and compares the pins among themselves, against the newest of them; a pin file with uncommitted changes is named, since a clone reads its committed pin.
+   Where the report carries a line naming `/formal:migrate`, what that line names is a move to another release's: it is named in the plan and the report and left as it stands.
    The item `flow.toml` appears where the research setup is absent, as information and never a refusal; the marker `[kit] release` is the research setup's, read by its own probe, and the two plugins are kept at one version by the `pins` step.
 A lakefile under a workspace's directory, or one it requires by path, is a package of that workspace, listed under it, never a workspace of its own: the generator goes into the workspace once and runs there for every package, since Lake started inside a nested package resolves that package alone.
 A package that requires the workspace it lies in, as a documentation build does, is a package of that workspace all the same, and one with no library takes no manifest; the probe names each library it leaves out and why: it has no root module, which the generator imports, or the lakefile does not build it by default.
@@ -55,8 +55,7 @@ A library of a package that lies under the workspace and that the workspace does
 5. Place the generator.
    Copy `scripts/DeclManifest.lean` of the `land` skill into the workspace where it is absent, never into a package inside it, and leave the manifests to the prover's first run after a genuine build, as the report says.
    The probe's proposal prints the build before the generate commands, `lake build` with each library's name, since a bare one builds the default targets alone.
-   Where the probe reports the workspace's generator stale, replace it with the `land` skill's copy on the person's word, as the proposal `generator of DIR` shows, and regenerate each manifest with the project's `[manifest] generate` commands, run in the workspace after a build: a manifest written by the older generator lacks what the new one writes.
-   A difference that is the project's own edit, kept on purpose, is left in place when the person says so.
+   A generator the probe reports stale is left in place: replacing it and regenerating the manifests is `/formal:migrate`'s.
 6. Write the instructions.
    Where the file `formal.toml` names is absent, write it from `references/workspace-instructions.md` of the `handoff` skill with the slots filled from the probe and the answers; where it exists, re-read it against the template and the workspace, add what it lacks on the person's word, and name what is stale with the edit proposed.
    The paragraphs for the project's own instructions file are compared the same way, against what `formal init --print-instructions` prints for `formal.toml` as it stands, writing nothing; they say that a session loads the `land` skill and runs its script by the path the skill gives, so no file of the project names it and the project keeps no wrapper or make target over it, and a line that does is replaced on the person's word.
@@ -64,15 +63,20 @@ A library of a package that lies under the workspace and that the workspace does
    Add `formal-check` to the kit's block in `.pre-commit-config.yaml`, and `formal-cite`, `formal-anchors` and `formal-register` where their bindings are filled.
 8. Verify and report.
    `formal check`, and `flow check` where the research plugin is set up; a manifest not yet generated is a problem `formal check` reports and leaves the flow's formal items unchecked, named in the report as the prover's first move with the generate command; then what was written, installed and declined, and the first handoff as the next step.
+   Run the probe once more after the writes, for step 10.
    Where the plugin was installed in this session, the report says that the `formal:prover` agent type is loaded when a session starts and appears after a restart; until then a handoff takes the `handoff` skill's general-purpose fallback.
 9. Propose one commit.
    Name the files this setup wrote or changed, by path, and ask the person once, through the agent's question tool where it has one, whether to commit them, with the message `research-kit set up`; on a yes, stage those files alone and commit.
    The setup initialises no repository unasked: where the folder is none, say so in the report and leave the commit.
+10. Close.
+    Where the last probe carries a line naming `/formal:migrate`, propose it as the first thing to run in the next session; it is proposed and never started from here.
+    Tell the person to start a new session before the first handoff, and why: a session loads the instructions file and the plugin's skills, agents and hooks once, at its start, so this one does not hold what the setup wrote or installed.
 
 ## Rules
 
 - Nothing is installed or registered without the person's word; a proposal is shown as the command or the entry that would be written.
 - Every run re-checks everything the setup covers that exists — `formal.toml`, the instructions file, the generator, the hooks — against the workspace as it stands, and adds what is missing; a project set up before is never taken as done because its files are present.
+- No step of a move to another release is taken here: the pins and a stale generator are `/formal:migrate`'s, proposed at the end and never run unasked.
 - Nothing that exists is overwritten without the person's word: `formal.toml` (`--force` only when they ask), the instructions file, the generator, a hook block naming `formal-check`; what is stale in one is named with the edit proposed.
 - The probe is the evidence: a root it did not read from the lakefile is not invented, and a slot it cannot fill is asked, never guessed.
 - A workspace never learns of the project's records through this setup: the instructions file carries the prover session's rules and nothing of the records or the documents beyond the bans `formal.toml` names.

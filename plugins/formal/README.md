@@ -15,7 +15,7 @@ In Claude Code it installs after the `research` plugin from the same marketplace
 /plugin install formal@research-kit
 ```
 
-Three skills, an agent and a generator; the sections below take them one by one, and each skill has a page of its own in the documentation.
+Four skills, an agent and a generator; the sections below take them one by one, and each skill has a page of its own in the documentation.
 
 ## A prover handoff that is checked before it is sent
 
@@ -40,15 +40,16 @@ The [`land`](skills/land/SKILL.md) skill, `/formal:land` in Claude Code; [The la
 
 ## The prover-side setup
 
-`/formal:formal-init` reads the Lean workspaces under the root with their roots and toolchains, proposes what is missing, writes `formal.toml`, places the manifest generator, writes the prover session's standing instructions from the template, and adds the `formal-check` hook, and `formal-cite`, `formal-anchors` and `formal-register` where their bindings are filled.
+`/formal:init` reads the Lean workspaces under the root with their roots and toolchains, proposes what is missing, writes `formal.toml`, places the manifest generator, writes the prover session's standing instructions from the template, and adds the `formal-check` hook, and `formal-cite`, `formal-anchors` and `formal-register` where their bindings are filled.
 `formal probe` reports the workspaces, the tools and what the setup is missing, and writes nothing.
 
-The [`formal-init`](skills/formal-init/SKILL.md) skill, `/formal:formal-init` in Claude Code; [The formal setup](../../docs/formal/formal-init.md) is its page, with `formal.toml` as `init` writes it.
+The [`init`](skills/init/SKILL.md) skill, `/formal:init` in Claude Code; [The formal setup](../../docs/formal/init.md) is its page, with `formal.toml` as `formal init` writes it.
+A move to a new release, the pins and a generator the release changed, is the [`migrate`](skills/migrate/SKILL.md) skill's, `/formal:migrate`; [Migrating the prover side](../../docs/formal/migrate.md) is its page.
 
 ## The script and the bindings
 
 The plugin has one CLI, `formal`, and its script lives in the `land` skill (`skills/land/scripts/formal.py`, beside the generator), since landing is where every check of a report runs; the `handoff` skill calls the same script for `handoffcheck` and requires `land`.
-`formal init` writes `formal.toml` at the project root: the workspace and its instructions file, the manifests and how they are regenerated, the library roots with the directories they sit in, the documents whose cited names and anchors are read, what ships and the register it never carries, the handoff's bans; [The formal setup](../../docs/formal/formal-init.md) shows the file whole.
+`formal init` writes `formal.toml` at the project root: the workspace and its instructions file, the manifests and how they are regenerated, the library roots with the directories they sit in, the documents whose cited names and anchors are read, what ships and the register it never carries, the handoff's bans; [The formal setup](../../docs/formal/init.md) shows the file whole.
 The prover's language server is registered by the project itself (its own `.mcp.json`), since the workspace path is the project's; the agent uses whatever prover tools are registered.
 The prover agent's copies for each client, and the model Claude Code's copy pins, are on [The handoff](../../docs/formal/handoff.md).
 Which statement is proved next, how ties are ordered and what a wall is are the `research` plugin's `method` skill, under "With a prover" (its `references/targets.md`).

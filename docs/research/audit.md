@@ -14,7 +14,7 @@ This page is what it does, what the project tells it, and its words.
 
 ## What the project tells it
 
-[The research setup](research-init.md) forms with you what the reviews hold the documents to, and writes it into the instructions file (`CLAUDE.md`, `AGENTS.md` or the agent's own) under a `### Reviews` heading, inside its `## Records and method` section, since no script reads it; the audit reads it there, each item a check of its own:
+[The research setup](init.md) forms with you what the reviews hold the documents to, and writes it into the instructions file (`CLAUDE.md`, `AGENTS.md` or the agent's own) under a `### Reviews` heading, inside its `## Records and method` section, since no script reads it; the audit reads it there, each item a check of its own:
 
 - the documents that form the corpus, the draft and deferred ones among them, which no gate reads and so go stale first;
 - which document imports which;
@@ -25,7 +25,7 @@ This page is what it does, what the project tells it, and its words.
 - which documents a review may correct in the session, and which it reports and asks you about first (an ADR, a contract, a history held as written at its date);
 - the gates the audit runs first, by name, where they are more than the hooks.
 
-Where it is missing, or does not say what the review needs, the review says so and advises the [setup](research-init.md), which forms it in a project set up before as well; where only this review's part is missing and a full setup is not needed, it asks you for that part in place and, on your word, writes it where the setup would.
+Where it is missing, or does not say what the review needs, the review says so and advises the [setup](init.md), which forms it in a project set up before as well; where only this review's part is missing and a full setup is not needed, it asks you for that part in place and, on your word, writes it where the setup would.
 A run takes the scope you give with the command, and otherwise the corpus, and says which it took.
 
 ## Words

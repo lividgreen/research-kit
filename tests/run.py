@@ -28,7 +28,7 @@ SKILLS = PLUGINS["research"] / "skills"
 SKILL_DIRS = [d for pl in PLUGINS.values() if (pl / "skills").is_dir() for d in sorted(p for p in (pl / "skills").iterdir() if p.is_dir())]
 SCRIPTS = {"flow": SKILLS / "flow/scripts/flow.py", "library": SKILLS / "library/scripts/library.py",
            "dashboard": SKILLS / "dashboard/scripts/dashboard.py", "formal": PLUGINS["formal"] / "skills/land/scripts/formal.py",
-           "setup": SKILLS / "research-init/scripts/setup.py"}
+           "setup": SKILLS / "init/scripts/setup.py"}
 SHARED = ("_SENT", "BUILTIN_ABBREVIATIONS", "BUILTIN_LOCATORS", "FENCE_RUN", "fence_after", "in_code_span", "_builtin_reflow", "reflow_abbreviations", "project_lock", "unknown_command", "staged_tree", "check_staged",
           "BATCH_NAME", "_BATCH", "batch_signals", "batch_rows", "batch_name", "batch_args", "tex_bare",
           "_HOLD", "_SAID", "NOTHING", "hold_file", "make_dirs", "prune_dirs", "replace_file", "put_back", "write_whole", "printed_after", "say_interrupted")  # the helpers duplicated into each single-file script
@@ -52,6 +52,11 @@ def check(name, cond, detail=""):
     print(f"  {'ok ' if cond else 'BAD'} {name}" + (f": {detail}" if detail and not cond else ""))
     if not cond:
         failures.append(name)
+
+
+def label(d):
+    """A skill's directory as `plugin/skill`."""
+    return f"{d.parent.parent.name}/{d.name}"
 
 
 def source_of(path, names):
@@ -696,24 +701,24 @@ def main():
                 km = re.match(r"^([a-z-]+):\s*(.*)$", line)
                 if km:
                     fm[km.group(1)] = km.group(2)
-        check(f"{d.name}: SKILL.md with name and description in the frontmatter", fm.get("name") == d.name and len(fm.get("description", "")) > 40)
-        check(f"{d.name}: licensed Apache-2.0 in the frontmatter", fm.get("license") == "Apache-2.0")
-        check(f"{d.name}: no unquoted colon-space inside a frontmatter value (the skills CLI reads it as a nested mapping)",
+        check(f"{label(d)}: SKILL.md with name and description in the frontmatter", fm.get("name") == d.name and len(fm.get("description", "")) > 40)
+        check(f"{label(d)}: licensed Apache-2.0 in the frontmatter", fm.get("license") == "Apache-2.0")
+        check(f"{label(d)}: no unquoted colon-space inside a frontmatter value (the skills CLI reads it as a nested mapping)",
               all(": " not in v or v.startswith(("\"", "'")) for v in fm.values()), str([k for k, v in fm.items() if ": " in v and not v.startswith(("\"", "'"))]))
-        check(f"{d.name}: only the standard's frontmatter keys",
+        check(f"{label(d)}: only the standard's frontmatter keys",
               set(fm) <= {"name", "description", "license", "compatibility", "metadata", "allowed-tools"}, str(set(fm)))
         for script in re.findall(r"`scripts/([\w.-]+\.py)`", text):
             # a skill may name another skill's script ("`scripts/flow.py` of the `flow` skill")
-            check(f"{d.name}: names scripts/{script}, which exists in this or a sibling skill",
+            check(f"{label(d)}: names scripts/{script}, which exists in this or a sibling skill",
                   (d / "scripts" / script).is_file() or any((s_ / "scripts" / script).is_file() for s_ in SKILL_DIRS))
         for ref in sorted(set(re.findall(r"`references/([\w.-]+\.md)`", text))):
             # a skill may name another skill's reference ("`references/x.md` of the `handoff` skill")
-            check(f"{d.name}: names references/{ref}, which exists in this or a sibling skill",
+            check(f"{label(d)}: names references/{ref}, which exists in this or a sibling skill",
                   (d / "references" / ref).is_file() or any((s_ / "references" / ref).is_file() for s_ in SKILL_DIRS))
         ct = d / "component.toml"
         if ct.is_file():
             c = tomllib.loads(ct.read_text())
-            check(f"{d.name}: component.toml names a script that exists and a bindings file",
+            check(f"{label(d)}: component.toml names a script that exists and a bindings file",
                   (d / c["command"][-1]).is_file() and bool(c.get("bindings")))
     check("no bin/ directory (claude.ai and Cowork refuse a plugin that has one)", not (ROOT / "bin").exists())
     check("the formal plugin has its agent", (PLUGINS["formal"] / "agents/prover.md").is_file() and "name: prover" in (PLUGINS["formal"] / "agents/prover.md").read_text())
@@ -738,7 +743,8 @@ def main():
     check("the licence is Apache-2.0 in LICENSE, NOTICE, pyproject and CITATION.cff",
           (ROOT / "LICENSE").read_text().lstrip().startswith("Apache License") and "Apache" in (ROOT / "NOTICE").read_text()
           and project.get("license") == "Apache-2.0" and "license: Apache-2.0" in (ROOT / "CITATION.cff").read_text())
-    requires = {d.name: re.search(r"^  requires: (.+)$", (d / "SKILL.md").read_text(encoding="utf-8"), re.M) for d in SKILL_DIRS}
+    # two plugins hold a skill of one name, so a skill is told by its plugin
+    requires = {label(d): re.search(r"^  requires: (.+)$", (d / "SKILL.md").read_text(encoding="utf-8"), re.M) for d in SKILL_DIRS}
     names = {d.name for d in SKILL_DIRS}
     check("every skill's requires names a skill of the repository", all(m.group(1).strip() in names for m in requires.values() if m))
     check("CITATION.cff and the tests workflow exist",
@@ -750,7 +756,7 @@ def main():
         # a skill's text is its SKILL.md files followed by every references/*.md beside them, sorted
         return [*(d / "SKILL.md" for d in dirs), *(r for d in dirs for r in sorted((d / "references").glob("*.md")))]
     skill_dirs = {"flow": [SKILLS / "flow"], "library": [SKILLS / "library"],
-                  "formal": [FS / "handoff", FS / "land", FS / "formal-init"], "setup": [SKILLS / "research-init"]}
+                  "formal": [FS / "handoff", FS / "land", FS / "init", FS / "migrate"], "setup": [SKILLS / "init", SKILLS / "migrate"]}
     skill_text = {name: "".join(p.read_text() for p in skill_parts(*dirs)) for name, dirs in skill_dirs.items()}
     flow_parts = skill_parts(*skill_dirs["flow"])
     asked = ThreadPoolExecutor(max_workers=os.cpu_count() or 1)
@@ -790,11 +796,11 @@ def main():
         if (d / "references").is_dir():
             body = (d / "SKILL.md").read_text(encoding="utf-8")
             refs = sorted((d / "references").glob("*.md"))
-            check(f"every file under {d.name}/references/ is named in SKILL.md",
+            check(f"every file under {label(d)}/references/ is named in SKILL.md",
                   bool(refs) and all(f"references/{p.name}" in body for p in refs),
                   ", ".join(p.name for p in refs if f"references/{p.name}" not in body))
     flow_headings = {m for p in flow_parts for m in re.findall(r"^#+ (.+?)\s*$", p.read_text(), re.M)}
-    named = {(d.name, n) for d in SKILL_DIRS
+    named = {(label(d), n) for d in SKILL_DIRS
              for n in re.findall(r"`?\bflow`? skill's (?:part )?\"([^\"]+)\"", (d / "SKILL.md").read_text(encoding="utf-8"))}
     check("every part of the flow skill that a skill names is a heading of SKILL.md or of a reference",
           bool(named) and all(n in flow_headings for _, n in named), ", ".join(f"{d}: {n}" for d, n in sorted(named) if n not in flow_headings))
@@ -803,7 +809,7 @@ def main():
         fm = (d / "SKILL.md").read_text(encoding="utf-8").split("---")[1]
         plugin_version = json.loads((d.parent.parent / ".claude-plugin/plugin.json").read_text())["version"]
         m = re.search(r'^\s+version: "([^"]+)"', fm, re.M)
-        check(f"{d.parent.parent.name}/{d.name}: metadata.version is the plugin's", bool(m) and m.group(1) == plugin_version)
+        check(f"{label(d)}: metadata.version is the plugin's", bool(m) and m.group(1) == plugin_version)
 
     print("the shell blocks of docs/research/getting-started.md")
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
@@ -922,7 +928,7 @@ def main():
         subprocess.run([sys.executable, str(SCRIPTS["flow"]), "init", "--log", "WORKLOG.md"], capture_output=True, text=True, cwd=proj, check=True)
         subprocess.run([sys.executable, str(SCRIPTS["library"]), "init", "--kept", "--scan", "records", "--scan", "WORKLOG.md"], capture_output=True, text=True, cwd=proj, check=True)
         subprocess.run([sys.executable, str(SCRIPTS["formal"]), "init", "--workspace", "lean"], capture_output=True, text=True, cwd=proj, check=True)
-        pages = {"docs/research/flow.md": ("flow.toml",), "docs/research/library.md": ("library.toml",), "docs/formal/formal-init.md": ("formal.toml",)}
+        pages = {"docs/research/flow.md": ("flow.toml",), "docs/research/library.md": ("library.toml",), "docs/formal/init.md": ("formal.toml",)}
         for page, names in pages.items():
             shown = re.findall(r"```toml\n(.*?)```", (ROOT / page).read_text(encoding="utf-8"), re.S)
             for i, name in enumerate(names):

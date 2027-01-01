@@ -13,7 +13,7 @@ In Claude Code it installs from the marketplace at `latest`, the branch that fol
 /plugin install research@research-kit
 ```
 
-Thirteen skills: four over a script each, two over the flow for a session's start and its freeze, one over it for a checkup of the records, three reviews, three working rules with no script behind them; the sections below take them one by one, and each tool has a page of its own in the documentation with its commands, the files it keeps, its bindings, its check and its words.
+Fourteen skills: four over a script each, one that moves a set-up project to a new release, two over the flow for a session's start and its freeze, one over it for a checkup of the records, three reviews, three working rules with no script behind them; the sections below take them one by one, and each tool has a page of its own in the documentation with its commands, the files it keeps, its bindings, its check and its words.
 
 ## Records that hold
 
@@ -71,10 +71,17 @@ The [`dashboard`](skills/dashboard/SKILL.md) skill, `/research:dashboard` in Cla
 
 ## A setup the agent proposes and you approve
 
-`/research:research-init` inspects the project and the machine, proposes what is missing, and installs nothing without your confirmation.
+`/research:init` inspects the project and the machine, proposes what is missing, and installs nothing without your confirmation.
 It writes the bindings files, the records and the cards directories, the paragraphs for the agent's instructions file and the pre-commit hooks, then runs the checks and reports.
 
-The [`research-init`](skills/research-init/SKILL.md) skill, `/research:research-init` in Claude Code; with another agent, ask it to set research-kit up in the project; [The research setup](../../docs/research/research-init.md) is its page.
+The [`init`](skills/init/SKILL.md) skill, `/research:init` in Claude Code; with another agent, ask it to set research-kit up in the project; [The research setup](../../docs/research/init.md) is its page.
+
+## A move to a new release
+
+`/research:migrate` brings a project that is set up to the installed release: the pins, what each release between asks, the records, the evidence forms, the instructions and the hooks, each step on your word.
+It ends by asking whether to run the checkup.
+
+The [`migrate`](skills/migrate/SKILL.md) skill, `/research:migrate` in Claude Code; [Migrating the research setup](../../docs/research/migrate.md) is its page.
 
 ## Working rules for the agent
 

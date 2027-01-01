@@ -315,7 +315,7 @@ def kit_behind(cfg):
     mine, theirs = release_key(cfg.script_version), release_key(cfg.kit_release)
     if not mine or not theirs or theirs >= mine:
         return None
-    return (f"the setup was last brought to {cfg.kit_release}; this is {cfg.script_version}: run `/research:research-init` before the records are "
+    return (f"the setup was last brought to {cfg.kit_release}; this is {cfg.script_version}: run `/research:migrate` before the records are "
             "committed, since a hook pinned at the older release can refuse what this one writes")
 
 
@@ -484,7 +484,7 @@ class Config:
         self.kit_release = kit.get("release") if isinstance(kit, dict) else None
         if self.kit_release is not None and not (isinstance(self.kit_release, str) and release_key(self.kit_release)):
             raise Refused(f"flow.toml: [kit] release {self.kit_release!r} is no release tag (vN.N.N): it names the release "
-                          "the setup last brought the project to, which the setup's verify step writes")
+                          "the setup last brought the project to, which the verify step of `/research:migrate` moves")
         self.script_version = script_version()
         paths = raw.get("paths", {})
         self.kinds = TYPES
@@ -8738,9 +8738,9 @@ def doctor(cfg, today):
                          "the forms the project accepts, of the five the kit ships and its own"))
     if cfg.kit_release is None:  # never mechanical: the machine does not know which release the project stood at
         now = cfg.script_version or "the release installed"
-        out.append(_item("flow.toml", "no [kit] release", f"add `[kit] release = \"{cfg.script_version or 'vX.Y.Z'}\"` once the setup's steps up to "
-                         f"{now} are taken: the release the setup last brought the project to; the setup's verify step "
-                         "(`/research:research-init`) writes it"))
+        out.append(_item("flow.toml", "no [kit] release", f"add `[kit] release = \"{cfg.script_version or 'vX.Y.Z'}\"` once the steps up to "
+                         f"{now} are taken: the release the setup last brought the project to; the verify step "
+                         "of `/research:migrate` writes it"))
     if len(cfg.hand) > 2:
         out.append(_item("flow.toml", f"[hand] names {len(cfg.hand)} owners ({', '.join(cfg.hand)})",
                          "two hands, the agent's and the person's: a prover's task stays active in the agent's hand, the handoff's log entry "
@@ -9501,7 +9501,7 @@ oldest_ideas = 5
 
 [kit]
 # The research-kit release the setup last brought this project to: written by `flow init`, moved by the
-# setup's verify step (`/research:research-init`) once every step up to the installed release is taken.  A flow
+# verify step of `/research:migrate` once every step up to the installed release is taken.  A flow
 # script older than it refuses to write, the project having been brought further on another machine.
 {kit}
 """
@@ -9613,7 +9613,7 @@ def init_text(records="records", log=None, owners=("agent", "owner"), release=No
             '# log_archive = "WORKLOG-archive"   # `flow log archive` moves the old entries here verbatim, one file per month\n',
         owners="\n".join(f"{o} = {0 if o == owners[-1] and len(owners) > 1 else 4}" for o in owners),
         research=INIT_RESEARCH,
-        kit=f'release = "{release}"' if release else '# release = "vX.Y.Z"   # unknown: written by the setup\'s verify step')
+        kit=f'release = "{release}"' if release else '# release = "vX.Y.Z"   # unknown: written by the verify step of `/research:migrate`')
 
 
 def init_instructions(root):
@@ -9641,8 +9641,8 @@ def do_init(root, a):
             theirs = tomllib.loads(toml.read_text(encoding="utf-8")).get("kit", {}).get("release")
         except (tomllib.TOMLDecodeError, UnicodeDecodeError, AttributeError):
             theirs = None
-        # a rewrite keeps the release the setup last brought the project to: only the setup's verify step moves it,
-        # and a file with none gets the commented line, which `flow doctor` names until the setup writes it
+        # a rewrite keeps the release the setup last brought the project to: only the verify step of `/research:migrate` moves it,
+        # and a file with none gets the commented line, which `flow doctor` names until a migration writes it
         release = theirs if release_key(theirs) else None
         if release_key(mine) and release_key(theirs) and release_key(theirs) > release_key(mine):
             raise Refused(f"{toml}'s [kit] release is {theirs} and this flow script is {mine}: the project was brought to {theirs} "

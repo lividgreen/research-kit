@@ -4,7 +4,7 @@ How research-kit checks a Lean 4 proof that a coding agent wrote: nothing is tak
 
 The prover session left its work uncommitted and handed back a report; the report is a claim about the tree, and the landing reads the tree: the declaration manifest's diff, a cold read-back of every landed statement, the binders and the guards.
 Then, where the research plugin is set up, the findings are minted from the read-back and read by a fresh reader; the document's rows are written from the landed proof, the summary sites swept, the records closed (where the research plugin is set up) and the commit made with named paths.
-The tool is `scripts/formal.py` of the [`land`](../../plugins/formal/skills/land/SKILL.md) skill (`/formal:land` in Claude Code), the one CLI of the `formal` plugin: the handback diff, the read-back packet, the check, the three gates over the documents and what ships, the hypotheses ratchet and the witnesses report, beside `formal probe`, `formal init` and `formal handoffcheck`, which [The formal setup](formal-init.md) and [The handoff](handoff.md) use.
+The tool is `scripts/formal.py` of the [`land`](../../plugins/formal/skills/land/SKILL.md) skill (`/formal:land` in Claude Code), the one CLI of the `formal` plugin: the handback diff, the read-back packet, the check, the three gates over the documents and what ships, the hypotheses ratchet and the witnesses report, beside `formal probe`, `formal init` and `formal handoffcheck`, which [The formal setup](init.md) and [The handoff](handoff.md) use.
 This page is the tool — its commands, the generator and the manifest it reads, its checks and its words — and the skill is the procedure of a landing.
 
 ## What it does

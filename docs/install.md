@@ -18,7 +18,7 @@ Lean, a prover or a build are never needed by the `research` plugin; the flow re
 
 Python 3.11 or later, standard library only, and git, as the `research` plugin needs; the plugin runs on its own, and where the `research` plugin is set up in the project, the `formal` setup reads its bindings and its records are the flow's. Then:
 
-- **Required**: a Lean 4 project (a Lake workspace with its lakefile) under the project root, with `lean` and `lake` on PATH; the manifest generator, `DeclManifest.lean`, is copied into it by `/formal:formal-init` and run there after a build.
+- **Required**: a Lean 4 project (a Lake workspace with its lakefile) under the project root, with `lean` and `lake` on PATH; the manifest generator, `DeclManifest.lean`, is copied into it by `/formal:init` and run there after a build.
 - **Recommended**: [`elan`](https://github.com/leanprover/elan), which installs `lean` and `lake` at the toolchain the workspace pins; a Lean language server registered for the agent in the project's `.mcp.json`, such as [lean-lsp-mcp](https://github.com/oOo0oOo/lean-lsp-mcp), since the prover agent works with whatever prover tools are registered and is blind without them.
 
 ## 1. The plugins or the skills, by agent
@@ -119,7 +119,7 @@ In VS Code, add the repository to the `chat.plugins.marketplaces` setting, then 
 #### Cursor
 
 A team imports the repository as a marketplace: Dashboard, Plugins & MCPs, Team Marketplaces, Import from Repo, with `https://github.com/lividgreen/research-kit`; Cursor reads `.cursor-plugin/marketplace.json`.
-On your own, copy `plugins/research`, and `plugins/formal` where the project has a prover, from a clone into `~/.cursor/plugins/local/` and run *Developer: Reload Window*; `npx skills add lividgreen/research-kit -a cursor` installs the same skills.
+On your own, copy `plugins/research`, and `plugins/formal` where the project has a prover, from a clone into `~/.cursor/plugins/local/` and run *Developer: Reload Window*; `npx skills add` installs the same skills, with `-a cursor` ([Agent Skills only](#agent-skills-only)).
 
 #### Kiro
 
@@ -152,17 +152,32 @@ Google's Antigravity CLI installs a plugin from a local directory: from a clone,
 OpenCode, Pi, Amp, Zed, Warp and Kilo Code read skills, not plugins.
 Every one of them reads `.agents/skills/` in the project and `~/.agents/skills/`, which is where the [`skills`](https://skills.sh) CLI installs them, symlinked to one canonical copy by default (`--copy` copies instead):
 
+Give one command a plugin, each naming the plugin's folder of the repository:
+
 ```sh
-npx skills add lividgreen/research-kit                    # interactive: pick skills and agents
-npx skills add lividgreen/research-kit --skill flow --skill library
-npx skills add lividgreen/research-kit -a opencode -a pi  # the agents to install for
-npx skills add lividgreen/research-kit -g -y               # every project, no prompts
+npx skills add lividgreen/research-kit/plugins/research                    # interactive: pick skills and agents
+npx skills add lividgreen/research-kit/plugins/research -a opencode -a pi  # the agents to install for
+npx skills add lividgreen/research-kit/plugins/research -g -y              # every project, no prompts
 ```
+
+Where the project has a prover, install the `formal` plugin's skills after them, its two setup skills under names of their own:
+
+```sh
+npx skills add lividgreen/research-kit/plugins/formal --skill handoff --skill land
+npx skills add lividgreen/research-kit/plugins/formal --skill init --rename formal-init
+npx skills add lividgreen/research-kit/plugins/formal --skill migrate --rename formal-migrate
+```
+
+Both plugins have an `init` and a `migrate` skill, and the `skills` CLI installs a skill by its name: over the whole repository it takes the first of two and says nothing, and a plain install of the second replaces the first.
+So the `research` plugin's two keep their names, and the `formal` plugin's are renamed with `--rename`.
+Give `-a` and `-g` to every command alike.
+
+Skills installed by this route before v0.20.0 have the setup under `research-init` and `formal-init`.
+The renamed install above writes over the old `formal-init`; the old `research-init` stays beside `init` until you remove it, with `npx skills remove research-init` (with `-g` where it was installed so).
 
 The scripts need Python 3.11 and run by path; this route installs no command, and the agent needs none.
 The `skills` CLI's [agents table](https://github.com/vercel-labs/skills/blob/main/docs/agents.md) lists some seventy agents with their project and global directories; `npx skills add … -a <agent>` names any of them.
-The `handoff` skill calls the `land` skill's script, so the two are installed together (`--skill handoff --skill land`).
-The `whatsnext`, `freeze` and `checkup` skills run the `flow` skill's script, so they are installed with it (`--skill flow --skill whatsnext --skill freeze --skill checkup`), and the `attribution` skill runs the `library` skill's (`--skill library --skill attribution`).
+Some skills run another's script, so where you pick, install them together: `handoff` with `land` (`--skill handoff --skill land`); `whatsnext`, `freeze` and `checkup` with `flow` (`--skill flow --skill whatsnext --skill freeze --skill checkup`); `attribution` with `library` (`--skill library --skill attribution`); and `migrate` with `init`, `flow` and `library` (`--skill init --skill migrate --skill flow --skill library`).
 
 ### A copy
 
@@ -171,11 +186,12 @@ A copy is the one route that does not update itself.
 
 ## 2. The setup, by the agent
 
-In Claude Code say `/research:research-init`; with another agent, ask it to set research-kit up in the project.
+In Claude Code say `/research:init`; with another agent, ask it to set research-kit up in the project.
 The setup probes the project and the machine, proposes what is missing, installs it only on your word, writes the bindings files, the paragraphs for the instructions file and the hooks' block, runs the checks and reports.
-[The research setup](research/research-init.md) says what it requires, recommends and leaves optional, and [Getting started](research/getting-started.md) shows what it writes, command by command.
+[The research setup](research/init.md) says what it requires, recommends and leaves optional, and [Getting started](research/getting-started.md) shows what it writes, command by command.
 [Getting started](research/getting-started.md#a-fresh-project-in-claude-code) also has the first day in Claude Code, from the install in the shell to the first commit.
-With a Lean workspace, `/formal:formal-init` follows for the prover side ([The formal setup](formal/formal-init.md)).
+With a Lean workspace, `/formal:init` follows for the prover side ([The formal setup](formal/init.md)).
+A project set up before moves to a new release with `/research:migrate`, and its prover side with `/formal:migrate` ([Following the releases](#following-the-releases)).
 
 ## 3. The hooks
 
@@ -204,7 +220,7 @@ A bindings file names code that runs — the reflow module, the library's comman
 To update the hooks, set the kit's `rev` by hand to the latest tag from [Releases](https://github.com/lividgreen/research-kit/releases) (`pre-commit autoupdate` or `prek autoupdate` moves every repository's `rev` in the file, the others' too); the plugins follow the releases through the marketplace's `latest`, as the next section says.
 
 The hooks are the kit's own, pinned by `rev`, whichever way the agent has the plugins: a project keeps no runner over the kit's scripts and no `repo: local` hook running them.
-The setup's pins step holds the `rev` and the plugins equal; where a project's hooks are `repo: local` entries running the kit's scripts, the probe proposes, as an upgrade step and not a failure, to replace them with the block above at the installed release, and names the entries.
+The migration's pins step holds the `rev` and the plugins equal; where a project's hooks are `repo: local` entries running the kit's scripts, the probe proposes, as an upgrade step and not a failure, to replace them with the block above at the installed release, and names the entries.
 
 ### Following the releases
 
@@ -218,7 +234,7 @@ The kit keeps a branch `latest` that the release workflow moves to each release 
 | GitHub Copilot | `copilot plugin marketplace add lividgreen/research-kit#latest`; in VS Code, `"lividgreen/research-kit#latest"` in `chat.plugins.marketplaces` |
 | Factory Droid | `droid plugin marketplace add 'lividgreen/research-kit#latest'` |
 
-A release then reaches the project by updating the marketplace and the plugins: in Claude Code `claude plugin marketplace update research-kit` (or auto-update turned on for the marketplace), then `claude plugin update research@research-kit --scope project` and the same for `formal@research-kit`, then a restart.
+A release then reaches the project by updating the marketplace and the plugins: in Claude Code `claude plugin marketplace update research-kit` (or auto-update turned on for the marketplace), then `claude plugin update research@research-kit --scope project` and the same for `formal@research-kit`, then a restart; then [`/research:migrate`](research/migrate.md), and [`/formal:migrate`](formal/migrate.md) where `formal probe` proposes something, bring the project to it.
 The restart is literal: until it, the session runs the old skills' text against the new scripts; a session that must mint a record before its restart runs the new version's script by the path its skill gives, and the records it writes pass the new check.
 The hooks pin a tag by `rev`, since pre-commit takes no branch as a pin, and the kit's `rev` is set by hand to the latest release in the project's next commit (`prek autoupdate` or `pre-commit autoupdate` moves every repository's `rev` in the file).
 Where the release changes the records' model, `flow-check` at the new version fails every commit that touches a record until the records are in the new form, so the project's next commit carries the migration; a project that must commit before it runs that commit with `SKIP=flow-check` (prek and pre-commit read it) and says so in the log entry.
@@ -226,7 +242,7 @@ Where the release changes the records' model, `flow-check` at the new version fa
 Grok Build documents no ref for a marketplace, and an agent that installs from a clone or a copy holds whatever was checked out; there the plugin and the hooks move by hand.
 The setup probe, run from the installed plugin, asks GitHub for the kit's latest release and says whether the marketplace follows `latest`, and whether the hooks' `rev`, the version of each plugin Claude Code installed for the project and the plugin's own version are at the latest release.
 A marketplace at a tag, or at no ref, is named as off with the move to `latest`, and each other pin that is off with its step, beside the releases from the oldest pin up to the latest whose **Upgrading** paragraphs to read.
-Where the latest release cannot be read, offline or refused, the probe says so and compares the pins among themselves, against the newest of them; `formal probe` says the same of the `formal` plugin ([The research setup](research/research-init.md#the-pins-and-the-upgrade-steps)).
+Where the latest release cannot be read, offline or refused, the probe says so and compares the pins among themselves, against the newest of them; `formal probe` says the same of the `formal` plugin ([Migrating the research setup](research/migrate.md#the-pins-and-the-upgrade-steps)).
 
 In Claude Code the marketplace is one per machine, known by its name to every project on it, and a project pinned to a tag moves to `latest` in four steps:
 
@@ -241,11 +257,11 @@ Editing the `ref` in `.claude/settings.json` alone moves nothing, since `claude 
 The probe also names a pin file with uncommitted changes, since a clone of the project reads the committed pin and not the one in the working tree.
 
 Once the plugins move by `claude plugin update`, an install record outside the repository with no history, the pins no longer say which release the project's setup was last brought to; `[kit] release` in `flow.toml` does, a committed line ([The flow](research/flow.md#the-release-a-project-was-brought-to)).
-`flow init` writes it and the setup's verify step moves it, once the steps up to the installed release are taken, so the order of an upgrade is: the plugins moved and the session restarted, then `/research:research-init`, whose probe names the **Upgrading** paragraphs of each release after the marker up to the installed one and whose last step moves the marker.
-A `flow.toml` written before v0.7.0 has no such line: `flow doctor` names it for the hand, and the probe counts the releases from the oldest pin until the setup writes it.
+`flow init` writes it and the verify step of [`/research:migrate`](research/migrate.md) moves it, once the steps up to the installed release are taken, so the order of an upgrade is: the plugins moved and the session restarted, then `/research:migrate`, whose probe names the **Upgrading** paragraphs of each release after the marker up to the installed one and whose last step moves the marker.
+A `flow.toml` written before v0.7.0 has no such line: `flow doctor` names it for the hand, and the probe counts the releases from the oldest pin until the migration writes it.
 On another computer, a checkout of a project migrated elsewhere carries the newer marker while that machine's plugin is older: there the flow's scripts refuse every write and `flow check`, naming both releases and the commands that move the plugin (`claude plugin marketplace update research-kit`, `claude plugin update research@research-kit --scope project`, a restart), since an older script misreads newer records and bindings; the reads still answer, with a warning.
 The hooks' `rev` is committed, so the checkout gets the tag the migrating commit moved it to and pre-commit installs it.
-Where the marker is older than the plugin, nothing refuses: `flow state` says to run `/research:research-init`.
+Where the marker is older than the plugin, nothing refuses: `flow state` says to run `/research:migrate`.
 Never remove the marketplace to upgrade: `claude plugin marketplace remove research-kit` uninstalls the plugins installed from it for every project on the machine, whose settings still enable them, and deletes the project's own entry from `.claude/settings.json`.
 Claude Code 2.1.318 behaves so.
 

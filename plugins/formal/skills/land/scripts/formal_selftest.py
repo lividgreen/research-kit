@@ -2285,6 +2285,8 @@ def selftest_cases():
         expect("probe sees the lean server, and reads no binding of the flow", by["prover language server (.mcp.json)"]["ok"] and "flow.toml [evidence]" not in by and "flow.toml" not in by)
         r = subprocess.run([sys.executable, __file__, "--root", str(root), "probe", "--json"], capture_output=True, text=True)
         expect("formal probe --json runs with no formal.toml and is one JSON document", r.returncode == 0 and json.loads(r.stdout)["root"] == str(root))
+        expect("never set up: the probe's line sends to `/formal:init` and proposes no migration",
+               "`/formal:init`" in json.loads(r.stdout)["migrate"] and "/formal:migrate" not in json.loads(r.stdout)["migrate"])
         r = subprocess.run([sys.executable, __file__, "probe", "--root", str(root), "--json"], capture_output=True, text=True, cwd=tempfile.gettempdir())
         expect("--root stands after the subcommand as well", r.returncode == 0 and json.loads(r.stdout)["root"] == str(root), r.stderr[-300:])
         expect("probe marks an item not written yet `--`, neither ok nor missing",
@@ -2305,6 +2307,13 @@ def selftest_cases():
                len(gen) == 5 and gen[1] == "lake build ALT Guards base/Base inner/Inner" and not any("--own" in c for c in gen)
                and "--roots Inner --out" in gen[4] and "--out ../scripts/inner-decls.txt" in gen[4], str(gen))
         (root / "ws" / "DeclManifest.lean").write_text("-- an older release's generator\n", encoding="utf-8")
+        bound = (root / "formal.toml").is_file()
+        (root / "formal.toml").write_text("", encoding="utf-8")
+        rep = probe(root)
+        expect("set up with a stale generator: the line names `/formal:migrate` and the generator",
+               str(rep["migrate"]).startswith("run `/formal:migrate`") and "generator of ws" in str(rep["migrate"]) and f"\n{rep['migrate']}\n" in render_probe(rep), str(rep["migrate"]))
+        if not bound:
+            (root / "formal.toml").unlink()
         rep = probe(root)
         ws = {w["dir"]: w for w in rep["workspaces"]}
         expect("probe names a generator that differs from the skill's copy as stale, with the copy as a proposal",
@@ -2365,12 +2374,16 @@ def selftest_cases():
                    and any(p["item"] == "pins" and "claude plugin update formal@research-kit --scope project" in p["commands"]
                            and p["commands"][0].startswith("read the Upgrading paragraph of each release after v0.0.1") for p in rep["proposals"])
                    and "PENDING  pins at one tag" in render_probe(rep) and "MISSING  pins at one tag" not in render_probe(rep), pins_of(rep)["detail"])
+            expect("set up and behind on the pins: the line names `/formal:migrate` and the pins",
+                   str(rep["migrate"]).startswith("run `/formal:migrate`") and str(rep["migrate"]).endswith("asks: pins"), str(rep["migrate"]))
             expect("status prints PENDING for the pins that differ and MISSING for any other item not ok",
                    status({"item": "pins at one tag", "ok": False, "need": "recommended"}) == "PENDING"
                    and status({"item": "lean", "ok": False, "need": "needed"}) == "MISSING")
             installed(ver)
             rep = probe(root)
             expect("the pins at one tag make no proposal", pins_of(rep)["ok"] and not any(p["item"] == "pins" for p in rep["proposals"]), pins_of(rep)["detail"])
+            expect("set up and current: no line on a migration", (root / "formal.toml").is_file() and rep["migrate"] is None
+                   and "/formal:migrate" not in render_probe(rep), str(rep["migrate"]))
             expect("the probe says the latest release could not be read with RESEARCH_KIT_OFFLINE set, and reads no more",
                    pins_of(rep)["detail"].startswith("the latest release could not be read (RESEARCH_KIT_OFFLINE is set)")
                    and render_probe(rep).splitlines()[-1].endswith("the probe read the root, PATH and wrote nothing"), pins_of(rep)["detail"])

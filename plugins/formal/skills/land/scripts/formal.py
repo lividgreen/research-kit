@@ -3583,7 +3583,7 @@ def latex_globs(root):
 
 def probe(root):
     """What the project and the machine have for the prover side, and what the setup needs that is
-    missing.  Writes nothing; the `formal-init` skill reads it."""
+    missing.  Writes nothing; the `init` and `migrate` skills read it."""
     env = []
     for tool, need in (("git", "required"), ("lake", "required"), ("lean", "required"), ("elan", "recommended")):
         where = shutil.which(tool)
@@ -3708,7 +3708,18 @@ def probe(root):
                               "commands": [f"copy the land skill's scripts/DeclManifest.lean over {w['dir']}/DeclManifest.lean, which differs from it "
                                            "(a release changed the generator, unless the difference is the project's own edit, kept on purpose), "
                                            "then in the workspace:"] + [build_command(w["packages"], cmds)] + cmds})
-    return {"root": str(root), "environment": env, "workspaces": workspaces, "project": proj, "proposals": proposals}
+    return {"root": str(root), "environment": env, "workspaces": workspaces, "project": proj, "proposals": proposals,
+            "migrate": migrate_pointer(root, pins, workspaces)}
+
+
+def migrate_pointer(root, pins, workspaces):
+    """The line on the move to a release, which the skills act on instead of naming items of their own: where there is no
+    formal.toml, that `/formal:init` sets the prover side up; where the pins differ or a generator is stale, what
+    `/formal:migrate` takes; else None."""
+    if not (Path(root) / "formal.toml").is_file():
+        return "no formal.toml, so the prover side is not set up and there is nothing to move: `/formal:init` sets it up"
+    what = ([] if pins["ok"] else ["pins"]) + [f"generator of {w['dir']}" for w in workspaces if w["generator_stale"]]
+    return f"run `/formal:migrate`, which takes what a move to the release asks: {', '.join(what)}" if what else None
 
 
 def status(it):
@@ -3749,6 +3760,8 @@ def render_probe(rep):
         lines.append(f"  {p['item']} [{p['need']}]:")
         for c in p["commands"]:
             lines.append(f"    {c}")
+    if rep.get("migrate"):
+        lines += ["", rep["migrate"]]
     missing = [it["item"] for it in rep["environment"] + rep["project"] if not it["ok"] and it["need"] == "required"]
     lines += ["", f"formal probe: {len(rep['workspaces'])} workspace(s); " + (f"{len(missing)} required item(s) missing: {', '.join(missing)}" if missing else "every required item is present")
               + f"; {len(rep['proposals'])} proposal(s); the probe read the root, PATH"
