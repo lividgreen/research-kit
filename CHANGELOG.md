@@ -14,6 +14,7 @@ A finding that holds a decision of the person's, a working value for a postponed
 An evidence item may now be the bare word `stated`, which a hook left at an older `rev` fails (V6).
 A `flow.toml` value of the wrong type, which an older script passed over or met with a traceback, is now refused with its key: `false` or `[]` for a path, a limit of a hand that is no whole number.
 `library citecheck`, which no hook runs, reads `Smith and others (2020)` as a citation now, and may name one that no entry answers.
+`library citecheck`, which no hook runs, reads `Smith and others (2020)` as a citation now where an entry is by Smith, so a wrong year there fails.
 
 The `research` plugin:
 
@@ -43,6 +44,9 @@ The `research` plugin:
 - `flow log add` notes, and refuses nothing, where the entry's line for this session is not what `flow run line` prints at that moment.
 - `/research:research-init` is now two skills: `/research:init` sets a project up, re-checks it and brings in its earlier material, and `/research:migrate` moves it to a new release and asks at the end whether to run the checkup.
 - The setup probe ends its upgrade section with a line naming `/research:migrate` where something is to move, and `/research:init` for a project never set up (`upgrade.migrate` under `--json`).
+- `library citecheck` reads `and others` as `et al.` where a name before it is an entry's first author, and otherwise only notes it, under `--json` in `notes`.
+- `library citecheck` lets the entries say where in a list of names a citation starts, so the `Coq` of `In Coq, Gäher and Kunze (2021)` is no longer read as its first author.
+- `library citecheck` reads a letter typed as a base letter and a combining mark as the composed one, where such a name was passed over.
 
 The `formal` plugin:
 

@@ -2490,26 +2490,26 @@ def claims(cfg, cards, docs=None):
 
 # a particle opens a surname with a capital too (El Yacoubi, Van den Broeck), and a possessive is no part of the name (Smith's)
 CITE_PARTICLES = PARTICLES | {"el"}
-# the repetitions below are counted, far past any citation written: unbounded, a long run of names takes time by its square
-CITE_NAME = r"(?:(?:%s) ){0,4}[A-ZÀ-Ž](?:(?!['’]s\b)[\w'’-])*" % "|".join(f"[{p[0].upper()}{p[0]}]{p[1:]}" for p in sorted(CITE_PARTICLES))
-CITE_JOINED = rf"{CITE_NAME}(?:–{CITE_NAME}){{0,8}}"  # an en dash joins two authors, where a hyphen stays inside one name
-CITE_AUTHORS = rf"(?P<joined>(?P<name>{CITE_NAME})(?:–{CITE_NAME}){{0,8}})(?:(?:, {CITE_JOINED}){{0,40}},? (?:and|&) {CITE_JOINED}|(?P<more> et al\.?| and others\b['’]?))?"
+# a word of a line, a possessive 's apart from the word it follows
+CITE_WORD = re.compile(r"['’]s\b|(?:(?!['’]s\b)[\w'’-])+")
+CITE_CAPITAL = re.compile(r"[A-ZÀ-Ž]")
 CITE_YEAR = r"(?:1[5-9]|20)\d\d[a-z]?|n\. ?d\.|in press|forthcoming"
-# a letter alone continues the year before it: `Smith (2001a, b)` cites 2001a and 2001b
-CITE_YEARS = rf"(?P<years>(?:{CITE_YEAR})(?:, ?(?:{CITE_YEAR}|[a-z](?=\s*(?:[,;)]|$)))){{0,40}})"
-# the names listed before the one `et al.` or `and others` follows (Kapoor, Bloom et al.): an entry is by the first of them, and the comma
-# may as well close an opening word (However, Smith et al.), so the entries say which it is
-CITE_LEAD = re.compile(rf"(?<![\w'’-])(?P<joined>(?P<name>{CITE_NAME})(?:–{CITE_NAME}){{0,8}})(?:, {CITE_JOINED}){{0,39}}, $")
-CITE_NARRATIVE = re.compile(rf"(?<![\w'’-]){CITE_AUTHORS}(?:['’]s)? \({CITE_YEARS}(?:[,;][^()]*)?\)")
-CITE_PAREN = re.compile(rf"(?<![\w'’-]){CITE_AUTHORS}(?:['’]s)?,? {CITE_YEARS}(?![\w])")
+# the years after the first of a list, a letter alone continuing the year before it: `Smith (2001a, b)` cites 2001a and 2001b
+CITE_MORE = rf", ?(?:{CITE_YEAR}|[a-z](?=\s*(?:[,;)]|$)))"
+# the year a run of names stands before: in parentheses of its own, which CITE_CLOSE ends, where a year that words follow is no part of
+# the list (1990, 2001 edition); or inside a parenthesis
+CITE_NARRATIVE = re.compile(rf" \((?P<years>(?:{CITE_YEAR})(?:{CITE_MORE}(?=[,;)]))*)")
+CITE_CLOSE = re.compile(r"(?:[,;][^()]*)?\)")
+CITE_PAREN = re.compile(rf",? (?P<years>(?:{CITE_YEAR})(?:{CITE_MORE})*)(?!\w)")
 # a possessive with words of its own before the year (Kneser's theorem (1953)): at most three, all in lower case, none a conjunction or
 # a preposition that hands the year to something else.  The year may be another's (Smith's lemma (1990)), so it is read only where an
 # entry answers both the name and the year: it cites that entry, and fails nothing of its own
-CITE_OWNED = re.compile(rf"(?<![\w'’-]){CITE_AUTHORS}(?:['’]s|(?<=s['’]))"
-                        r"(?: (?!(?:and|or|nor|but|in|since|until|before|after|during|from|by)(?![\w-]))[a-zß-öø-ÿ]+(?:-[a-zß-öø-ÿ]+)*){1,3}"
-                        rf" \({CITE_YEARS}(?:[,;][^()]*)?\)")
+CITE_OWNED_WORD = re.compile(r"[a-zß-öø-ÿ]+(?:-[a-zß-öø-ÿ]+)*")
+CITE_OWNED_ENDS = {"and", "or", "nor", "but", "in", "since", "until", "before", "after", "during", "from", "by"}
 # a numeral of a generation, which an entry writes after the surname and a text leaves off (Culik II)
 GENERATION = re.compile(r"(?<=\S) (?:II|III|IV|Jr\.?|Sr\.?)$")
+# an entry that leaves some of its authors out: no co-author can be looked up in it
+CITE_CUT = re.compile(r"\bet al\b|(?:\band|&) others\b|…|\.\.\.")
 # the capitalized words a year follows in prose that are no author: (In 2020), (March 1990)
 NOT_AUTHORS = {"in", "on", "at", "by", "since", "from", "until", "before", "after", "during", "the", "a", "an", "see", "cf",
                "january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november",
@@ -2523,34 +2523,111 @@ def year_token(text):
     return m.group(0) if m else "n.d." if t.startswith(("n. d", "n.d")) else t
 
 
-def citations(text_lines, listed):
-    """(line number, name, year, the citation as written, the name with what an en dash joins to it) of every author-year citation in the lines given:
-    `Jen (1990)`, `Jen and Rowland (1990a, b)`, `Jen et al.'s (1990)`, `Jen's (1990)`, `Jen–Rowland (1990)` and
-    inside parentheses `(Jen, 1990; see Rowland 2001, p. 4)`.  `Jen's theorem (1990)` is read where `listed(name, with what is joined,
-    year)` says an entry answers, and the first name of a list before `et al.` is read where it answers and the last does not.  A code span
-    is not read."""
-    out = []
-    for n, line in text_lines:
-        line = re.sub(r"`[^`]*`", "", line)
-        found = [(m.start(), m) for m in CITE_NARRATIVE.finditer(line)]
-        found += [(m.start(), m) for m in CITE_OWNED.finditer(line)]
-        for group in re.finditer(r"\(([^()]*)\)", line):
-            for part in group.group(1).split(";"):
-                found += [(group.start(), m) for m in CITE_PAREN.finditer(part)]
-        for _, m in sorted(found, key=lambda x: x[0]):
-            if norm(m.group("name")) in NOT_AUTHORS:
-                continue
-            year = ""
-            for y in re.split(r", ?", m.group("years")):
-                year = year[:4] + y if len(y) == 1 and year[:4].isdigit() else year_token(y)
-                name, joined = m.group("name"), m.group("joined")
-                if m.group("more") and not listed(norm(name), norm(joined), year):
-                    lead = CITE_LEAD.search(m.string[max(0, m.start() - 1000):m.start()])
-                    if lead and listed(norm(lead.group("name")), norm(lead.group("joined")), year):
-                        name, joined = lead.group("name"), lead.group("joined")
-                if m.re is not CITE_OWNED or listed(norm(name), norm(joined), year):
-                    out.append((n, name, year, m.group(0).strip(), joined))
-    return out
+def run_before(line, words, ends, at):
+    """The run of names that ends at `at` of the line, or None: names, each with what an en dash joins to it, parted by commas, `and` or
+    `&`, and at the end perhaps `et al.` or `and others`.  Returns ([(start, name, name with what is joined to it, "," or "&" for what
+    parts it from the name before)], "et al", "and others" or ""): read once, back from its year, so a long line takes time by its
+    length.  Names that commas alone part are no list (However, Smith): the last is the run."""
+    def word(i):
+        return words[i].group()
+
+    def gap(i):
+        return line[words[i - 1].end():words[i].start()]
+
+    def name_from(i):  # the word the name at i starts at, its particles taken in
+        while i and gap(i) == " " and word(i - 1)[0].lower() + word(i - 1)[1:] in CITE_PARTICLES:
+            i -= 1
+        return i
+
+    if line[at - 2:at] in ("'s", "’s"):
+        at -= 2
+    dot = line[at - 1:at] == "."
+    i, tail = ends.get(at - dot), ""
+    if i is None:
+        return None
+    if i >= 2 and gap(i) == " " and (word(i - 1), word(i)) == ("et", "al"):
+        tail = "et al"
+    elif i >= 2 and not dot and gap(i) == " " and word(i - 1) == "and" and word(i) in ("others", "others'", "others’"):
+        tail = "and others"
+    if tail:
+        if gap(i - 1) not in (" ", ", "):
+            return None
+        i -= 2
+    elif dot:
+        return None
+    items = []
+    while CITE_CAPITAL.match(word(i)):
+        first = own = name_from(i)
+        while first and gap(first) == "–" and CITE_CAPITAL.match(word(first - 1)):
+            own, first = first, name_from(first - 1)
+        end = words[i].end()
+        name_end = end if own == first else words[own - 1].end()  # the first of what an en dash joins
+        start, before, sep = words[first].start(), first - 1, ""
+        if first:
+            between = gap(first)
+            if between == ", ":
+                sep = ","
+            elif between in (" & ", ", & "):
+                sep = "&"
+            elif between == " " and word(before) == "and" and before and gap(before) in (" ", ", "):
+                sep, before = "&", before - 1
+        if not sep or not CITE_CAPITAL.match(word(before)):
+            items.append((start, line[start:name_end], line[start:end], ""))
+            break
+        items.append((start, line[start:name_end], line[start:end], sep))
+        i = before
+    if not items:
+        return None
+    items.reverse()
+    if not tail and len(items) > 1 and items[-1][3] == ",":
+        items = items[-1:]
+    return items, tail
+
+
+def owner_end(line, words, ends, at):
+    """Where a possessive ends that one to three words of its own part from `at`, or None."""
+    i = ends.get(at)
+    for _ in range(3):
+        if not i or not CITE_OWNED_WORD.fullmatch(words[i].group()) or words[i].group() in CITE_OWNED_ENDS:
+            return None
+        end = words[i].start() - 1
+        if line[end:end + 1] != " ":
+            return None
+        if line[end - 2:end] in ("'s", "’s", "s'", "s’"):
+            return end
+        i = ends.get(end)
+    return None
+
+
+def cited_runs(line):
+    """(position, the text read, the run's names, its tail, whether words part its possessive from the year, the years, the end of the
+    citation) of every run of names a year follows, in the line's order."""
+    def split(text):
+        words = list(CITE_WORD.finditer(text))
+        return words, {m.end(): i for i, m in enumerate(words)}
+
+    found, words, ends = [], None, None
+    for m in CITE_NARRATIVE.finditer(line):
+        close = CITE_CLOSE.match(line, m.end())
+        if not close:
+            continue
+        if words is None:
+            words, ends = split(line)
+        run, owned = run_before(line, words, ends, m.start()), False
+        if not run:
+            end = owner_end(line, words, ends, m.start())
+            run, owned = run_before(line, words, ends, end) if end else None, True
+        if run:
+            found.append((run[0][0][0], line, *run, owned, m.group("years"), close.end()))
+    for group in re.finditer(r"\(([^()]*)\)", line):
+        for part in group.group(1).split(";"):
+            read = None
+            for m in CITE_PAREN.finditer(part):
+                read = read or split(part)
+                run = run_before(part, *read, m.start())
+                if run:
+                    found.append((group.start(), part, *run, False, m.group("years"), m.end()))
+    return sorted(found, key=lambda x: x[0])
 
 
 def no_surname(name):
@@ -2561,22 +2638,82 @@ def no_surname(name):
         or any(sum(c.isupper() for c in part) >= 3 for part in word.split("-"))
 
 
-def answers(surname_, name):
-    """Whether an entry's first surname, normalized, answers a cited name, normalized: the name is the surname or its last words, or
-    the surname behind the particles the name opens with (`De Jong` cited, `Jong, P. de` listed)."""
-    words = name.split()
-    rest = next((i for i, w in enumerate(words) if w not in CITE_PARTICLES), len(words))
-    return surname_ == name or surname_.endswith(" " + name) or any(surname_ == " ".join(words[i:]) for i in range(1, rest + 1))
+def surname_index(surnames):
+    """The entries a cited name is of, found without a pass over them for each name: `surnames` is (entry, surname) pairs, and the
+    function returned maps a normalized name to the set of its entries.  The name is a surname or its last words, or the surname behind
+    the particles the name opens with (`De Jong` cited, `Jong, P. de` listed)."""
+    ends, whole, widest = {}, {}, 0
+    for i, sur in surnames:
+        words = sur.split()
+        widest = max(widest, len(words))
+        whole.setdefault(sur, set()).add(i)
+        for k in range(len(words)):
+            ends.setdefault(" ".join(words[k:]), set()).add(i)
+
+    def answered(name):
+        words = name.split()
+        found = set(ends.get(name, ()))
+        for k in range(1, len(words)):
+            if words[k - 1] not in CITE_PARTICLES:
+                break
+            if len(words) - k <= widest:
+                found |= whole.get(" ".join(words[k:]), set())
+        return found
+
+    return answered
+
+
+def run_shape(items, tail, names, borne, authored, year_of):
+    """What a run of names and the entries say before a year is asked, gone over once however many years follow it: where the closing
+    list starts (the last name before `et al.`), the places a citation can start, the first and last place of each name, the names
+    from the last place back, the names an entry is by from the first, the entries by a name of the run, by year, and for each entry
+    the names of the run it is an author of.  `borne(name)` is the entries whose first author is the name, `authored(name)` the ones
+    that list it.  An opening word ends in a comma (However, Kapoor, Bloom and Lee), so a later name starts a citation behind a comma
+    alone, or where the closing list does."""
+    closing = len(items) - 1 if tail else max((k for k in range(1, len(items) - 1) if items[k][3] == "&"), default=0)
+    starts = {0, closing} | {k for k, item in enumerate(items) if item[3] == ","}
+    where, cand, written = {}, {}, {}
+    for k, name in enumerate(names):
+        where[name] = (where.get(name, (k, k))[0], k)
+    for name in where:
+        for i in borne(name):
+            cand.setdefault(year_of(i), set()).add(i)
+        for i in authored(name):
+            written.setdefault(i, set()).add(name)
+    back = sorted(where, key=lambda name: -where[name][1])
+    return closing, starts, where, back, [name for name in where if borne(name)], cand, written
+
+
+def citation_index(names, shape, year, borne, cut):
+    """Which name of a run the citation of one year starts at, or None: the document's entries say so, and no list of opening words.
+    `cut(i)` is whether entry i leaves authors out, so that none after its first can be missed in it.  The leftmost name an entry is
+    by, with every later name an author of it and none before, starts the citation.  Where no entry has the whole of what follows a
+    name, the first name answers alone, and then the name the closing list starts at."""
+    closing, starts, where, back, _, cand, written = shape
+    dated, best = cand.get(year, ()), None
+    if len(names) == 1:
+        return 0 if dated else None
+    for i in dated:
+        here = written.get(i, set())
+        unwritten = 0 if cut(i) else next((where[name][1] for name in back if name not in here), 0)
+        for k in (0, min((where[name][0] for name in here), default=0)):
+            if k >= unwritten and k in starts and i in borne(names[k]) and (best is None or k < best):
+                best = k
+    if best is not None:
+        return best
+    return next((k for k in (0, closing) if borne(names[k]) & dated), None) if dated else None
 
 
 def citecheck(cfg, files):
     """Every author-year citation of each file's text that no entry of its references section answers, and every
-    entry its text never cites, as problems; and the counts the coverage line says.  A citation is answered by
-    an entry whose first author's surname is the cited name and whose date is the cited one, a letter suffix
-    (1990a) included; a second author's name answers nothing.  A name written as no surname is (NeurIPS 2019,
-    Q3 2021) is read as a citation only where an entry's first author bears it (OECD)."""
-    problems, n_cites, n_entries = [], 0, 0
+    entry its text never cites, as problems; the runs ending `and others` read as no citation, as notes; and the counts the
+    coverage line says.  A citation is answered by an entry whose first author's surname is the cited name and whose date is
+    the cited one, a letter suffix (1990a) included; a second author's name answers nothing, and says only where a run of
+    names starts.  A code span is not read.  A name written as no surname is (NeurIPS 2019, Q3 2021) is read as a citation
+    only where an entry's first author bears it (OECD)."""
+    problems, notes, n_cites, n_entries = [], [], 0, 0
     for f in files:
+        doc = rel(cfg, f)
         lines = f.read_text(encoding="utf-8", errors="replace").split("\n")
         under = {n for _, n, _ in reference_lines(cfg, [f])}
         heading = {n for n, l in enumerate(lines, 1) if re.match(r"^## %s\s*$" % re.escape(cfg.entry_heading), l)}
@@ -2590,32 +2727,90 @@ def citecheck(cfg, files):
             text = [(n, l) for n, l in text if n > end + 1]
         entries = []
         for e in reference_entries(cfg, [f]):
-            first = re.split(r",| and | & ", e["authors"])[0].strip()  # the first author's surname alone
-            surs = {norm(first), norm(GENERATION.sub("", first))}  # `Culik II` answers to Culik too
-            entries.append((surs, year_token(entry_match(e["raw"]).group(2)), e))
-        firsts = {sur for surs, _, _ in entries for sur in surs}
+            names = [a.strip() for a in re.split(r",|;| and | & |…|\.\.\.", e["authors"])]
+            surs = {norm(names[0]), norm(GENERATION.sub("", names[0]))}  # `Culik II` answers to Culik too
+            authors = {norm(x) for a in names for x in (a, GENERATION.sub("", a))} - {""}
+            entries.append((surs, year_token(entry_match(e["raw"]).group(2)), e, authors, bool(CITE_CUT.search(e["authors"]))))
+        firsts = {sur for surs, *_ in entries for sur in surs}
+        answered = surname_index((i, sur) for i, (surs, *_) in enumerate(entries) for sur in surs)
+        listed = surname_index((i, sur) for i, (_, _, _, authors, _) in enumerate(entries) for sur in authors)
+        dated = {y for _, y, *_ in entries}
+        memo, spelled = {}, {}
 
-        def answering(who, whole, year):
-            return [i for i, (surs, y, _) in enumerate(entries) if y == year and any(answers(s, who) or answers(s, whole) for s in surs)]
+        def plain(name):  # `norm`, once for each name however often the text repeats it
+            if name not in spelled:
+                spelled[name] = norm(name)
+            return spelled[name]
 
-        cited = [c for c in citations(text, answering) if not no_surname(c[1]) or norm(c[1]) in firsts]
-        n_cites, n_entries = n_cites + len(cited), n_entries + len(entries)
+        def quoted(said):  # a message quotes a citation, not a line: one run may stand before thousands of years
+            return said if len(said) <= 300 else said[:300] + "…"
+
+        def known(key, ask):
+            if key not in memo:
+                memo[key] = ask()
+            return memo[key]
+
+        def borne(who):  # the entries, of any year, that are by a name
+            return known(who, lambda: answered(who[0]) | answered(who[1]))
+
+        def authored(who):  # `who` is a name and the name with what an en dash joins to it: one person's name typed with one is the whole
+            return listed(who[0]) | listed(who[1])
+
+        def answering(who, year):
+            return known((who, year), lambda: sorted(i for i in borne(who) if entries[i][1] == year))
+
+        def uncounted(name):  # a month or an opening word before a year, or a venue's or a quarter's name that no entry bears
+            return plain(name) in NOT_AUTHORS or (no_surname(name) and plain(name) not in firsts)
+
         hit = set()
-        for n, name, year, said, joined in cited:
-            who, whole = norm(name), norm(joined)  # one person's name typed with an en dash is the whole of it
-            match = answering(who, whole, year)
-            hit.update(match)
-            if not match:
-                problems.append({"code": "CITE", "key": None, "path": f"{rel(cfg, f)}:{n}",
-                                 "msg": f"{said}: no entry under `## {cfg.entry_heading}` is by {name} and dated {year}"})
-        for i, (_, _, e) in enumerate(entries):
+        for n, line in text:
+            line = unicodedata.normalize("NFC", re.sub(r"`[^`]*`", "", line))  # a combining mark would split a name in two
+            for _, part, items, tail, owned, years, end in cited_runs(line):
+                keys = [(plain(name), plain(joined)) for _, name, joined, _ in items]
+
+                year, read, nobody = "", {}, tail == "and others" and not any(map(borne, keys))
+                shape = run_shape(items, tail, keys, borne, authored, lambda i: entries[i][1])
+                closing, _, where, _, known_names, _, _ = shape
+                for y in re.split(r", ?", years):
+                    year = year[:4] + y if len(y) == 1 and year[:4].isdigit() else year_token(y)
+                    # the years no entry has are all read alike, so a run is gone over once for each year of the entries at most
+                    of = year if year in dated else ""
+                    if of not in read:
+                        at = citation_index(keys, shape, of, borne, lambda i: entries[i][4])
+                        found = at is not None
+                        if not found:  # the name a reader would look for: one an entry is by under another year
+                            at = next((where[name][0] for name in known_names if not answering(name, of)), closing)
+                            while keys[at][0] in NOT_AUTHORS and at + 1 < len(items) and items[at + 1][3] == ",":  # In March, Smith and Lee
+                                at += 1
+                        # the rest is the run's and not the year's, and each takes time by the name's length
+                        start, name = items[at][0], items[at][1]
+                        read[of] = found, uncounted(name), keys[at], quoted(name), quoted(part[start:end].strip())
+                    found, skipped, who, name, said = read[of]
+                    if not found:
+                        if owned:
+                            continue
+                        if nobody:
+                            if not uncounted(items[closing][1]):
+                                notes.append({"path": f"{doc}:{n}", "msg": f"{quoted(part[items[0][0]:end].strip())} is read as no citation: "
+                                              f"no entry is by {quoted(' or '.join(name for _, name, _, _ in items))}"})
+                            break
+                    if skipped:
+                        continue
+                    n_cites += 1
+                    match = answering(who, year)
+                    hit.update(match)
+                    if not match:
+                        problems.append({"code": "CITE", "key": None, "path": f"{doc}:{n}",
+                                         "msg": f"{said}: no entry under `## {cfg.entry_heading}` is by {name} and dated {year}"})
+        n_entries += len(entries)
+        for i, (_, _, e, *_) in enumerate(entries):
             if i not in hit:
-                problems.append({"code": "CITE", "key": None, "path": f"{rel(cfg, f)}:{e['line']}",
+                problems.append({"code": "CITE", "key": None, "path": f"{doc}:{e['line']}",
                                  "msg": f"the entry {e['entry'][:160]} is cited nowhere in the text"})
         for doc, n, line in unread_lines(cfg, [f]):
             problems.append({"code": "CITE", "key": None, "path": f"{doc}:{n}",
                              "msg": f"a line written like an entry is not read as one, so no citation reaches it: {line.strip()[:160]}"})
-    return sorted(problems, key=lambda p: (p["path"].rsplit(":", 1)[0], int(p["path"].rsplit(":", 1)[1]))), n_cites, n_entries
+    return sorted(problems, key=lambda p: (p["path"].rsplit(":", 1)[0], int(p["path"].rsplit(":", 1)[1]))), notes, n_cites, n_entries
 
 
 # --- online: resolvers answering candidates; nothing below is reached from `check` ---
@@ -4564,9 +4759,9 @@ def _dispatch(cfg, a, today, as_json, quiet):
             for f in files:
                 if not f.is_file():
                     raise NotRun(f"{f}: no such file")
-            problems, n_cites, n_entries = citecheck(cfg, files)
-            out.update({"problems": problems, "coverage": {"documents": len(files), "citations": n_cites, "entries": n_entries}})
-            for p in problems:
+            problems, notes, n_cites, n_entries = citecheck(cfg, files)
+            out.update({"problems": problems, "notes": notes, "coverage": {"documents": len(files), "citations": n_cites, "entries": n_entries}})
+            for p in problems + notes:
                 emit(f"{p['path']}: {p['msg']}")
             emit(f"citecheck: {len(files)} document(s), {n_cites} author-year citation(s) in their text, {n_entries} "
                  f"entr{'y' if n_entries == 1 else 'ies'} under `## {cfg.entry_heading}`; {len(problems)} problem(s); "
