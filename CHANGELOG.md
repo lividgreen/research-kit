@@ -13,7 +13,6 @@ A finding that holds a decision of the person's, a working value for a postponed
 `flow find --form stated --only` and `flow find --exception` are where to look for such findings first, and `/research:checkup`, which the migration offers at its end, reads the records and proposes the rest.
 An evidence item may now be the bare word `stated`, which a hook left at an older `rev` fails (V6).
 A `flow.toml` value of the wrong type, which an older script passed over or met with a traceback, is now refused with its key: `false` or `[]` for a path, a limit of a hand that is no whole number.
-`library citecheck`, which no hook runs, reads `Smith and others (2020)` as a citation now, and may name one that no entry answers.
 `library citecheck`, which no hook runs, reads `Smith and others (2020)` as a citation now where an entry is by Smith, so a wrong year there fails.
 
 The `research` plugin:
@@ -33,9 +32,10 @@ The `research` plugin:
 - A landing mints a finding for each result that is one by the kinds' test, whether or not a record names it yet, and what a design round decided is no finding.
 - The setup writes into the project's instructions where its decisions go.
 - `library citecheck` lets a text leave off a `II`, `III`, `IV`, `Jr` or `Sr` an entry writes after the first surname, so `Culik II, K.` answers `Culik (1988)`.
-- `library citecheck` reads `and others` as it reads `et al.`.
-- `library citecheck` answers a list of names before `et al.` or `and others`, as `Kapoor, Bloom et al. (2017)`, by the first of them where no entry answers the last.
 - `library citecheck` reads a possessive with up to three lower-case words before the year, as `Kneser's theorem (1953)`, where an entry answers the name and the year, and fails nothing for it otherwise.
+- `library citecheck` lets the entries say where in a list of names a citation starts, so the `Coq` of `In Coq, Gäher and Kunze (2021)` is no longer read as its first author; where the entry leaves authors out, a note says that the later names are not checked.
+- `library citecheck` reads `Smith and others (2020)` as `Smith et al. (2020)` where an entry is by Smith; where no entry is by a name before it, `and others` is prose, which fails nothing and is noted, under `--json` in `notes`.
+- `library citecheck` reads a letter typed as a base letter and a combining mark as the composed one, where such a name was passed over.
 - `/research:checkup` is a new skill: it reads the records against what they are for, reports with counts and a plan before it writes anything, and applies on your word the parts you take.
 - `flow reflow --as DEST DRAFT --under HEADING` checks a draft as standing at the end of DEST's section of that heading, so a reference entry is kept whole where something follows the references.
 - A value in `flow.toml` of the wrong type, a NUL in a path and a log that is a directory are each refused with their key, where a command read the value as unset or ended in a traceback.
@@ -44,10 +44,6 @@ The `research` plugin:
 - `flow log add` notes, and refuses nothing, where the entry's line for this session is not what `flow run line` prints at that moment.
 - `/research:research-init` is now two skills: `/research:init` sets a project up, re-checks it and brings in its earlier material, and `/research:migrate` moves it to a new release and asks at the end whether to run the checkup.
 - The setup probe ends its upgrade section with a line naming `/research:migrate` where something is to move, and `/research:init` for a project never set up (`upgrade.migrate` under `--json`).
-- `library citecheck` reads `and others` as `et al.` where a name before it is an entry's first author, and otherwise only notes it, under `--json` in `notes`.
-- `library citecheck` lets the entries say where in a list of names a citation starts, so the `Coq` of `In Coq, Gäher and Kunze (2021)` is no longer read as its first author.
-- `library citecheck` reads a letter typed as a base letter and a combining mark as the composed one, where such a name was passed over.
-- `library citecheck` lets the entries say where in a list of names a citation starts, so the `Coq` of `In Coq, Gäher and Kunze (2021)` is no longer read as its first author; where the entry leaves authors out, a note says that the later names are not checked.
 
 The `formal` plugin:
 
