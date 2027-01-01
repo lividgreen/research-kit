@@ -96,6 +96,7 @@ How the question is put and what each option says is `references/forms.md`.
 - Nothing is installed without the person's word, and a proposal or an upgrade step is shown as the command that would run.
 - Every run re-checks everything the setup covers that exists — the bindings files, the instructions section, the hook block — against the project as it stands, and adds what is missing; a project set up before is set up again the same way, never taken as done because its files are present.
 - The instructions state no card, and no description of what the project is about; a sentence that restates one is named at the re-check, never rewritten unasked.
+- The instructions say where the project's decisions go, since no record holds one; a section that does not say it is named at the re-check, with the place proposed.
 - Nothing that exists is overwritten without the person's word: a bindings file (`--force` only when they ask), an instructions section, a hook block naming the kit; what is stale in one is named with the edit proposed.
 - The probe is the evidence for what it reads — the machine, which files are present, the pins, the upgrade steps: a required item it reports missing is not talked around; a file it reports present is still read by the agent, since presence says nothing of what it holds.
 - The setup ends with the two checks green or the report saying which problem stands.

@@ -28,6 +28,7 @@ Name what kind of thing is being designed (content with claims, a formal target,
 Never invent a parallel records directory: a second taxonomy rots outside whatever coverage the project's checks provide.
 Where the project runs a typed record flow, a design round on a question is the held question itself: its record is a dated note on the question (`flow note Q --body FILE`), the discarded options one line each inside it, no design task is minted for the round, and tasks are minted where a piece of the work is too big.
 A round on no question, on tooling or a process, is a task tagged `design`, drawn before the round and closed by its make or abort with the round record as its resolution and the discarded options one line each inside it, and what such a round produced (findings with evidence, tasks, questions, ideas) is minted after that closing transition.
+What a round decided is in its record and is no finding; a finding is minted only for what the round found out, with its conditions.
 
 ## 3. The design bar
 

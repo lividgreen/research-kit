@@ -1,6 +1,6 @@
 ---
 name: flow
-description: The typed flow of research work — ideas, tasks, questions, findings whose evidence a machine resolves, the goals the owner forms and the directions they set, one Markdown record each, linked by references and four links with a rule, moved through the `flow` CLI, with a validator, a generated index with a ranked next list, and a cold-start bundle. Use when reading a project's records to pick up work, when the person says an idea, a question or a task of their own in a session, when minting an idea, a question, a task, a finding, a goal or a direction, drawing or closing a task, answering, closing or reopening a question, removing a finding found false, adding evidence, reaching or giving up a goal, dropping a direction, parking or blocking a record, linking records, ranking the next list, or restructuring the records. The project's own instructions bind the directory, the prefixes and the gates through `flow.toml`; this skill names none of them.
+description: The typed flow of research work — ideas, tasks, questions, findings whose evidence a machine resolves, the goals the owner forms and the directions they set, one Markdown record each, linked by references and four links with a rule, moved through the `flow` CLI, with a validator, a generated index with a ranked next list, and a cold-start bundle. Use when reading a project's records to pick up work, when the person says an idea, a question or a task of their own in a session, when minting an idea, a question, a task, a finding, a goal or a direction, drawing or closing a task, answering, closing or reopening a question, removing a card that was wrongly created, adding evidence, reaching or giving up a goal, dropping a direction, parking or blocking a record, linking records, ranking the next list, or restructuring the records. The project's own instructions bind the directory, the prefixes and the gates through `flow.toml`; this skill names none of them.
 license: Apache-2.0
 compatibility: Python 3.11 or later, standard library only. Optional - markdownlint on PATH (a write that adds a violation is reverted), git (the log's part of the freeze check), a project reflow module (one sentence per line; built in otherwise); a resolver for the findings' formal evidence (the formal plugin's, where a formal.toml stands), a probes register and a reference library, without which formal, probe and peer-reviewed evidence is reported unchecked.
 metadata:
@@ -15,6 +15,26 @@ The records hold data only; rules live in the project's instructions, the skills
 `scripts/flow.py` beside this file is the CLI, the validator and the index generator, the selftest in `flow_selftest.py` beside it; `flow …` below is that script run by its path from the project root (`python3 ${CLAUDE_PLUGIN_ROOT}/skills/flow/scripts/flow.py …` under Claude Code), never a `flow` found on PATH, which may be another version.
 `flow.toml` at the project root binds the paths and the vocabulary.
 
+## What the records are for
+
+The records hold research and the work around it: what the project set out to find, the work toward it, and what it found.
+Taken out of the project, the standing findings together are what the research knows on that day, and each reads alone: under these conditions or parameters this is or was true, or gave these numbers.
+Every finding meets two conditions, whatever its evidence: it is portable, it can live without the project; and it is consistent, it contradicts no standing finding.
+A finding is a fact, and a ruling is a demand on the project: a fact can be true or false and cannot be obeyed, and a demand can be obeyed or broken and cannot be true or false.
+"The page is written in British spelling" is a fact, and "The page must be written in British spelling" is a ruling.
+A ruling makes a rule, a specification or an instruction of the project; it may steer the research and is no part of its result, so no finding states one, and nothing is done because a finding says so.
+That a ruling was made, like anything else the project did, built, changed or decided, is the project's own history, a line of its log, and no finding: "The owner ruled on 2026-12-10 that the page covers n up to 12".
+What someone said is another matter: their words, recorded as said, may be a finding, whoever they are and whatever the words ask for, since recorded words oblige nobody.
+"The owner said that n up to 12 works well for us" may be one, and so may "The client said the report should be set in Times New Roman", which the client may say otherwise tomorrow and which becomes a specification only when the project decides so, where it keeps its specifications.
+A fact that cannot be validated is accepted as stated, its form `stated`: it needs no reference, and who said it, when and why are no condition of it and usually help.
+A decision of the person's is no kind of record, and the kit keeps no card for one, on purpose: a decision may change often and a finding is stable, which is the line between the two.
+Where a decision goes is the project's to say: a standing rule into its instructions file (`CLAUDE.md`, `AGENTS.md`), a decision with its reasons into a document of the project's own, one that holds for a while and that no session on another machine needs into the agent's memory, or another place the project's instructions name.
+A goal and a direction alone hold the person's word, on where the research goes, and nothing else of theirs is put there.
+A card still carries what was decided about that card, as its history and never as its claim: the person's answer in a dated note on the card it moves, a choice that holds for one case in the task's resolution, the reason of a park, a block or a removal, an exception's note, the tag `do-not-reopen`.
+A decision still to be made is work, the person's, and is a task in their deck; once it is made, its resolution says what was chosen, and a decision that outlives the task is written where the project keeps its decisions.
+What a task built, changed or chose is said in its resolution and the log, and is no finding; what the work found out is.
+The `checkup` skill reads a project's records against this part and proposes what to change.
+
 ## The kinds
 
 | Kind | What it is | States |
@@ -22,14 +42,18 @@ The records hold data only; rules live in the project's instructions, the skills
 | idea | a thought not yet formed, the early stage of anything: it may become any other card, several of them, or a decision of the project's outside the research, and may stay an idea; a card is better small, so an idea that holds several things is split where that makes sense | open, consumed, removed |
 | question | what we think we have to answer to move the research; its body says what counts as an answer, or points at where that is stated | open, answered, wrong, impossible, removed |
 | task | a unit of work one owner can finish within its size: a design round, a prose sweep, upkeep, a community item; its body says what done means | open, done, aborted, removed |
-| finding | a CHECKABLE claim: each item of its evidence names its form and its target, `formal:Lib/Foo.lean#decl`, and the forms it carries are its trust | standing, removed |
+| finding | a result of the research, a claim that is true or false and names its conditions: under these conditions or parameters this is or was true, or gave these numbers; each item of its evidence names its form and its target, `formal:Lib/Foo.lean#decl`, the bare word `stated` alone needing no target, and the forms it carries are its trust | standing, removed |
 | goal | a destination the owner commits to: its title names the outcome, its body what reached means and how far out it lies | open, reached, given_up |
 | direction | the owner's dated statement of where the research moves, its name the title and their words the body | open, closed |
 
 Distinguishing tests: can one owner finish it within its size? then it is a task, not an idea.
 Is it a thing you want to know rather than a thing to do? then it is a question.
 Can you say what would count as an answer? then it is a question, not an idea.
-Can its evidence be named in a form the project accepts and resolved by a machine where the form allows? then it is a finding; otherwise it is a claim inside a task's resolution until it earns evidence.
+Can its evidence be named in a form the project accepts and resolved by a machine where the form allows? then it may be a finding, by the next test; otherwise it is a claim inside a task's resolution until it earns evidence.
+And can it live without the project, read as true by someone who has only the findings, its title and summary naming the conditions that bound it? then it is a finding; a demand on the project is a ruling and no record, what the project did, built, changed or decided is a line of its log, and a result that the project's next change makes untrue was written without its conditions: it is restated with them, the day, the machine or the parameters it was measured at.
+A detail that only the project explains, a commit of its own, a card's id, is taken out of a finding's words; where a version matters, a dataset's for one, it is a `reference` item of the evidence, the link to the repository and the commit, the project's own included.
+Whether another record names a finding is no part of the test, in either direction: a sound finding may be used nowhere yet, and one wrongly created may be named by many.
+A finding that contradicts a standing one is not minted beside it: the two are settled first, the earlier one removed where it is overtaken or shown not to hold, or, where both are facts accepted as stated, each written with who said it and when, so that both stand.
 Name the form, among `[evidence] forms`, that the answering finding's evidence would take: where none could, it is no question in this project.
 A card that reads "whether to do X" is restated as what doing X would show, which is a question; where nothing is left to find out it is an idea, the decision itself never being a record.
 A conjecture is a question tagged `conjecture` (`flow question … --tag conjecture`), never a finding; a dead end is an aborted task's resolution, never a finding.
@@ -97,7 +121,7 @@ A task it spawns may be a side story, off the list (`flow rank T --clear`); it b
 A design round on a question is the held question itself: its record is a dated note on the question (`flow note Q --body FILE`), its discarded options one line each inside it, and no design task is minted for the round; the round mints tasks where a piece of the work is too big.
 Where a round changes what a card asks or where it stands, the session restates it in the same turn (`flow restate`), so the next reader meets the present state before the history.
 A round on no question, on tooling or a process, is a task tagged `design`, its record the resolution.
-A decision of the person's with many tasks behind it is its design task and the tasks that reference it, the decision written where the project keeps its rules and in the log, and a goal only where the person commits to the outcome as one; no question is minted to group them.
+A decision of the person's with many tasks behind it is its design task and the tasks that reference it, the decision written where the project keeps its decisions and in the log, and a goal only where the person commits to the outcome as one; no question is minted to group them.
 Where the agent needs the person's answer it asks, with its question tool where it has one, in the turn it meets the decision.
 Before it asks, or puts a decision to the person's deck, it applies the `method` skill's test under "Working with the owner": a choice a test settles is the agent's, run, decided and recorded, and what is correct is never put to the person as a choice.
 If the person answers, the work goes on, the answer written into the card's body (`flow note`) and the log entry.
@@ -108,7 +132,7 @@ A standing rule of the project goes into the project's instructions file, where 
 A change of aim is written on the goal or the direction it changes (`flow set`, `flow note`), or a new one is minted on the person's word.
 Something that was found out is a finding.
 A choice that holds for this one case stays in the task's resolution, where `flow about` finds it.
-The word "ruling" is not used for a record.
+No card is minted to hold a decision, whoever made it, and no finding states one; a goal and a direction alone hold the person's word, on where the research goes, and the word "ruling" is not used for a record ("What the records are for", above).
 A card whose remaining steps are the person's own work is passed to their deck (`flow pass ID --to owner --note "…"`, the note saying why), and leaves the agent's hand at that moment.
 Parking stays for a card set down by decision, and for nothing waited on: a date and an outside event's words are items of a block.
 Deviations are the person's to rule and the agent's to propose: drawing a card in the middle of a session, taking another after one that took little effort, or drawing a task straight from the deck for a prover that runs in parallel while the session works on something else.
@@ -130,7 +154,8 @@ Elsewhere, where they name no kind and the agent is not sure, it proposes the ki
 The agent writes the body first, from the dialog, keeping the person's words and adding context where it is needed, then derives the title and the summary from it as "Writing a title and a summary" (`references/mints.md`) says, and mints with `--body`, which a mint of an idea, a question or a task is refused without; the source says the record came from the person, and the day, `--source "the person, 2026-03-02"`.
 The card is minted into a deck, and is drawn, `flow draw ID --owner agent`, only where the person's message asks for work on it now, as any card is.
 An idea is then worked as "The mints" (`references/mints.md`) says: what it produces names it with `--ref`, and `flow consume IDEA` closes it once it is folded.
-An idea that became a decision of the project's and produced no card is removed, `flow remove IDEA --reason R`, with that as its reason, the decision written where the project keeps its rules and in the log.
+An idea that became a decision of the project's and produced no card is removed, `flow remove IDEA --reason "Dropped: it became a decision, written at PLACE"`, the decision written where the project keeps its decisions and in the log.
+An idea the person asks to postpone stays an idea and gains no wait, an idea being never parked or blocked: the postponement is a decision about that card, written where the project keeps its decisions, the agent's memory where its instructions name nothing else, with what it waits for, and as a dated note on the idea; its rank is cleared (`flow rank IDEA --clear`), one held in a hand is returned (`flow return IDEA --note "…"`), and no ranking places it again until what it waits for has come.
 
 ## Reading discipline
 
@@ -142,7 +167,7 @@ Then the generated index, which lists the ranked list with each question's `serv
 Locate records with `flow find --words "…"`, which ranks the records that hold the words, the title's before the summary's before the body's, the first twenty unless `--top N` asks for more, with `flow find`'s filters or with `flow show ID`; open record files only by ID.
 `flow about` gives the records nearest its subject first, within the same budget `flow show` keeps to.
 Before a session analyses, reviews or plans on a subject, it collects what the records hold on it, with `flow about` on the subject's question, task or finding, and its report opens with what it found.
-"Not measured", "not ruled", "never decided" and "no record tracks it" are written only after a search, and the sentence names the search (`flow about …`, `flow find --grep …`).
+"Not measured" and "no record tracks it" are written only after a search of the records (`flow about …`, `flow find --grep …`), and "not ruled" and "never decided" only after a read of the place the project keeps its decisions as well; the sentence names what was read.
 Never glob the record directories, and never read a record directory whole.
 A session starts with `flow state` and then does what the person's message asks; where the message leaves open what to do, the agent recommends the next moves, the `whatsnext` skill among them.
 The `whatsnext` skill reviews the agent's hand, reads the inbox, proposes what to make of each item, ranks under the focus the person gives, and refills the hand by rank; it runs when the person asks what is next, when the agent recommends it and the person agrees, or when the ranked list is empty.
@@ -164,6 +189,7 @@ A body refers to a repository path, a document, a probe, a dataset, by a Markdow
 A URL is prose to that check alone: markdownlint refuses a bare address in prose (MD034), which is written `<https://example.org>`, with its scheme, or between backticks.
 The front matter is the subset of YAML the script writes: plain scalars, single-quoted strings (a quote doubled inside), double-quoted strings with escapes, `null`, `true`/`false`, integers, block lists (`- item`) and one-level maps; a hand edit stays inside that subset, and `flow check` reads every record back.
 A record points at where its subject is STATED and never restates it, because the statement moves and a copy does not.
+A finding is the one record that says its subject: its title and summary state the claim with the conditions that bound it, the regime, the range, the version, and never less than the statement does; where the conditions are the hypotheses of a statement a machine checked or a document numbers, the evidence item is where they stand in full.
 A design record is never authority: a record points at a round for its reasoning or its history, never cites it for a rule, a criterion or a method, since the criteria a round fixed bound that round alone.
 Run `flow check` before committing; the project's hook runs `flow check --staged`, the same check on the index, as well.
 

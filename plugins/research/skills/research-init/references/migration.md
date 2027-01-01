@@ -9,12 +9,12 @@ The `flow` and `library` skills define what the records and the cards are; this 
    Read what the project keeps and where, and propose the mapping in one message: each source, what it becomes, what stays where it is.
    Nothing is written before the person's word, as with the rest of the setup.
 2. **Classify by the kinds' own tests, not by the old file's labels.**
-   A thing to do is a task, a thing to know is a question, a raw signal is an idea, a claim whose evidence a machine resolves is a finding.
+   A thing to do is a task, a thing to know is a question, a raw signal is an idea, a result that names its conditions and whose evidence a machine resolves where its form allows is a finding, and a decision is none of them: it stays where the project keeps its decisions.
    A claim with no such evidence is never a finding: it stays prose where it stands, or becomes the task that would earn it evidence.
    An item that fits no kind is left where it is and named in the report.
 3. **Carry the open work and every finding.**
    What is open now becomes ideas, questions and tasks; work that is settled stays in the old files and in git, and a record points at it rather than copying it.
-   Findings stand until one is found false, so they are not the history to leave behind: every committed measurement, evaluation or result whose evidence resolves today is a finding, the oldest as well as the newest, and a survey that mints only the recent ones leaves the rest out silently.
+   A finding that names its conditions does not go stale, so findings are not the history to leave behind: every committed measurement, evaluation or result that is a finding by the kinds' test and whose evidence resolves today is minted, the oldest as well as the newest, and a survey that mints only the recent ones leaves the rest out silently.
    A finding is minted only where its evidence resolves today; a result whose evidence does not resolve stays prose, as principle 2 says.
 4. **Through the tools wherever a command exists.**
    Records are made with `flow` and cards with `library`, so they are valid by construction.
@@ -32,7 +32,7 @@ A project whose results are Markdown tables of measured rates in its reports, wi
 
 - A table under a heading is cited by the heading's anchor, `statistical:reports/latency.md#measured-rates-2026-10`, the anchor GitHub gives it; a report that is one result is cited by its path alone, `statistical:reports/latency.md`.
 - A table whose first column carries the project's own ids, its rounds or its runs (`A2`, `M3`, `R4`), is cited row by row once `[evidence] row_id` in `flow.toml` matches them (`row_id = "[A-Z][0-9]+"`); the default, two or three capitals, a hyphen, then letters and digits, matches none of them.
-- A document that numbers its statements by words of its own ("Confirmation 3", "Law 2", "§4.2") binds them in `[evidence] statement_words`, and `stated:doc/adr/0005.md#Confirmation 3` resolves.
+- A document that numbers its statements by words of its own ("Confirmation 3", "Law 2", "§4.2") binds them in `[evidence] statement_words`, and `stated:doc/report-0005.md#Confirmation 3` resolves.
 - A claim the reports state with no table, no anchor and no committed data behind it is no finding: it stays prose, or becomes the task that would measure it.
 
 So "no findings at migration, the results stay in the reports" is not a start: the results stay in the reports and a finding points at each, which is what lets a question be answered by one.
@@ -50,7 +50,7 @@ The survey reads each and counts what it holds before proposing anything:
 | Source | What it holds | What it becomes |
 | --- | --- | --- |
 | `doc/ROADMAP.md` | the order C1 → C3, 31 items, 19 marked done | the registry, in place; the 12 open items, each by the kinds' tests: 9 tasks, 2 questions, 1 idea, pointing at the workstreams as the person says |
-| `doc/adr/` | 14 decisions, 3 with open points | the decisions stay; each open point a question minted `--source` its ADR |
+| `doc/adr/` | 14 decisions, 3 with open points | the decisions stay; each open point that is a question by the kinds' test a question minted `--source` its ADR |
 | `reports/` | 11 reports, 27 measured rates under 16 headings | 27 findings, `statistical:reports/….md#heading-anchor`; 2 claims with no table stay prose |
 | `TODO.md` | 8 chores, 2 done | 6 tasks tagged `upkeep`; the file retired by the person once the checks pass |
 | the old log | dated notes | stays as it is; the first entry of the flow's log points at it |
