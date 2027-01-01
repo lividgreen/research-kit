@@ -816,6 +816,127 @@ def citing_forms_selftest(expect):
                unanswered("Over 1990–1995 (March 2021), pp. 3–4 (In 2019); the pre–Nobody (1999) bound.") == [("Nobody", "1999")])
 
 
+def citing_runs_selftest(expect):
+    """citecheck: the names before a year are one run, and the document's entries say where in it the citation starts; `and others`."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root / "library.toml").write_text(SELFTEST_TOML)
+        refs = ("Gäher, L., & Kunze, M. (2021). One. *J.* 1.\n\nKapoor, A., Bloom, B., & Lee, C. (2017). Two. *J.* 2.\n\n"
+                "Turing, A. (2021). Three. *J.* 3.\n\nSolo, S. (2010). Four. *J.* 4.\n\nWang, A., & Wang, B. (2012). Five. *J.* 5.\n\n"
+                "van der Berg, J., Roe, P., & Lee, C. (2019). Six. *J.* 6.\n")
+        doc = root / "doc.md"
+
+        def checked(body, as_json=True):
+            """(exit status, the answer) of citecheck for a document of `body` over `refs`."""
+            doc.write_text(f"# A\n\n{body}\n\n## References\n\n{refs}", encoding="utf-8")
+            return dispatch(Config(root), ["citecheck", str(doc)], today="2026-10-13", as_json=as_json, quiet=as_json)
+
+        def read(body):
+            """The citations read, those no entry answers as (name, year), and the entries cited, by their titles' number."""
+            out = checked(body)[1]
+            failed = [re.search(r"is by (.*) and dated (.*)$", p["msg"]).groups() for p in out["problems"] if ": no entry under" in p["msg"]]
+            uncited = {re.search(r"\*J\.\* (\d)", p["msg"]).group(1) for p in out["problems"] if "is cited nowhere" in p["msg"]}
+            return out["coverage"]["citations"], failed, "".join(sorted(set("123456") - uncited))
+
+        for what, names, year, cited in (
+                ("an opening word before one name", "However, Solo", "2010", "4"),
+                ("an opening word before two names", "In Coq, Gäher and Kunze", "2021", "1"),
+                ("an opening word before two names parted by `&`", "in Coq, Gäher & Kunze", "2021", "1"),
+                ("an opening word before three names", "Recently, Kapoor, Bloom and Lee", "2017", "2"),
+                ("an opening word before a list that `et al.` ends", "However, Kapoor, Bloom et al.", "2017", "2"),
+                ("a month before a list", "In March, Kapoor, Bloom, and Lee", "2017", "2"),
+                ("a comma before `et al.`", "Kapoor, Bloom, et al.", "2017", "2"),
+                ("a comma before `&`", "However, Kapoor, Bloom, & Lee", "2017", "2"),
+                ("an entry of one author cited by a longer list that `et al.` ends", "Solo, Nobody et al.", "2010", "4"),
+                ("an entry of one author before a list with two `and`s", "Solo and Never, Nobody and Nix", "2010", "4"),
+                ("an entry of one author behind an `and` that ends no list", "Coq and Solo, Nobody and Never", "2010", "4"),
+                ("a particle and an en dash in a run", "However, van der Berg–Roe and Lee", "2019", "6"),
+                ("a name listed twice", "However, Wang and Wang", "2012", "5"),
+                ("an opening name that has an entry of its own", "Unlike Turing, Gäher and Kunze", "2021", "1"),
+                ("an entry of one author cited by a longer list", "Solo, Nobody and Never", "2010", "4")):
+            for text in (f"{names} ({year}) show it.", f"It is known ({names} {year})."):
+                expect(f"citecheck: {what}: {text}", read(text) == (1, [], cited))
+        expect("citecheck: a wrong year after an opening word names the author the entries know",
+               read("Recently, Kapoor, Bloom and Lee (2018); (in Coq, Gäher & Kunze 2022).")[1] == [("Kapoor", "2018"), ("Gäher", "2022")])
+        expect("citecheck: a name known under another year takes nothing from the one behind the `and` that has this one",
+               read("Turing and Solo, Nobody and Never (2010).") == (1, [], "4"))
+        expect("citecheck: a month before a list no entry is by leaves the next name cited and failing",
+               read("In March, Nobody and Never (2010).")[1] == [("Nobody", "2010")])
+        long = checked("Solo, " + "Nobody, " * 200 + "and Never (2011).")[1]["problems"]
+        expect("citecheck: a message quotes the start of a long run, not the whole of it",
+               all(len(p["msg"]) < 500 for p in long if "no entry under" in p["msg"]))
+        expect("citecheck: a list in the wrong order fails, in the text and inside parentheses",
+               read("Bloom, Kapoor and Lee (2017); (Bloom, Kapoor & Lee 2017).")[1] == [("Bloom", "2017"), ("Bloom", "2017")])
+        expect("citecheck: a second author behind an opening word is not answered, and `and` is no place an opening word ends",
+               read("However, Kunze (2021) and Nobody and Solo (2010).")[1] == [("Kunze", "2021"), ("Nobody", "2010")])
+        expect("citecheck: a year that words follow ends the list of years, and the citation before it stands",
+               read("Solo (2010, 2031 edition) shows it.") == (1, [], "4"))
+        for text in ("Gäher and Kunze (2021) and Kapoor et al. (2017) agree.", "Known (Gäher & Kunze 2021, Kapoor et al. 2017).",
+                     "As Gäher and Kunze (2021), Kapoor et al. (2017) agree."):
+            expect(f"citecheck: two citations whose runs touch are two: {text}", read(text) == (2, [], "12"))
+
+        for text in ("Kapoor and others (2017) and (Kapoor and others, 2017).", "However, Kapoor, Bloom and others' (2017) bound."):
+            expect(f"citecheck: `and others` with the entry's year is a citation: {text}", read(text)[1:] == ([], "2"))
+        expect("citecheck: `and others` with a wrong year, a name being an entry's first author, fails",
+               read("Kapoor and others (2018); (Coq, Gäher and others 2022).")[1] == [("Kapoor", "2018"), ("Gäher", "2022")])
+        body = ("Germany and others (2020) did.\nFrance, Germany and others (2020) too.\n"
+                "Germany and others' (2020) bill (and see Germany and others, 2020).")
+        code, out = checked(body)
+        said = " is read as no citation: no entry is by "
+        notes = [{"path": "doc.md:3", "msg": f"Germany and others (2020){said}Germany"},
+                 {"path": "doc.md:4", "msg": f"France, Germany and others (2020){said}France or Germany"},
+                 {"path": "doc.md:5", "msg": f"Germany and others' (2020){said}Germany"},
+                 {"path": "doc.md:5", "msg": f"Germany and others, 2020{said}Germany"}]
+        expect("citecheck: `and others` where no entry is by a name of the run is no citation, and `--json` says so under `notes`",
+               out["notes"] == notes and out["coverage"]["citations"] == 0 and not [p for p in out["problems"] if "no entry under" in p["msg"]])
+        refs = "Kapoor, A., Bloom, B., & Lee, C. (2017). Two. *J.* 2.\n\nBloom, B., & Lee, C. (2017). Three. *J.* 3.\n"
+        expect("citecheck: of two entries that hold a run, the one whose author stands first in it is cited",
+               read("However, Kapoor, Bloom and Lee (2017).") == (1, [], "12456"))
+        for left in (" et al.", ", et al.", " and others", ", & others", ", …", ", ..."):
+            refs = f"Gäher, L.{left} (2021). One. *J.* 1.\n"
+            expect(f"citecheck: an entry that leaves authors out ({left.strip()}) is held to its first author alone",
+                   read("In Coq, Gäher and Kunze (2021).")[:2] == (1, []) and read("However, Kunze (2021).")[1] == [("Kunze", "2021")])
+        refs = "Gäher, L., & Kunze, M. (2021). One. *J.* 1.\n"
+        decomposed = unicodedata.normalize("NFD", "However, Gäher and Kunze (2021); (Gäher & Kunze 2022).")
+        expect("citecheck: a letter typed with a combining mark is read as the composed one",
+               read(decomposed)[:2] == (2, [("Gäher", "2022")]))
+        expect("citecheck: a last name that only a comma parts from those before it is read by itself",
+               read("Gäher, Kunze (2021).")[1] == [("Kunze", "2021")])
+        refs = "Kneser, M. (1953). Abschätzung. *Math. Z.* 58.\n"
+        printed = io.StringIO()
+        with contextlib.redirect_stdout(printed):
+            code = checked("Kneser (1953) holds.\nGermany and others (2020) did.", as_json=False)[0]
+        expect("citecheck: a note is printed with the coverage and leaves the exit status alone",
+               code == 0 and f"doc.md:4: Germany and others (2020){said}Germany\ncitecheck:" in printed.getvalue())
+
+        def taken(names):
+            """The seconds citecheck takes for one line of `names` names."""
+            checked("Alpha, Beta, Gamma, " * (names // 3) + "Lee and Kim (2004).")
+            started = time.perf_counter()
+            checked("Alpha, Beta, Gamma, " * (names // 3) + "Lee and Kim (2004).")
+            return time.perf_counter() - started
+
+        expect("citecheck: a line of names twice as long takes about twice the time, not its square", taken(24000) < 3 * taken(12000) + 1)
+
+        refs = "".join(f"Name{chr(97 + i // 26)}{chr(97 + i % 26)}, A. ({1900 + i}). T. *J.* 1.\n\n" for i in range(100))
+
+        def dated(n):
+            """The seconds citecheck takes for `n` names the entries know before `n` years."""
+            names = ", ".join(f"Name{chr(97 + i % 100 // 26)}{chr(97 + i % 26)}" for i in range(n))
+            started = time.perf_counter()
+            checked(f"{names} and Lee ({', '.join(str(1500 + i % 600) for i in range(n))}).")
+            return time.perf_counter() - started
+
+        expect("citecheck: a long run before many years takes no time by their product", dated(4000) < 3 * dated(2000) + 1)
+
+        def long_name(n):
+            """The seconds citecheck takes for one name of `n` particles before `n` years."""
+            started = time.perf_counter()
+            checked(f"{'De ' * n}Aa and Lee ({', '.join(str(1500 + i % 600) for i in range(n))}).")
+            return time.perf_counter() - started
+
+        expect("citecheck: a long name is gone over once, not for each year after it", long_name(24000) < 3 * long_name(12000) + 1)
+
 def shared_isbn_selftest(expect):
     """An ISBN is a book's: register, type, the reference by identifier and L3."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -2120,6 +2241,7 @@ def selftest_run():
            reportable <= planted)
     staged_selftest(expect)
     citing_forms_selftest(expect)
+    citing_runs_selftest(expect)
     shared_isbn_selftest(expect)
     document_directory_selftest(expect)
     print(f"library selftest: {'OK' if not failures else str(len(failures)) + ' FAILED: ' + '; '.join(failures)}")
