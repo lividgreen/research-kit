@@ -24,6 +24,7 @@ The `research` plugin:
 - `library citecheck` reads `and others` as it reads `et al.`.
 - `library citecheck` answers a list of names before `et al.` or `and others`, as `Kapoor, Bloom et al. (2017)`, by the first of them where no entry answers the last.
 - `library citecheck` reads a possessive with up to three lower-case words before the year, as `Kneser's theorem (1953)`, where an entry answers the name and the year, and fails nothing for it otherwise.
+- `/research:checkup` is a new skill: it reads the records against what they are for, reports with counts and a plan before it writes anything, and applies on your word the parts you take.
 
 The `formal` plugin:
 

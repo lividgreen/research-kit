@@ -60,7 +60,7 @@ It keeps no record, no tag and no field for a person's decision, on purpose: a d
 Where decisions go is the project's to design, and its instructions file says it: the file itself for a standing rule, decision records or another document for a decision with its reasons, the agent's memory for what holds a while.
 A goal and a direction are the two records near a decision, the person's word on where the research goes, and nothing else of theirs belongs there.
 A ruling is a demand on the project, its rule, specification or instruction, and what the project did, built or ruled is its log's; what someone said is another matter: their words, recorded as said, oblige nobody and may be a finding on `stated`.
-The checkup reads a project's records against this and proposes what to change.
+The [checkup](research/checkup.md) reads a project's records against this and proposes what to change.
 
 ## Compared with
 

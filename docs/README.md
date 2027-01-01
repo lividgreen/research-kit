@@ -15,7 +15,7 @@ An agent can read the whole documentation as one file at <https://research-kit.l
 
 ## The `research` plugin
 
-The [plugin's page](../plugins/research/README.md) says what each of its twelve skills is for.
+The [plugin's page](../plugins/research/README.md) says what each of its thirteen skills is for.
 
 - [Getting started](research/getting-started.md) — a first project step by step: the records as written, a failed check, a card, the dashboard
 - [The research setup](research/research-init.md) — what a setup is, what `/research:research-init` probes, asks, writes and installs
@@ -23,6 +23,7 @@ The [plugin's page](../plugins/research/README.md) says what each of its twelve 
 - [Flow cards](research/flow-cards.md) — the specification of a record: the files, the form, every field of the four kinds, the states and the transitions
 - [What is next](research/whatsnext.md) — `/research:whatsnext`: the hand reviewed, the inbox read, the list ranked under a focus, the hand refilled
 - [The freeze](research/freeze.md) — `/research:freeze`: what a cold session needs saved, `flow state --check`, the report
+- [The checkup](research/checkup.md) — `/research:checkup`: whether the records hold research, a report with a plan, then the treatment on your word
 - [The audit](research/audit.md) — `/research:audit`: the documents held to one another, the mechanical checks first, a table of discrepancies, then the corrections
 - [Scrutiny](research/scrutinize.md) — `/research:scrutinize`: one argument's claims, gaps and load-bearing steps, checking and not verification
 - [The attribution check](research/attribution.md) — `/research:attribution`: a claim about a named external result held to its primary source, each verdict an extract on the card
