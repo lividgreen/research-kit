@@ -9,10 +9,11 @@ directory `flow.toml` names.  Six kinds:
              to the archive); its tags say what it is, it may carry a due date and a post-done instruction
   question   what we have to answer to move the research; open | answered | wrong | impossible | removed;
              its body says what counts as an answer, and it may serve goals and directions
-  finding    a CHECKABLE claim: each evidence item is form:target, the form one of [evidence] forms (the kit
-             ships formal, statistical, peer-reviewed, stated, reference), resolved by its shape; the forms it
-             carries are its trust, unless it carries an `exception` (a person's direction, in a note) that lets an item
-             be of another form the flow knows; standing | removed (a finding found false is removed)
+  finding    a claim that is true or false and names its conditions: each evidence item is form:target, or `stated`
+             alone, the form one of [evidence] forms (the kit ships formal, statistical, peer-reviewed, stated,
+             reference), resolved by its shape; the forms it carries are its trust, unless it carries an `exception`
+             (a person's direction, in a note) that lets an item be of another form the flow knows; standing | removed
+             (a card that should not stand, most often one wrongly created)
   goal       a destination the owner forms, its body saying what reached means; open | reached | given_up
   direction  the owner's dated statement of where the research moves; open | closed
 
@@ -57,7 +58,7 @@ no --summary, and an idea, a question and a task with no --body (`-` for the sta
   flow impossible Q --by F       question(open) -> impossible, F the finding that shows it
   flow wrong Q --reason R        question(open) -> wrong
   flow reopen ID --reason R      a closed question, or a consumed idea -> open, a dated note keeping what it was
-  flow remove ID --reason R      idea(open) | question(open) | task(open, never started) | finding(standing) -> removed;
+  flow remove ID --reason R      idea(open) | question(any but removed) | task(open, never started) | finding(standing) -> removed;
                                  a finding that answered a question prints it with `flow reopen` and `flow remove`, the check failing it (V25)
   flow consume IDEA              an open idea whose consumed_by lists a card -> consumed: fully processed
   flow reach G --reason R  |  flow giveup G --reason R  |  flow drop D --reason R
@@ -1849,8 +1850,15 @@ FORM_WORD = re.compile(r"^[a-z][a-z0-9-]*$")
 LINK = re.compile(r"\]\((?:<([^>]+)>|([^)\s]+))\)")  # a Markdown link's target, in angle brackets where it holds a space
 
 
+# The one form whose item may be the bare word: a fact the project was told and cannot validate needs no reference.
+BARE_FORM = "stated"
+
+
 def split_evidence(item):
-    """(form, target) of an evidence item `form:target`; None where it carries no form."""
+    """(form, target) of an evidence item `form:target`; None where it carries no form.  The bare word of BARE_FORM is an item
+    with no target, ("stated", ""): the one form that needs none."""
+    if str(item) == BARE_FORM:
+        return BARE_FORM, ""
     form, sep, target = str(item).partition(":")
     if not sep or not target or not FORM_WORD.match(form):
         return None
@@ -1959,7 +1967,7 @@ def evidence_path(item, opaque=("formal", "peer-reviewed")):
     item of a form whose targets are no path of the tree (`opaque`: a resolver's, or the library's), a URL or a
     path outside the tree."""
     s = split_evidence(item)
-    if s is None or s[0] in opaque or EV_URL.match(s[1]) or outside_tree(s[1]):
+    if s is None or not s[1] or s[0] in opaque or EV_URL.match(s[1]) or outside_tree(s[1]):
         return None
     return norm_path(s[1])
 
@@ -2203,10 +2211,10 @@ def resolve_evidence(cfg, item, cache, lib=None, exception=False):
     (`lib` its `keys` answer, asked where None), `stated` a row, a numbered statement or a heading of a document of
     the project, `reference` a URL for its form alone or a path for its existence; a document's anchor, under
     `statistical` and `reference` as well, checked as a stated item's is; a form of the project's own, a path for its
-    existence and anything else unchecked."""
+    existence and anything else unchecked.  The bare `stated` is held to the form alone: it names nothing to resolve."""
     s = split_evidence(item)
     if s is None:
-        return (f"no form: an item is form:target, the form one of {', '.join(cfg.forms)} "
+        return (f"no form: an item is form:target, or `{BARE_FORM}` alone, the form one of {', '.join(cfg.forms)} "
                 "(`flow doctor` names the prefix an older item takes)")
     form, target = s
     if form not in cfg.forms:
@@ -2216,6 +2224,8 @@ def resolve_evidence(cfg, item, cache, lib=None, exception=False):
         if form not in known_forms(cfg):
             return (f"form {form!r} is not one the flow knows ({', '.join(known_forms(cfg))}): an exception lets in a form the flow knows, "
                     "and a project binds a form of its own under [evidence.resolvers]")
+    if not target:  # the bare `stated`: no reference, so nothing to resolve
+        return None
     if form in cfg.resolved:  # the resolver's targets: the flow reads no path out of them
         return _resolve_by_resolver(cfg, form, target, cache)
     if form != "peer-reviewed" and not EV_URL.match(target) and outside_tree(target):
@@ -2512,6 +2522,7 @@ def validate(cfg, recs, today, unread_ids=()):
     ask_resolvers(cfg, [e for r in live_findings if not held_under(r) for e in items_of(r)], cache,
                   [e for r in live_findings if held_under(r) for e in items_of(r)])
     coverage["exceptions"] = sum(held_under(r) for r in live_findings)
+    coverage["stated_bare"] = sum(e == BARE_FORM for r in live_findings for e in items_of(r))
     for form in cfg.resolved:
         st = cache.get(("resolver", form))
         if st and st["error"]:
@@ -3106,7 +3117,8 @@ def cmd_finding(cfg, recs, a, today):
     q = answerable(recs, a.answers) if a.answers else None
     parts = compose_parts(recs, a.compose) if a.compose else []
     if not a.evidence and not parts:
-        raise Refused("a finding takes --evidence FORM:TARGET, one item or more, or --compose ID ID…, the findings it is made of")
+        raise Refused("a finding takes --evidence FORM:TARGET, one item or more (`stated` alone where there is no reference), "
+                      "or --compose ID ID…, the findings it is made of")
     items = []
     for p in parts:
         items += [e for e in p["evidence"] or [] if e not in items]
@@ -3236,7 +3248,7 @@ def evidence_row(line):
         raise Refused("\"id\" is a string")
     items = row["evidence"]
     if not isinstance(items, list) or not items or not all(isinstance(i, str) and i.strip() for i in items):
-        raise Refused("\"evidence\" is a list of one item or more, each a string FORM:TARGET")
+        raise Refused("\"evidence\" is a list of one item or more, each a string FORM:TARGET or `stated`")
     return row["id"], items
 
 
@@ -3762,6 +3774,14 @@ def cmd_wrong(cfg, recs, a, today):
     return [], [q]
 
 
+def closing_words(q):
+    """How a closed question stood, as the note of a reopening or a removal keeps it: its state, the finding that settled it,
+    its closing's day and reason."""
+    by, c = q["answered_by"], q["closed"]
+    return (f"{q['state']}" + (f" by {by}" if by else "")
+            + (f" ({c.get('date')}: {c.get('reason')})" if isinstance(c, dict) and c.get("reason") else ""))
+
+
 def cmd_reopen(cfg, recs, a, today):
     """A closed question back to open, whatever closed it: its answer and its closing cleared, a dated note keeping what
     it was; or a consumed idea back to open, its consumed_by kept.  The tag do-not-reopen, the person's mark, is refused
@@ -3781,9 +3801,7 @@ def cmd_reopen(cfg, recs, a, today):
         append_note(q, today, f"reopened: {a.reason.strip()}; it was consumed")
         save(cfg, q)
         return [], [q]
-    was, by, c = q["state"], q["answered_by"], q["closed"]
-    note = (f"reopened: {a.reason.strip()}; it was {was}" + (f" by {by}" if by else "")
-            + (f" ({c.get('date')}: {c.get('reason')})" if isinstance(c, dict) and c.get("reason") else ""))
+    note = f"reopened: {a.reason.strip()}; it was {closing_words(q)}"
     q.fm.update({"state": "open", "answered_by": None, "closed": None, "checked": today, "owner": None, "drawn": None})  # back into the common deck
     append_note(q, today, note)
     save(cfg, q)
@@ -3835,7 +3853,7 @@ def reopen_command(id_):
 
 
 def remove_command(id_):
-    """The command that removes a question, once reopened, that never was one; its reason to be written by the session."""
+    """The command that removes a question that never was one; its reason to be written by the session."""
     return f'`flow remove {id_} --reason "REASON"`'
 
 
@@ -3843,9 +3861,9 @@ REASON_PLACEHOLDER = "REASON"  # what the printed `--reason "REASON"` forms carr
 
 
 def way_out_of_v25(id_):
-    """The three ways out of an answer by a removed finding, the two commands printed."""
+    """The ways out of an answer by a removed finding, each with its command."""
     return (f"reopen the question ({reopen_command(id_)}), answer it again with a finding that stands, or, where it never was a question, "
-            f"reopen it and remove it with that reason ({remove_command(id_)})")
+            f"remove it with that reason ({remove_command(id_)})")
 
 
 def cmd_remove(cfg, recs, a, today):
@@ -3858,7 +3876,7 @@ def cmd_remove(cfg, recs, a, today):
                           f"`flow abort {r.id} --reason R` closes a started one, held or not")
         close_task(cfg, recs, r, "removed", today, a.reason)
         return [], [r]
-    if r.type == "finding":  # a finding found false: removed, its card kept, what refers to it named by the notice
+    if r.type == "finding":  # a finding wrongly created, or shown not to hold: removed, its card kept, what refers to it named by the notice
         if r["state"] != "standing":
             raise Refused(f"{r.id} is {r['state']} already")
         r.fm.update({"state": "removed", "closed": {"date": today, "reason": a.reason}})
@@ -3866,14 +3884,16 @@ def cmd_remove(cfg, recs, a, today):
         _ORPHANED.extend(sorted(q.id for q in recs.values() if q.type == "question" and q["state"] == "answered" and q["answered_by"] == r.id))
         return [], [r]
     if r.type not in ("idea", "question"):
-        raise Refused(f"{r.id} is {kind_word(r.type)}: remove takes an open idea, an open question, an open task never started or a standing finding")
-    if r["state"] != "open":
+        raise Refused(f"{r.id} is {kind_word(r.type)}: remove takes an open idea, a question not removed already, an open task never started or a standing finding")
+    if r["state"] == "removed" or (r.type == "idea" and r["state"] != "open"):
         raise Refused(f"{r.id} is {r['state']} already")
     if r.type == "idea":
         r.fm.update({"state": "removed", "owner": None, "drawn": None, "closed": {"date": today, "reason": a.reason}})
         save(cfg, r)
         close_ranks(cfg, recs, r)
         return [], [r]
+    if r["state"] != "open":  # a closed question that never was one: the note keeps the closing this one replaces
+        append_note(r, today, f"removed: {a.reason.strip()}; it was {closing_words(r)}")
     close_question(cfg, recs, r, "removed", today, reason=a.reason)
     return [], [r]
 
@@ -4746,7 +4766,7 @@ def split_read(cfg, recs, x, source, today):
         if k == "evidence":
             key = r["evidence"]
             if not isinstance(key, str):
-                line(n, '"evidence" is an item, FORM:TARGET')
+                line(n, '"evidence" is an item, FORM:TARGET or `stated`')
             elif key not in held:
                 bad(n, f"the plan is stale: line {n} names an evidence item the card no longer has")
             elif key in seen:
@@ -5104,6 +5124,7 @@ def cmd_find(cfg, recs, a, today):
     # a document `[documents] globs` names: the records its labels name are among those naming it
     labelled = {p["id"] for d in read_documents(cfg, None, [target]) for p in d["parts"]} if a.refers and target not in recs and target in document_files(cfg) else ()
     naming = referrers(recs, target, a.deep, cfg.opaque_forms, a.depth or 1, labelled) if a.refers else None
+    named = named_ids(cfg, recs) if a.unnamed else ()
     for r in recs.values():
         if a.type and r.type != a.type:
             continue
@@ -5128,6 +5149,8 @@ def cmd_find(cfg, recs, a, today):
             continue
         if naming is not None and r.id not in naming:
             continue
+        if a.unnamed and r.id in named:
+            continue
         if a.parked and (r.type not in ("question", "task") or r["parked"] is None):
             continue
         if a.blocked and not blocked_now(cfg, recs, r, today):  # the records whose block holds today
@@ -5146,6 +5169,19 @@ def cmd_find(cfg, recs, a, today):
             continue
         hits.append(r)
     return by_value(cfg, recs, hits) if a.by_value else hits
+
+
+def named_ids(cfg, recs):
+    """The ids some other record that is not removed names by a link (`consumed_by`, the mirror of a reference, left out), and
+    those a part of a document `[documents] globs` names by its label."""
+    out = set()
+    for r in recs.values():
+        if r["state"] == "removed":
+            continue
+        out.update(v for f, v in link_ids(r) if f != "consumed_by" and v != r.id)
+    if cfg.doc_globs:
+        out.update(p["id"] for d in read_documents(cfg, None) for p in d["parts"])
+    return out
 
 
 def words_match(r, words):
@@ -5825,6 +5861,37 @@ def cmd_balance(cfg, recs, a, today):
     unlinked = [r.id for r in sorted(recs.values(), key=lambda r: r.id) if r["state"] != "removed" and not near.get(r.id)]
     tags, untagged = cmd_tags(cfg, recs, argparse.Namespace(type=None), None)
     single = sum(len(ids) == 1 for ids in tags.values())
+    standing_f = [r for r in sorted(recs.values(), key=lambda r: r.id) if r.type == "finding" and r["state"] == "standing"]
+    names = named_ids(cfg, recs)
+    unnamed = [r.id for r in standing_f if r.id not in names]
+    questions = [q for q in recs.values() if q.type == "question"]
+    # str(), and `link_ids` below: a record edited by hand may hold a list where an id stands, which is the check's to say
+    answering = {str(q["answered_by"]) for q in questions if q["state"] in ("answered", "impossible")}
+    days = Counter(str(r["created"]) for r in standing_f)
+    top_day = min(days.items(), key=lambda x: (-x[1], x[0])) if days else None
+    own_word = [r.id for r in standing_f if set(forms_of(r)) == {"stated"}]
+    no_ref = [i for i in own_word if all(str(e) == BARE_FORM for e in recs[i]["evidence"])]
+    on_own = sorted(q.id for q in questions if q["state"] == "answered" and str(q["answered_by"]) in own_word)
+    rest = defaultdict(lambda: (set(), set()))
+    for r in standing_f:
+        for e in r["evidence"] or []:
+            path = evidence_path(e, cfg.opaque_forms)
+            if path:
+                rest[path][0].add(r.id)
+                rest[path][1].add(evidence_form(e))
+    rested = sorted(((len(ids), path, sorted(fs)) for path, (ids, fs) in rest.items() if len(ids) > 1), key=lambda x: (-x[0], x[1]))
+    rested_rows = [(n, None, f"{path} — {n} standing finding(s) rest on it ({', '.join(fs)})") for n, path, fs in rested]
+    cards = [r for r in sorted(recs.values(), key=lambda r: r.id) if r.type in CARDS and r["state"] == "open"]
+    n_open = Counter(r.type for r in cards)
+    asked = {q.id for q in questions if q["state"] != "removed"}
+    from_question = {v for q in questions if q.id in asked for f, v in link_ids(q) if f == "references"}
+    alone = [t.id for t in cards if t.type == "task" and t.id not in from_question
+             and not any(f == "references" and v in asked for f, v in link_ids(t))]
+    ranked = [r for r in cards if r["rank"] is not None]
+    stand = Counter(", ".join(card_standing(cfg, recs, r, today)) for r in ranked)
+    cleared = [r.id for r in cards if r.type in ("question", "task") and isinstance(r["blocked_by"], dict) and blocked_on(r["blocked_by"])
+               and not blocked_now(cfg, recs, r, today)]
+    fresh = sorted((r for r in cards if r.type == "idea" and r["started"] is None), key=lambda r: (str(r["created"]), r.id))
     whole = []
     if cfg.index.is_file():
         whole.append({"path": rel(cfg, cfg.index), "characters": len(cfg.index.read_text(encoding="utf-8")), "loaded": False})
@@ -5846,6 +5913,24 @@ def cmd_balance(cfg, recs, a, today):
         ("Loose", [f"{len(loose_q)} open question(s) serve no goal and no direction",
                    f"{len(far)} standing finding(s) lie more than two links from every question",
                    f"{len(unlinked)} record(s) name no record and are named by none"]),
+        ("Findings", ([f"{len(standing_f)} standing finding(s): {sum(r.id in answering for r in standing_f)} answer a question, {len(unnamed)} are named by no record "
+                       "and no part of a document: flow find --type finding --unnamed",
+                       f"the day most of them were minted: {top_day[0]}, {top_day[1]} finding(s)",
+                       f"{len(own_word)} rest on `stated` alone"
+                       + (f", {len(no_ref)} of them with no reference" if no_ref else "") + ": flow find --form stated --only"]
+                      + ([f"{len(on_own)} answered question(s) rest on such a finding: {', '.join(on_own[:top])}"
+                          + (f" and {len(on_own) - top} more" if len(on_own) > top else "")] if on_own else [])) if standing_f else ["none"]),
+        ("Rested on most", listed("rested_most", rested_rows)),
+        ("Cards", ([f"{len(cards)} open card(s): {n_open['task']} task(s), {n_open['question']} question(s), {n_open['idea']} idea(s); "
+                    f"{len(alone)} of the tasks are connected to no question",
+                    f"{len(ranked)} card(s) on the ranked list"
+                    + (": " + ", ".join(f"{n} {w}" for w, n in sorted(stand.items(), key=lambda x: (-x[1], x[0]))) if ranked else "")
+                    + (": flow find --ranked --ready" if stand["ready"] else "")]
+                   + ([f"{len(cleared)} card(s) carry a block none of whose items holds, its reason to be read: {', '.join(cleared[:top])}"
+                       + (f" and {len(cleared) - top} more" if len(cleared) > top else "")] if cleared else [])
+                   + ([f"{len(fresh)} open idea(s) were never drawn: the oldest {fresh[0].id} of {fresh[0]['created']}"
+                       + (f", half of them older than {fresh[len(fresh) // 2]['created']}" if len(fresh) > 1 else "")]
+                      if fresh else [])) if cards else ["none"]),
         ("Tags", [f"{len(tags)} tag(s), {single} held by one record: flow tags --counts"] if tags else ["none"]),
         ("Read whole", [f"{w['path']} — {w['characters']} characters" + (", loaded by every session before its first command" if w["loaded"] else "") for w in whole] or ["none"]),
         (None, ["These are signals and no rules: nothing here is refused or failed."]),
@@ -5857,7 +5942,12 @@ def cmd_balance(cfg, recs, a, today):
             "returned_most": [{"id": r.id, "title": title(r), "returned": n, "started": str(r["started"] or r["created"]), "notes": len(dated_notes(r.body))} for n, r, _ in returned[:top]],
             "named_most": [{"id": r.id, "title": title(r), "named": n, "by_kind": kinds(named[r.id])} for n, r, _ in heavy[:top]],
             "goals": aims, "loose_questions": loose_q, "far_findings": far, "unlinked": unlinked,
-            "tags": {"count": len(tags), "held_by_one": single, "untagged": len(untagged)}, "read_whole": whole}
+            "tags": {"count": len(tags), "held_by_one": single, "untagged": len(untagged)}, "read_whole": whole,
+            "findings": {"standing": len(standing_f), "answering": sum(r.id in answering for r in standing_f), "unnamed": unnamed,
+                         "top_day": {"day": top_day[0], "minted": top_day[1]} if top_day else None, "stated_alone": own_word, "stated_unreferenced": no_ref, "answered_on_stated_alone": on_own},
+            "rested_most": [{"path": path, "findings": n, "forms": fs} for n, path, fs in rested[:top]],
+            "cards": {"open": dict(n_open), "tasks_alone": alone, "ranked": len(ranked), "ranked_standing": dict(stand), "block_cleared": cleared,
+                      "ideas_never_drawn": [r.id for r in fresh]}}
     return sections, keys
 
 
@@ -9254,12 +9344,13 @@ INIT_RESEARCH = """[question]
 sizes = ["small", "medium", "large"]
 
 [evidence]
-# The forms a finding's evidence takes, each item `form:target`, the finding's trust the forms it carries.
+# The forms a finding's evidence takes, each item `form:target`, the finding's trust the forms it carries; `stated`
+# may also stand alone, and it holds no ruling.
 # The kit ships five: formal (a declaration of the prover's library, machine-checked), statistical (a probe of the
-# register, or a committed result by its path), peer-reviewed (a card of the library), stated (a row, a
-# statement or a heading of a document of the project: its own word, the trust to raise) and reference (any
-# other source, a link).  Keep the ones the project accepts and add its own words; the instructions say what
-# each means here.
+# register, or a committed result by its path), peer-reviewed (a card of the library), stated (a fact that
+# cannot be validated, accepted as stated; its target, where it has one, a row, a statement or a heading of a
+# document of the project) and reference (any other source, a link).  Keep the ones the project accepts and
+# add its own words; the instructions say what each means here.
 forms = ["formal", "statistical", "peer-reviewed", "stated", "reference"]
 # The forms put to the person where the setup asked which to accept: `flow forms` prints each with whether it is accepted.
 # It records what was put and accepts nothing: `forms` alone decides what a finding may rest on.
@@ -9303,6 +9394,12 @@ INSTRUCTIONS = """What the project's instructions (CLAUDE.md, AGENTS.md) should 
   and the project keeps no wrapper or make target over it.
 - The records are `{records}/`, one file each, read through `flow find`, `flow show ID`
   and `flow state`, never by a glob; `flow.toml` binds the names.
+- The records hold the research and the work around it, and no decision: a finding is a result that says under
+  which conditions or parameters something is or was true, or gave which numbers, so that the findings taken out
+  of this project still stand.  A decision of the person's is no record, since it may change and a finding does
+  not: a standing rule is written in this file, a decision with its reasons in the place this project keeps them
+  (named here: its decision records, a document of its own, or this file), and only a decision on where the
+  research goes becomes a goal or a direction, on the person's word.
 - A record's state changes only through a `flow` transition; bodies are edited by hand,
   one sentence per line; `flow check` runs before a commit (a hook where the project has them).
 - The ranked list in `{records}/INDEX.md` is the schedule of the work.
@@ -9479,7 +9576,7 @@ def build_parser():
     p.add_argument("--due", metavar="YYYY-MM-DD", help="its due date: surfaced as it nears, never a rank")
     p.add_argument("--after", help="what follows its completion, in words; printed at the close")
     p = mint("finding", "a standing finding, with its evidence")
-    p.add_argument("--evidence", action="extend", nargs="+", metavar="FORM:TARGET", help="one item or more; repeatable; required unless --compose is given")
+    p.add_argument("--evidence", action="extend", nargs="+", metavar="FORM:TARGET", help="one item or more (`stated` alone where there is no reference); repeatable; required unless --compose is given")
     p.add_argument("--compose", action="extend", nargs="+", metavar="ID", help="a composite of two standing findings or more: each is added to its references, "
                    "their evidence items, once each, in their order, to its own, and --evidence items follow")
     p.add_argument("--answers", metavar="Q", help="the open question it settles, which closes answered")
@@ -9527,7 +9624,9 @@ def build_parser():
     p = sp.add_parser("giveup"); p.add_argument("goal"); p.add_argument("--reason", required=True)
     p = sp.add_parser("drop"); p.add_argument("direction"); p.add_argument("--reason", required=True)
     p = sp.add_parser("consume"); p.add_argument("idea")
-    p = sp.add_parser("remove"); p.add_argument("id"); p.add_argument("--reason", required=True)
+    p = sp.add_parser("remove", help="an open idea, a question open or closed, an open task never started or a standing finding removed, its card kept: "
+                      "most often one that was wrongly created")
+    p.add_argument("id"); p.add_argument("--reason", required=True, help="why the card should not stand, kept with the day: `Wrongly created: …`, `Dropped: …`, `Shown not to hold: …`")
     p = sp.add_parser("wrong"); p.add_argument("question"); p.add_argument("--reason", required=True)
     p = sp.add_parser("impossible"); p.add_argument("question"); p.add_argument("--by", required=True, help="the standing finding that shows it")
     p = sp.add_parser("reopen"); p.add_argument("id"); p.add_argument("--reason", required=True, help="why it is to be settled again, or worked again")
@@ -9599,6 +9698,8 @@ def build_parser():
     p.add_argument("--blocked", action="store_true", help="the records whose block holds today")
     p.add_argument("--held", action="store_true", help="the cards in a hand")
     p.add_argument("--ready", action="store_true", help="the cards a refill may draw now: open, in no hand, not parked, not blocked")
+    p.add_argument("--unnamed", action="store_true", help="the records no record that is not removed names by a link, and no part of a document by its label; "
+                   "`--type finding` with it, the standing findings nothing names: a list to read, never a verdict")
     p.add_argument("--deck", metavar="OWNER|common", help="the cards of that deck that are in no hand")
     p.add_argument("--pile", metavar="discard|graveyard", help="the closed cards of a pile")
     p.add_argument("--id", action="append", dest="id_", metavar="ID", help="these records, a removed one among them; repeatable")
@@ -10114,6 +10215,37 @@ def batch_documents(cfg):
     return _BATCH[0]["documents"]
 
 
+def naming_removed(recs, gone):
+    """The live records that name one of `gone`, the records a batch removed, by a link: one entry a record, with the ids."""
+    naming = defaultdict(list)
+    for i in sorted(gone):
+        for x, _ in linked_by(recs, i):
+            if live(x) and i not in naming[x.id]:
+                naming[x.id].append(i)
+    return [{"id": i, "state": recs[i]["state"], "title": recs[i]["title"], "names": ids} for i, ids in sorted(naming.items())]
+
+
+def parts_naming_removed(cfg, gone):
+    """The parts of the documents whose label names one of `gone`: `flow check` fails each (D1).  A document that cannot be read
+    is left out, the check's to say: a list after the rows refuses nothing."""
+    naming = defaultdict(list)
+    for f in document_files(cfg) if gone else []:
+        try:
+            parts = read_documents(cfg, None, [f])[0]["parts"]
+        except Refused:
+            continue
+        for p in parts:
+            if p["id"] in gone and p["id"] not in naming[p["path"], p["line"]]:
+                naming[p["path"], p["line"]].append(p["id"])
+    return [{"path": path, "line": line, "names": ids} for (path, line), ids in sorted(naming.items())]
+
+
+def mended(recs, line):
+    """Whether a row's line saying that a question now fails `flow check`, its answer removed, is no longer so."""
+    m = re.match(r"(\S+) was answered by (\S+) and now fails `flow check`: ", line)
+    return bool(m) and not (recs[m[1]]["state"] == "answered" and recs[m[1]]["answered_by"] == m[2])
+
+
 def batch_lint(cfg, wrote):
     """What markdownlint newly reports in the files a batch wrote, as [(the rows that wrote the file, what a refusal says)]:
     the files as they stand and, only where one that stood before is reported, as it was, put back for the read."""
@@ -10212,7 +10344,13 @@ def run_batch(cfg, a, rows, today, as_json, quiet):
         out["refused"].sort(key=lambda r: r["row"] or 0)
         if not out["refused"]:
             _JOURNAL.append(("file", cfg.index, cfg.index.read_text(encoding="utf-8") if cfg.index.is_file() else None))
-            out["index"] = refresh_index(cfg, load_all(cfg))
+            last = load_all(cfg)
+            out["index"] = refresh_index(cfg, last)
+            gone = {i for row_ in out["rows"] if row_["do"] == "remove" for i in row_["changed"] if last[i]["state"] == "removed"}
+            out["naming_removed"] = naming_removed(last, gone)
+            out["parts_naming_removed"] = parts_naming_removed(cfg, gone)
+            for row_ in out["rows"]:  # a row's line that a removed finding leaves a question failing is dropped where a later row mended it
+                row_["lines"] = [ln for ln in row_["lines"] if not mended(last, ln)]
             commit(whole=True)
             done = True
     finally:  # an interrupt, or an error that is no refusal, leaves the tree as a refused row does
@@ -10244,6 +10382,10 @@ def run_batch(cfg, a, rows, today, as_json, quiet):
                 print(f"row {r['row']}: {ln}")
         for r in out["refused"]:
             print(f"row {r['row']}{', ' + r['do'] if r['do'] else ''}: {r['msg']}", file=sys.stderr)
+        for x in out.get("naming_removed", []):
+            print(f"names a record this run removed: {x['id']} ({x['state']}) — {x['title']} — {', '.join(x['names'])}")
+        for x in out.get("parts_naming_removed", []):
+            print(f"names a record this run removed: {x['path']}:{x['line']} (a document's part) — {', '.join(x['names'])}")
         bad = len({r["row"] for r in out["refused"]})
         print(f"flow batch {a.file}: " + (f"{bad} of {len(rows)} row(s) refused, nothing written" if out["refused"] else
               f"{len(rows)} row(s) written; {len(out['created'])} record(s) created, {len(out['changed'])} changed"
@@ -10506,7 +10648,7 @@ def _dispatch(cfg, a, today, as_json, quiet):
                     emit(f"untagged {i} ({REVIVAL_OWNER} removed: the tag belongs to the parking){dash_title(recs, i)}")
             out["orphaned"] = [{"id": i, "command": f'flow reopen {i} --reason "REASON"',
                               "remove": f'flow remove {i} --reason "REASON"'} for i in _ORPHANED]
-            for i in _ORPHANED:  # a question the removed finding answered stays answered, and `flow check` fails it (V25) until it is reopened
+            for i in _ORPHANED:  # a question the removed finding answered stays answered, and `flow check` fails it (V25) until it is reopened or removed
                 emit(f"{i} was answered by {a.id} and now fails `flow check`: {way_out_of_v25(i)}{dash_title(recs, i)}")
             out["reranked"] = [{"id": i, "from": f, "to": n} for i, f, n in _RERANKED]
             for line in rerank_lines(recs, _RERANKED):
@@ -10879,6 +11021,8 @@ def _dispatch(cfg, a, today, as_json, quiet):
             for w in warnings:
                 emit(f"warning: {w}")
             counted = f", {cov['exceptions']} exception{'' if cov['exceptions'] == 1 else 's'}" if cov["exceptions"] else ""  # none counted, none said
+            if cov.get("stated_bare"):  # none counted, none said
+                counted += f", {cov['stated_bare']} stated item{'' if cov['stated_bare'] == 1 else 's'} with no reference"
             emit(f"flow check: {len(recs)} records of the kinds {', '.join(cov['kinds'])}; {len(problems)} problem(s), {len(warnings)} warning(s); "
                  + (f"evidence forms {', '.join(cov['forms'])}{counted}; resolver{'s' if len(cov['resolvers']) > 1 else ''} {', '.join(f'{f} {w}' for f, w in cov['resolvers'].items()) or 'none asked'}; "
                     f"probe evidence {f'via {cfg.probes}' if cov['probes'] else f'unchecked (register {cfg.probes} not found)' if cfg.probes else 'unchecked (no register bound)'}; " if cfg.has("finding") else "")
@@ -10917,7 +11061,7 @@ USUAL_WORDS = {
     "capture": "an idea is minted by `idea TITLE --summary S --body FILE`",
     "frame": "a question is minted by `question TITLE --summary S --body FILE`, `--ref ID` for an idea, a finding or a question it comes from; `consume IDEA` closes an idea once it is fully processed",
     "refine": "a question's tasks are minted by `task TITLE --summary S --body FILE --ref Q`, a sub-question by `question TITLE --summary S --body FILE --ref Q`",
-    "kill": "`remove ID --reason R` for an idea, an open question or a task never started; `abort T --reason R` for a started task",
+    "kill": "`remove ID --reason R` for an open idea, a question or a task never started; `abort T --reason R` for a started task",
     **dict.fromkeys(("out", "release", "putback"), "`return ID --note N` puts a held card back into its deck, `pass ID --to O --note N` moves a card to another deck"),
     **dict.fromkeys(("start", "take", "claim"), "`draw ID --owner O`"),
     **dict.fromkeys(("list", "ls", "search"), "`find` lists records, `state` prints the cold-start bundle"),

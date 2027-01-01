@@ -4,6 +4,15 @@ Each release is a tag; the version is read from the tag and the version fields `
 
 ## Unreleased
 
+The `research` plugin:
+
+- `flow balance` says how the records are filled, under `Findings`, `Rested on most` and `Cards`, and under `--json` in the keys `findings`, `rested_most` and `cards`.
+- `flow find --unnamed` lists the records that no record and no part of a document names.
+- `flow batch` names, after its rows, the records and the parts of documents that still name a record the run removed.
+- `flow remove` takes a question that is answered, impossible or wrong in one command, keeping what it was in a dated note.
+- An evidence item may be the bare word `stated`, for a fact accepted as stated with no reference; a script older than this release fails it (V6).
+- The paragraph `flow init --print-instructions` prints says that the records hold research and no decision, and where a decision goes.
+
 ## v0.19.3 — 2027-01-01
 
 **Upgrading**: move the plugins and the hooks' `rev` together, as [Install](docs/install.md#following-the-releases) says, and restart; no record changes.
