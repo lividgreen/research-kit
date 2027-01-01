@@ -5012,6 +5012,8 @@ def library_keys(cfg):
         return None
     try:
         r = subprocess.run(cfg.library_cmd + ["keys"], capture_output=True, text=True, cwd=cfg.root, timeout=60)
+        if r.returncode != 0 and not r.stdout.strip() and r.stderr.strip():  # refused before any answer: its own words
+            return {"error": r.stderr.strip().split("\n")[-1]}
         ans = json.loads(r.stdout)
         ans["cite_re"] = re.compile(r"(?<![A-Za-z0-9])%s([a-z0-9][a-z0-9-]*)" % re.escape(ans["cite_prefix"]))
         ans["cite_ex_re"] = re.compile(r"(?<![A-Za-z0-9])%s([a-z0-9][a-z0-9-]*)#([a-z0-9][a-z0-9-]*)" % re.escape(ans["cite_prefix"]))

@@ -1602,6 +1602,9 @@ def section_01():
             (r2 / "flow.toml").write_text((r2 / "flow.toml").read_text(encoding="utf-8").replace('# command = ["library"]', 'command = []'), encoding="utf-8")
             c2 = Config(r2)
             expect("command = [] asks no library", c2.library_cmd == [] and c2.library_route == "disabled in flow.toml")
+            c2.library_cmd = [sys.executable, "-c", "import sys; print('library: library.toml: no such key', file=sys.stderr); sys.exit(2)"]
+            expect("a library that refuses before it answers is quoted in its own words, not as an answer that is no JSON",
+                   library_keys(c2) == {"error": "library: library.toml: no such key"})
         reportable = set(re.findall(r'bad\("(V\d+)"', SOURCE)) | set(re.findall(r'"code": "(V\d+)"', SOURCE)) \
             | set(re.findall(r'else "(V\d+)", r, f"a ', SOURCE))
         expect(f"every code the check can report is planted ({', '.join(sorted(reportable - planted)) or 'none missing'})",

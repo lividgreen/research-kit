@@ -707,6 +707,196 @@ def interrupted_selftest(expect):
                    and run("index", "--check")[0] == 0)
 
 
+def citing_forms_selftest(expect):
+    """citecheck: a possessive surname, an en dash between surnames, a particle written with a capital."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root / "library.toml").write_text(SELFTEST_TOML)
+        entries = ("Smith, A. (1990). One. *J.* 1.\n\nO'Connor, B. (1991). Two. *J.* 2.\n\nJames, C. (1992). Three. *J.* 3.\n\n"
+                   "Jones, D., & Brown, E. (2004). Four. *J.* 4.\n\nKermack, F., Brown, E., & Lee, G. (1927). Five. *J.* 5.\n\n"
+                   "Bagnoli, F., El Yacoubi, S., & Rechtman, R. (2016). Six. *J.* 6.\n\nEl Yacoubi, S. (2008). Seven. *J.* 7.\n\n"
+                   "Van den Broeck, J. (2010). Eight. *J.* 8.\n\nGarcia-Lopez, H. (2003). Nine. *J.* 9.\n\n"
+                   "Vries, I. de (1995). Ten. *J.* 10.\n\nOwen–Park, C. (1990). Eleven. *J.* 11.\n")
+
+        def unanswered(body):
+            """The citations of `body` no entry answers, as (name, year)."""
+            doc = root / "doc.md"
+            doc.write_text(f"# A\n\n{body}\n\n## References\n\n{entries}", encoding="utf-8")
+            _, out = dispatch(Config(root), ["citecheck", str(doc)], today="2026-10-13", as_json=True, quiet=True)
+            return [re.search(r"is by (.*) and dated (.*)$", p["msg"]).groups() for p in out["problems"] if ": no entry under" in p["msg"]]
+
+        for what, text, name, year in (
+                ("a possessive, either apostrophe, leaves the surname", "Smith's (1990) and Smith’s (1990) bound; O'Connor's (1991) and James' (1992).", "Smith", "1990"),
+                ("a possessive inside parentheses", "It is known (Smith's 1990 bound; see O’Connor’s, 1991; James's 1992).", "Smith", "1990"),
+                ("an apostrophe inside a name, and a possessive after it", "O'Connor's (1991) and O’Connor (1991).", "O'Connor", "1991"),
+                ("an en dash joins authors, the first answered by the entry",
+                 "Jones–Brown (2004), Jones–Brown's (2004) and Jones–Brown et al. (2004); Kermack–Brown–Lee (1927).", "Jones", "2004"),
+                ("an en dash inside parentheses", "Known (Jones–Brown, 2004; Kermack–Brown–Lee 1927; Jones–Brown et al. 2004).", "Jones", "2004"),
+                ("en-dash pairs in a list of authors", "Jones–Brown and Smith (2004) and Kermack, Brown–Lee & Smith (1927).", "Jones", "2004"),
+                ("a particle with a capital, El among them", "Bagnoli, El Yacoubi & Rechtman (2016), El Yacoubi (2008) and Van den Broeck (2010).",
+                 "El Yacoubi", "2008"),
+                ("a particle with a capital inside parentheses", "Known (Bagnoli, El Yacoubi & Rechtman 2016; El Yacoubi, 2008; Van den Broeck 2010).",
+                 "El Yacoubi", "2008"),
+                ("a particle in the other case than the entry's", "See el Yacoubi (2008), van den Broeck (2010) and De Vries (1995).",
+                 "el Yacoubi", "2008"),
+                ("a hyphen stays inside one name", "Garcia-Lopez's (2003) result (Garcia-Lopez, 2003).", "Garcia-Lopez", "2003")):
+            expect(f"citecheck: {what}", unanswered(text) == [])
+            wrong = str(int(year) + 31)
+            expect(f"citecheck: {what}; a wrong year still fails", (name, wrong) in unanswered(text.replace(year, wrong)))
+        expect("citecheck: one person's name listed with an en dash is answered whole, and a wrong year still fails",
+               unanswered("Owen–Park (1990), (Owen–Park, 1990) and Owen–Park's (1990).") == []
+               and unanswered("Owen–Park (2021).") == [("Owen", "2021")])
+        expect("citecheck: a hyphenated name is not answered by its first part's entry", unanswered("Jones-Brown (2004).") == [("Jones-Brown", "2004")])
+        expect("citecheck: a second author of an en-dash pair answers nothing", unanswered("Brown–Jones (2004).") == [("Brown", "2004")])
+        expect("citecheck: a possessive with a word between it and the year is not read, and a word before the names in one parenthesis "
+               "is read as the first name", unanswered("Nobody's lemma (1999) and (Coq, Nobody & Never 2021).") == [("Coq", "2021")])
+        expect("citecheck: an en dash between years or pages is no author, a word joined to a name by one hides no citation, and a "
+               "capitalized word that is no author stays so",
+               unanswered("Over 1990–1995 (March 2021), pp. 3–4 (In 2019); the pre–Nobody (1999) bound.") == [("Nobody", "1999")])
+
+
+def shared_isbn_selftest(expect):
+    """An ISBN is a book's: register, type, the reference by identifier and L3."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root / "library.toml").write_text(SELFTEST_TOML)
+        today, isbn = "2026-10-13", "9780000000002"
+        run = lambda *argv: dispatch(Config(root), list(argv), today=today, as_json=True, quiet=True)
+        said = lambda out: " ".join(p["msg"] for p in out["problems"])
+
+        def add(key, kind, *more):
+            return run("register", f"Work {key}", "--kind", kind, "--key", key, "--isbn", isbn, *more)
+
+        def l3():
+            cfg = Config(root)
+            cards, broken = load_all(cfg)
+            return [p["msg"] for p in validate(cfg, cards, broken, today)[0] if p["code"] == "L3"]
+
+        ok = [add("first", "chapter"), add("second", "chapter"), add("volume", "book")]
+        expect("two chapters of one book and the book itself carry its ISBN", all(rc == 0 for rc, _ in ok) and l3() == [])
+        rc, out = run("show", isbn)
+        expect("show of an ISBN several cards carry is refused with their keys",
+               rc != 0 and "first, second, volume" in said(out) and not out["records"])
+        rc, out = run("note", isbn, "--note", "x")
+        expect("a writer given such an ISBN is refused with their keys, nothing written", rc != 0 and "first, second, volume" in said(out))
+        rc, out = add("again", "book")
+        expect("the same book twice is refused", rc != 0 and "is already volume" in said(out))
+        rc, out = run("type", "first", "--kind", "book")
+        expect("type --kind that makes a second book of one ISBN is refused", rc != 0 and f"isbn {isbn} is already volume" in said(out))
+        ok = [add("paper1", "article", "--doi", "10.1/a"), add("paper2", "article", "--doi", "10.1/b")]
+        expect("two articles with two DOIs carry the volume's ISBN, beside a book with none and one DOI between the two",
+               ok[1][0] != 0 and "is already volume" in said(ok[0][1]))
+        run("type", "volume", "--doi", "10.1/volume")
+        ok = [add("paper1", "article", "--doi", "10.1/a"), add("paper2", "article", "--doi", "https://doi.org/10.1/B")]
+        expect("two articles with two DOIs, and a book with its own, share an ISBN", all(rc == 0 for rc, _ in ok) and l3() == [])
+        rc, out = add("paper3", "article", "--doi", "https://doi.org/10.1/A")
+        expect("the same DOI in another case and with its resolver's prefix is the same work", rc != 0 and "10.1/A is already paper1" in said(out))
+        run("register", "Loose", "--kind", "article", "--key", "loose")
+        rc, out = run("type", "loose", "--isbn", isbn)
+        expect("type --isbn of a card with no DOI, where an article with one carries it, is refused", rc != 0 and "is already" in said(out))
+        rc, out = run("type", "loose", "--kind", "chapter", "--isbn", isbn)
+        expect("type --isbn takes a book's ISBN for a chapter", rc == 0)
+        rc, out = run("show", "10.1/a")
+        expect("another identifier still names its card", rc == 0 and out["records"][0]["key"] == "paper1")
+        card = Config(root).cards / "first.md"
+        card.write_text(card.read_text().replace("kind: chapter", "kind: book"))
+        msgs = l3()
+        expect("planted: the same book twice, a chapter's card beside them left out → L3",
+               msgs == [f"isbn {isbn} on first, volume"] or msgs == [f"isbn {isbn} on first, paper1, paper2, volume"])
+        rc, out = run("type", "first", "--kind", "article")
+        expect("type --kind of a card already one work with another is written: it duplicates nothing new", rc == 0)
+        rc, out = run("type", "first", "--kind", "chapter")
+        expect("type --kind that ends the duplication is written", rc == 0 and l3() == [])
+        paper = Config(root).cards / "paper2.md"
+        held = paper.read_text()
+        paper.write_text(held.replace("10.1/B", "10.1/A"))
+        expect("two DOIs that differ in case alone are one: planted, L3 names the DOI and the ISBN",
+               any(m.startswith("doi ") for m in l3()) and any(m.startswith(f"isbn {isbn}") and "paper1, paper2" in m for m in l3()))
+        paper.write_text(held)
+        run("type", "first", "--kind", "article", "--doi", "10.1/first")
+        run("type", "paper1", "--kind", "book")
+        rc, out = run("type", "paper1", "--doi", "https://doi.org/")
+        expect("type --doi that leaves a card no DOI, and so one work with another of its ISBN, is refused",
+               rc != 0 and f"isbn {isbn} is already" in said(out) and l3() == [])
+        rc, out = run("register", "Alone", "--kind", "book", "--key", "alone", "--isbn", "9780000000019")
+        add_two = [run("register", f"Two {k}", "--kind", "chapter", "--key", k, "--isbn", "9780000000026") for k in ("two-a", "two-b")]
+        rc, out = run("show", "9780000000026")
+        expect("show of an ISBN two cards carry is refused with both keys", rc != 0 and "two-a, two-b" in said(out))
+        rc, out = run("show", "9780000000019")
+        expect("an ISBN one card carries names it", rc == 0 and out["records"][0]["key"] == "alone")
+
+        entry = {"title": "A chapter", "authors": ["Jen, E."], "year": 1990, "venue": "A book", "isbn": isbn, "kind": "chapter", "from": "crossref",
+                 "check": {"pass": True, "same_work": True, "title": 1.0, "surname": True, "year": True}}
+        held = globals()["candidates_for"]
+        try:
+            globals()["candidates_for"] = lambda a: ([dict(entry)], [])
+            rc, out = run("resolve", "Jen, E. (1990). A chapter.", "--register", "--key", "resolved")
+            expect("resolve --register writes a chapter's card with its book's ISBN", rc == 0 and out["created"] == ["resolved"])
+            entry["kind"] = "book"
+            rc, out = run("resolve", "Jen, E. (1990). A chapter.", "--register", "--key", "resolved2")
+            expect("resolve --register refuses the same book twice", rc != 0 and "is already" in said(out))
+        finally:
+            globals()["candidates_for"] = held
+
+
+def document_directory_selftest(expect):
+    """A directory under `[entries] documents`, refused where library.toml is read and by init."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root / "papers" / "sub").mkdir(parents=True)
+        (root / "papers" / "a.md").write_text("# A\n")
+        (root / "tex").mkdir()
+        (root / "tex" / "a.tex").write_text("\\documentclass{article}\n")
+        for pattern, glob in (("papers", "papers/*.md"), ("papers/", "papers/*.md"), ("papers/*", "papers/*.md"), ("pap*", "pap*/*.md"),
+                              ("papers/**", "papers/**/*.md"), ("tex", "tex/*.tex"), (".", "*.md")):
+            (root / "library.toml").write_text(SELFTEST_TOML + f'[entries]\ndocuments = ["{pattern}"]\n')
+            try:
+                Config(root)
+                got = ""
+            except Refused as e:
+                got = str(e)
+            expect(f"[entries] documents = [\"{pattern}\"], a directory, is refused with the glob to write",
+                   "directory" in got and f'name the files by a glob, "{glob}"' in got)
+        for command in ("check", "show"):
+            r = subprocess.run([sys.executable, __file__, command, "--root", str(root), *(["k"] if command == "show" else [])],
+                               capture_output=True, text=True)
+            expect(f"library {command} under a directory binding refuses, no traceback",
+                   r.returncode == 2 and "name the files by a glob" in r.stdout + r.stderr and "Traceback" not in r.stderr)
+        (root / "library.toml").write_text(SELFTEST_TOML + '[entries]\ndocuments = ["papers/*.md", "later", "later/*.md"]\n')
+        expect("a glob of files, and a path that does not exist, are read", Config(root).entry_docs[1] == "later")
+        (root / "library.toml").unlink()
+        a = argparse.Namespace(dir="library", kept=False, scan=["papers"], documents=["papers"], internal=None, force=False)
+        before = sorted(root.rglob("*"))
+        try:
+            do_init(root, a)
+            got = ""
+        except Refused as e:
+            got = str(e)
+        expect("init --documents of a directory is refused with the glob, before anything is written",
+               'papers/*.md' in got and sorted(root.rglob("*")) == before)
+        for more, made in ((dict(internal=["reports"]), "reports"), (dict(internal=["reports/sub"]), "reports"), (dict(), "library/cards/"),
+                           (dict(kept=True), "library/kept")):
+            before = sorted(root.rglob("*"))
+            try:
+                do_init(root, argparse.Namespace(**{**vars(a), "internal": None, "documents": [made], **more}))
+                got = ""
+            except Refused as e:
+                got = str(e)
+            expect(f"init --documents \"{made}\", a directory this init would make, is refused before anything is written",
+                   f'"{made.rstrip("/")}/*.md"' in got and sorted(root.rglob("*")) == before)
+        (root / "old [1]").mkdir()
+        (root / "old [1]" / "a.md").write_text("# A\n")
+        for pattern, what, glob in (("old [1]", "is a directory", "old [[]1]/*.md"), (str(root / "papers"), "is a directory", "papers/*.md"),
+                                    ("t*", "matches the directory tex", "t*/*.tex"), ("**", "matches the project's root", "**/*.md")):
+            found = directory_bound(root, pattern)
+            expect(f"a directory binding {pattern!r}: what it is, and a glob that reads its files",
+                   found == (what, glob) and (pattern == "**" or any(f.is_file() for f in root.glob(glob))))
+        a.documents = ["later"]
+        do_init(root, a)
+        expect("init --documents of a path that does not exist, and --scan of a directory, are written",
+               Config(root).entry_docs == ("later",) and Config(root).scan == ("papers",))
+
+
 def selftest_run():
     failures = []
 
@@ -1868,6 +2058,9 @@ def selftest_run():
     expect(f"every code the check can report is planted ({', '.join(sorted(reportable - planted)) or 'none missing'})",
            reportable <= planted)
     staged_selftest(expect)
+    citing_forms_selftest(expect)
+    shared_isbn_selftest(expect)
+    document_directory_selftest(expect)
     print(f"library selftest: {'OK' if not failures else str(len(failures)) + ' FAILED: ' + '; '.join(failures)}")
     return 0 if not failures else 1
 
