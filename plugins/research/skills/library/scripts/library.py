@@ -2706,11 +2706,12 @@ def citation_index(names, shape, year, borne, cut):
 
 def citecheck(cfg, files):
     """Every author-year citation of each file's text that no entry of its references section answers, and every
-    entry its text never cites, as problems; the runs ending `and others` read as no citation, as notes; and the counts the
-    coverage line says.  A citation is answered by an entry whose first author's surname is the cited name and whose date is
-    the cited one, a letter suffix (1990a) included; a second author's name answers nothing, and says only where a run of
-    names starts.  A code span is not read.  A name written as no surname is (NeurIPS 2019, Q3 2021) is read as a citation
-    only where an entry's first author bears it (OECD)."""
+    entry its text never cites, as problems; the runs ending `and others` read as no citation, and the lists whose
+    later names an entry cut short does not give, as notes; and the counts the coverage line says.  A citation is
+    answered by an entry whose first author's surname is the cited name and whose date is the cited one, a letter
+    suffix (1990a) included; a second author's name answers nothing, and says only where a run of names starts.
+    A code span is not read.  A name written as no surname is (NeurIPS 2019, Q3 2021) is read as a citation only
+    where an entry's first author bears it (OECD)."""
     problems, notes, n_cites, n_entries = [], [], 0, 0
     for f in files:
         doc = rel(cfg, f)
@@ -2770,7 +2771,7 @@ def citecheck(cfg, files):
 
                 year, read, nobody = "", {}, tail == "and others" and not any(map(borne, keys))
                 shape = run_shape(items, tail, keys, borne, authored, lambda i: entries[i][1])
-                closing, _, where, _, known_names, _, _ = shape
+                closing, _, where, _, known_names, _, written = shape
                 for y in re.split(r", ?", years):
                     year = year[:4] + y if len(y) == 1 and year[:4].isdigit() else year_token(y)
                     # the years no entry has are all read alike, so a run is gone over once for each year of the entries at most
@@ -2785,6 +2786,10 @@ def citecheck(cfg, files):
                         # the rest is the run's and not the year's, and each takes time by the name's length
                         start, name = items[at][0], items[at][1]
                         read[of] = found, uncounted(name), keys[at], quoted(name), quoted(part[start:end].strip())
+                        after = set(keys[at + 1:]) if found and at and not read[of][1] else set()  # begun after another name
+                        if after and all(entries[i][4] and not after <= written[i] for i in answering(keys[at], of)):
+                            notes.append({"path": f"{doc}:{n}", "msg": f"{read[of][4]} is read as by {read[of][3]}, and the names after it are not "
+                                          "checked: the entry leaves authors out"})
                     found, skipped, who, name, said = read[of]
                     if not found:
                         if owned:

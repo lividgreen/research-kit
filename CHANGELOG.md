@@ -47,6 +47,7 @@ The `research` plugin:
 - `library citecheck` reads `and others` as `et al.` where a name before it is an entry's first author, and otherwise only notes it, under `--json` in `notes`.
 - `library citecheck` lets the entries say where in a list of names a citation starts, so the `Coq` of `In Coq, Gäher and Kunze (2021)` is no longer read as its first author.
 - `library citecheck` reads a letter typed as a base letter and a combining mark as the composed one, where such a name was passed over.
+- `library citecheck` lets the entries say where in a list of names a citation starts, so the `Coq` of `In Coq, Gäher and Kunze (2021)` is no longer read as its first author; where the entry leaves authors out, a note says that the later names are not checked.
 
 The `formal` plugin:
 

@@ -896,7 +896,19 @@ def citing_runs_selftest(expect):
             refs = f"Gäher, L.{left} (2021). One. *J.* 1.\n"
             expect(f"citecheck: an entry that leaves authors out ({left.strip()}) is held to its first author alone",
                    read("In Coq, Gäher and Kunze (2021).")[:2] == (1, []) and read("However, Kunze (2021).")[1] == [("Kunze", "2021")])
+        refs = "Gäher, L., Kunze, M., et al. (2021). One. *J.* 1.\n"
+        unchecked = "Gäher and Lee (2021, 2021) is read as by Gäher, and the names after it are not checked: the entry leaves authors out"
+        expect("citecheck: a list begun after another name, which an entry cut short does not bear out, passes with one note",
+               checked("In Coq, Gäher and Lee (2021, 2021).")[1]["notes"] == [{"path": "doc.md:3", "msg": unchecked}]
+               and read("In Coq, Gäher and Lee (2021).")[1] == [])
+        for text in ("In Coq, Gäher and Kunze (2021).", "Gäher and Lee (2021).", "However, Gäher et al. (2021).", "In Coq, Gäher and Lee (2022)."):
+            expect(f"citecheck: no note where the entry lists the later names, none is there, the first name is the author or none answers: {text}",
+                   checked(text)[1]["notes"] == [])
+        refs += "\nGäher, L., & Lee, C. (2021). Two. *J.* 2.\n"
+        expect("citecheck: no note where another entry bears the whole list out", checked("In Coq, Gäher and Lee (2021).")[1]["notes"] == [])
         refs = "Gäher, L., & Kunze, M. (2021). One. *J.* 1.\n"
+        expect("citecheck: no note where the entry leaves no author out",
+               checked("Nobody and Gäher and Lee (2021).")[1]["notes"] == [])
         decomposed = unicodedata.normalize("NFD", "However, Gäher and Kunze (2021); (Gäher & Kunze 2022).")
         expect("citecheck: a letter typed with a combining mark is read as the composed one",
                read(decomposed)[:2] == (2, [("Gäher", "2022")]))
