@@ -1129,7 +1129,7 @@ def section_01():
         expect("the notice and the check's V25 message name the third way, where it never was a question, with both commands printed",
                way_out_of_v25(q8) in " ".join(x["msg"] for x in run(["check"], ok=False)["problems"])
                and f'`flow reopen {q8} --reason "REASON"`' in way_out_of_v25(q8) and f'`flow remove {q8} --reason "REASON"`' in way_out_of_v25(q8)
-               and "where it never was a question, reopen it and remove it with that reason" in way_out_of_v25(q8))
+               and "where it never was a question, remove it with that reason" in way_out_of_v25(q8))
         p = run(["check"], ok=False)
         expect("a removed finding is in no list and no count of the index, and the check fails (V25) the question it answered, naming the command that reopens it",
                f"`{ff}`" not in idx and [x["code"] for x in p["problems"]] == ["V25"] and p["problems"][0]["id"] == q8
@@ -1139,9 +1139,9 @@ def section_01():
         expect("a question reopened is no problem of the check", not p["problems"])
         run(["answer", q8, "--by", f2])
         txt = text_of(cfg, ["remove", f2, "--reason", "a second counterexample"])
-        expect("remove prints the question it leaves answered by the removed finding, and the two commands: reopen it, and remove it once reopened",
+        expect("remove prints the question it leaves answered by the removed finding, and the two commands: reopen it, or remove it where it never was one",
                f'{q8} was answered by {f2} and now fails `flow check`: reopen the question (`flow reopen {q8} --reason "REASON"`)' in txt
-               and f'reopen it and remove it with that reason (`flow remove {q8} --reason "REASON"`)' in txt)
+               and f'where it never was a question, remove it with that reason (`flow remove {q8} --reason "REASON"`)' in txt)
         run(["reopen", q8, "--reason", "its answer was removed again"])
         run(["remove", ta, "--reason", "done with"])
         run(["remove", tb, "--reason", "done with"])
@@ -7094,7 +7094,7 @@ def section_31():
         under21 = lambda h: txt21[txt21.index(f"## {h}") + 1]
         expect("flow balance prints its headings in order, each with a line of the brief's shape: a statement over the budget, a long history, the card returned most, the record named most",
                txt21[:3] == ["# Balance", "", "read budget: 2000 characters"]
-               and [l for l in txt21 if l.startswith("## ")] == ["## Statement over the budget", "## Long history", "## Returned most", "## Named most", "## Goals and directions", "## Loose", "## Tags", "## Read whole"]
+               and [l for l in txt21 if l.startswith("## ")] == ["## Statement over the budget", "## Long history", "## Returned most", "## Named most", "## Goals and directions", "## Loose", "## Findings", "## Rested on most", "## Cards", "## Tags", "## Read whole"]
                and under21("Statement over the budget") == f"{qb21} — statement {stmt21(qb21)} characters — A statement over the budget" and stmt21(qb21) > 2000
                and under21("Long history") == f"{qh21} — statement {stmt21(qh21)} characters, history {hist21} characters in 7 dated note(s), the newest of 2026-09-22 — A history grown long"
                and under21("Returned most") == f"{qh21} — returned 3 time(s), started 2026-09-20, 7 dated note(s) — A history grown long"
@@ -7136,8 +7136,8 @@ def section_31():
             c22 = Config(r22)
             lines = text_of(c22, ["balance"]).splitlines()
             expect("flow balance in a project with no records, no log, no tags and no instructions file prints each heading as none or its zero line and writes nothing",
-                   [l for l in lines if l.startswith("## ")] == ["## Statement over the budget", "## Long history", "## Returned most", "## Named most", "## Goals and directions", "## Loose", "## Tags", "## Read whole"]
-                   and lines.count("none") == 7 and "0 open question(s) serve no goal and no direction" in lines and "0 record(s) name no record and are named by none" in lines
+                   [l for l in lines if l.startswith("## ")] == ["## Statement over the budget", "## Long history", "## Returned most", "## Named most", "## Goals and directions", "## Loose", "## Findings", "## Rested on most", "## Cards", "## Tags", "## Read whole"]
+                   and lines.count("none") == 10 and "0 open question(s) serve no goal and no direction" in lines and "0 record(s) name no record and are named by none" in lines
                    and sorted(x.name for x in r22.rglob("*")) == ["flow.toml"]
                    and dispatched(c22, ["find", "--words", "x"], today=d21, as_json=True, quiet=True)[0] == 0
                    and dispatched(c22, ["tags", "--counts"], today=d21, as_json=True, quiet=True)[1]["lines"] == ["0 tag(s), 0 held by one record; 0 record(s) untagged"])
@@ -8679,7 +8679,368 @@ def section_37():
                "MD034: a bare address in prose: write it as `<https://example.org>`, with its scheme, or between backticks." in said(p))
 
 
-SECTIONS = [section_01, section_02, section_03, section_04, section_05, section_06, section_07, section_08, section_09, section_10, section_11, section_12, section_13, section_14, section_15, section_16, section_17, section_18, section_19, section_20, section_21, section_22, section_23, section_24, section_25, section_26, section_27, section_28, section_29, section_30, section_31, section_32, section_33, section_34, section_35, section_36, section_37, lambda: staged_selftest(expect), latex_selftest]
+def section_38():
+    # a project's records as filled (`flow balance`, `flow find --unnamed`), a batch's removals, the removal of a closed question, and `stated` alone
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp).resolve()
+        do_init(root, build_parser().parse_args(["init", "--log", "LOG.md"]))
+        toml = (root / "flow.toml").read_text(encoding="utf-8")
+        (root / "flow.toml").write_text(toml.replace('# globs = ["papers/*.md"]', 'globs = ["papers/*.md"]'), encoding="utf-8")
+        (root / "doc").mkdir()
+        (root / "doc" / "one.md").write_text("# One\n\n## A\n\nText.\n", encoding="utf-8")
+        (root / "doc" / "two.md").write_text("# Two\n\n## A\n\nText.\n\n## B\n\nText.\n", encoding="utf-8")
+        (root / "doc" / "bench.md").write_text("# Bench\n", encoding="utf-8")
+        (root / "papers").mkdir()
+        (root / "papers" / "alpha.md").write_text("# Alpha\n", encoding="utf-8")
+        cfg = Config(root)
+        day = "2027-01-10"
+
+        def go(argv, ok=True, on=day, c=None):
+            rc, payload = dispatched(c or cfg, argv, today=on, as_json=True, quiet=True)
+            expect(" ".join(argv[:2]) + (" refused" if not ok else ""), (rc == 0) == ok)
+            if (rc == 0) != ok:
+                for pr in payload["problems"]:
+                    print("      ", pr["code"], pr.get("path") or pr.get("id"), pr["msg"])
+            return payload
+
+        new = lambda argv, on=day: go(argv, on=on)["created"][0]
+        card = lambda i: load_all(cfg)[i]
+        said = lambda p: [x["msg"] for x in p["problems"]]
+        txt = lambda argv, on=day: text_of(cfg, argv, day=on).splitlines()
+        under = lambda h, lines: lines[lines.index(f"## {h}") + 1:lines.index("", lines.index(f"## {h}"))]
+
+        # the headings of a project with records of no finding and no card
+        new(["goal", "Know it"])
+        lines = txt(["balance"])
+        expect("flow balance prints `none` under Findings, Rested on most and Cards in a project with no finding and no open card",
+               under("Findings", lines) == ["none"] and under("Rested on most", lines) == ["none"] and under("Cards", lines) == ["none"])
+        i1 = new(["idea", "First idea"])
+        lines = txt(["balance"])
+        expect("the ideas' line with one idea names the oldest and no middle",
+               under("Cards", lines) == ["1 open card(s): 0 task(s), 0 question(s), 1 idea(s); 0 of the tasks are connected to no question",
+                                         "0 card(s) on the ranked list",
+                                         f"1 open idea(s) were never drawn: the oldest {i1} of {day}"])
+        go(["draw", i1, "--owner", "agent"])
+        expect("with no idea that was never drawn the ideas' line is not printed", len(under("Cards", txt(["balance"]))) == 2)
+        i2 = new(["idea", "Second idea"], "2027-01-01")
+        i3 = new(["idea", "Third idea"], "2027-01-03")
+        expect("the ideas' line names the oldest and the day half of them are older than",
+               under("Cards", txt(["balance"]))[-1] == f"2 open idea(s) were never drawn: the oldest {i2} of 2027-01-01, half of them older than 2027-01-03")
+
+        # the findings
+        qa = new(["question", "Is the bound held?"])
+        f1 = new(["finding", "The bound is held", "--evidence", "stated:doc/one.md#a", "--answers", qa])
+        f2 = new(["finding", "One file two rest on", "--evidence", "stated:doc/two.md#a"])
+        f3 = new(["finding", "The other on it", "--evidence", "reference:doc/two.md", "stated"])
+        f4 = new(["finding", "Told with no reference", "--evidence", "stated"])
+        f5 = new(["finding", "Named by a removed record", "--evidence", "reference:doc/bench.md"])
+        f6 = new(["finding", "Named by a part", "--evidence", "stated"])
+        f7 = new(["finding", "Names the removed one", "--evidence", "stated", "--ref", f5])
+        go(["remove", f7, "--reason", "planted"])
+        (root / "papers" / "alpha.md").write_text(f"# Alpha\n\nA part. <!-- {f6} -->\n", encoding="utf-8")
+        lines = txt(["balance"])
+        expect("flow balance says how the findings are filled: the standing ones, those that answer and those nothing names, the day of most, those on `stated` alone "
+               "with those of no reference, and the answered questions on such a finding",
+               under("Findings", lines) == ["6 standing finding(s): 1 answer a question, 4 are named by no record and no part of a document: flow find --type finding --unnamed",
+                                            f"the day most of them were minted: {day}, 6 finding(s)",
+                                            "4 rest on `stated` alone, 2 of them with no reference: flow find --form stated --only",
+                                            f"1 answered question(s) rest on such a finding: {qa}"])
+        expect("Rested on most lists a file two standing findings rest on, with the forms of their items, and no file one rests on",
+               under("Rested on most", lines) == ["doc/two.md — 2 standing finding(s) rest on it (reference, stated)"])
+        p = go(["balance"])
+        expect("under --json flow balance holds the keys findings, rested_most and cards",
+               p["findings"] == {"standing": 6, "answering": 1, "unnamed": [f2, f3, f4, f5], "top_day": {"day": day, "minted": 6},
+                                 "stated_alone": [f1, f2, f4, f6], "stated_unreferenced": [f4, f6], "answered_on_stated_alone": [qa]}
+               and p["rested_most"] == [{"path": "doc/two.md", "findings": 2, "forms": ["reference", "stated"]}]
+               and p["cards"] == {"open": {"idea": 3}, "tasks_alone": [], "ranked": 0, "ranked_standing": {}, "block_cleared": [], "ideas_never_drawn": [i2, i3]})
+        found = [x["id"] for x in go(["find", "--type", "finding", "--unnamed"])["records"]]
+        expect("find --unnamed lists the findings no record that is not removed names and no part of a document labels, as many as the balance counts: one a removed "
+               "record alone names is listed, the removed one and the labelled one are not", found == [f2, f3, f4, f5])
+        expect("find --unnamed joins the other filters",
+               [x["id"] for x in go(["find", "--unnamed", "--type", "finding", "--form", "reference"])["records"]] == [f3, f5])
+        go(["evidence", f1, "reference:doc/bench.md"])
+        lines = txt(["balance"])
+        expect("an answered question leaves its line once its finding gains an item of another form",
+               len(under("Findings", lines)) == 3 and under("Findings", lines)[2] == "3 rest on `stated` alone, 2 of them with no reference: flow find --form stated --only")
+        expect("--top bounds Rested on most, and a line says how many more",
+               under("Rested on most", txt(["balance", "--top", "1"])) == ["doc/bench.md — 2 standing finding(s) rest on it (reference)", "and 1 more: --top 2"]
+               and go(["balance", "--top", "1"])["more"]["rested_most"] == 1)
+
+        # the cards: a block that no longer holds
+        t1 = new(["task", "Blocked on a day passed"])
+        t2 = new(["task", "Blocked on a day to come", "--ref", qa])
+        go(["block", t1, "--on", "2027-01-05", "--reason", "r"], on="2027-01-02")
+        go(["block", t2, "--on", "2027-02-05", "--reason", "r"], on="2027-01-02")
+        cards = lambda on: [x for x in under("Cards", txt(["balance"], on)) if "carry a block" in x]
+        expect("a card whose block holds a date not reached is not on the block's line", cards("2027-01-04") == [])
+        expect("a card none of whose block's items holds is on the block's line",
+               cards("2027-01-10") == [f"1 card(s) carry a block none of whose items holds, its reason to be read: {t1}"])
+        go(["draw", t1, "--owner", "agent"], on="2027-01-10")
+        expect("a card leaves the block's line once it is drawn", cards("2027-01-10") == [])
+        go(["unblock", t2], on="2027-01-10")
+        expect("a card leaves the block's line once it is unblocked", cards("2027-03-10") == [])
+
+        # the cards: the tasks connected to no question, and the ranked list
+        gone_q = new(["question", "One to go"])
+        t3 = new(["task", "On a question that goes", "--ref", gone_q])
+        before = go(["balance"])["cards"]["tasks_alone"]
+        go(["remove", gone_q, "--reason", "Wrongly created: x"])
+        expect("a task whose one question is removed is connected to no question", t3 not in before and t3 in go(["balance"])["cards"]["tasks_alone"])
+        tq = new(["task", "Named by its question"])
+        asking = new(["question", "Which task?", "--ref", tq])
+        expect("a task its question references is connected", tq not in go(["balance"])["cards"]["tasks_alone"] and asking in load_all(cfg))
+        fed = new(["idea", "Fed a card"])
+        from_idea = new(["task", "Made from it", "--ref", fed])
+        expect("the idea's consumed_by, the mirror of the card's reference, does not make the card named",
+               from_idea in card(fed)["consumed_by"] and from_idea in [x["id"] for x in go(["find", "--unnamed", "--type", "task"])["records"]])
+        go(["remove", from_idea, "--reason", "planted"])
+        go(["remove", fed, "--reason", "planted"])
+        ranked = lambda: next(x for x in under("Cards", txt(["balance"])) if "ranked list" in x)
+        go(["park", tq, "--reason", "r", "--revival", "v"])
+        go(["rank", tq, "1"])
+        expect("no command is printed for a ranked list with no ready card", ranked() == "1 card(s) on the ranked list: 1 parked")
+        go(["rank", t3, "2"])
+        expect("the ranked list's line counts by standing, and its command lists the ready ones",
+               ranked() == "2 card(s) on the ranked list: 1 parked, 1 ready: flow find --ranked --ready"
+               and [x["id"] for x in go(["find", "--ranked", "--ready"])["records"]] == [t3])
+
+        # removal of a closed question
+        def closed_question(state, tagged=False):
+            q = new(["question", f"A question to be {state}, tagged {tagged}"])
+            f = new(["finding", f"Settles the {state} one, tagged {tagged}", "--evidence", "stated"])
+            if state == "wrong":
+                go(["wrong", q, "--reason", "The premise is false."])
+            else:
+                go(["answer", q, "--by", f] if state == "answered" else ["impossible", q, "--by", f])
+            if tagged:
+                go(["tag", q, "+do-not-reopen"])
+            return q, f
+
+        for state, was in (("answered", "it was answered by {f}"), ("impossible", "it was impossible by {f}"),
+                           ("wrong", "it was wrong ({day}: The premise is false.)")):
+            for tagged in (False, True):
+                q, f = closed_question(state, tagged)
+                out = txt(["remove", q, "--reason", "Wrongly created: a decision."])
+                r = card(q)
+                expect(f"remove takes a question that is {state}{', tagged do-not-reopen,' if tagged else ''} in one command: a dated note keeps what it was, its answer is cleared, the closing is the removal's",
+                       out[0].startswith(f"changed {q} (removed") and r["state"] == "removed" and r["answered_by"] is None
+                       and r["closed"] == {"date": day, "reason": "Wrongly created: a decision."}
+                       and f"{day} — removed: Wrongly created: a decision.; {was.format(f=f, day=day)}\n" in r.body and card(f)["state"] == "standing")
+                expect(f"flow check is clean after the removal of a question that was {state}", not go(["check"])["problems"])
+                out = txt(["remove", f, "--reason", "Wrongly created: a copy."])
+                expect(f"the finding of a removed {state} question is removed with no V25 left",
+                       not any("fails `flow check`" in x for x in out) and not go(["check"])["problems"])
+                expect(f"planted: a question removed already is refused ({state}, tagged {tagged})",
+                       said(go(["remove", q, "--reason", "again"], ok=False)) == [f"{q} is removed already"])
+        open_q = new(["question", "An open one"])
+        go(["remove", open_q, "--reason", "Dropped: no."])
+        expect("the removal of an open question writes no note", "removed:" not in card(open_q).body)
+        expect("planted: remove names the kinds it takes",
+               said(go(["remove", new(["goal", "Another goal"]), "--reason", "x"], ok=False))[0].endswith(
+                   "is a goal: remove takes an open idea, a question not removed already, an open task never started or a standing finding"))
+        qr, fr = closed_question("answered")
+        go(["remove", qr, "--reason", "Wrongly created: x"])
+        go(["reopen", qr, "--reason", "it was one after all"])
+        r = card(qr)
+        expect("a question answered and then removed is reopened: open, no answer and no closing, both notes kept, the finding untouched",
+               r["state"] == "open" and r["answered_by"] is None and r["closed"] is None and card(fr)["state"] == "standing"
+               and f"{day} — removed: Wrongly created: x; it was answered by {fr}\n" in r.body
+               and f"{day} — reopened: it was one after all; it was removed ({day}: Wrongly created: x)\n" in r.body and not go(["check"])["problems"])
+        qs, fs = closed_question("answered")
+        out = txt(["remove", fs, "--reason", "Wrongly created: x"])
+        way = (f'reopen the question (`flow reopen {qs} --reason "REASON"`), answer it again with a finding that stands, or, where it never was a question, '
+               f'remove it with that reason (`flow remove {qs} --reason "REASON"`)')
+        expect("remove prints the question it leaves answered by the removed finding, and the ways out, the removal one command",
+               f"{qs} was answered by {fs} and now fails `flow check`: {way}{dash_title(load_all(cfg), qs)}" in out)
+        expect("the check's V25 message names the same ways",
+               said(go(["check"], ok=False)) == [f"answered by {fs}, a finding that was removed: {way}"])
+        go(["remove", qs, "--reason", "Wrongly created: x"])
+        expect("one command removes the question and the check is clean", not go(["check"])["problems"])
+        commands = next(a for a in build_parser()._actions if isinstance(a, argparse._SubParsersAction))
+        helped = " ".join(commands.choices["remove"].format_help().split())
+        expect("remove's help says what a removal is and what its reason is",
+               next(x.help for x in commands._choices_actions if x.dest == "remove")
+               == "an open idea, a question open or closed, an open task never started or a standing finding removed, its card kept: most often one that was wrongly created"
+               and "why the card should not stand, kept with the day: `Wrongly created: …`, `Dropped: …`, `Shown not to hold: …`" in helped)
+
+        # a batch's removals
+        rows = root / "rows.jsonl"
+        def batch(*lines, ok=True):
+            rows.write_text("".join(json.dumps(x) + "\n" for x in lines), encoding="utf-8")
+            buf, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(err):
+                rc, payload = dispatch(cfg, ["batch", str(rows)], today=day, as_json=False, quiet=False)
+            expect("batch" + (" refused" if not ok else ""), (rc == 0) == ok)
+            return buf.getvalue().splitlines(), payload
+        qo = new(["question", "Names two findings, open"])
+        g1 = new(["finding", "First to go", "--evidence", "stated"])
+        g2 = new(["finding", "Second to go", "--evidence", "stated"])
+        tc = new(["task", "A closed task naming one", "--ref", g1])
+        go(["draw", tc, "--owner", "agent"])
+        (root / "made.md").write_text("Done.\n", encoding="utf-8")
+        go(["make", tc, "--resolution", str(root / "made.md")])
+        go(["ref", qo, "+" + g1, "+" + g2])
+        (root / "papers" / "alpha.md").write_text(f"# Alpha\n\nA part. <!-- {f6} -->\n\nAnother. <!-- {g1} -->\n", encoding="utf-8")
+        out, p = batch({"do": "remove", "id": g1, "reason": "Wrongly created: x"}, {"do": "remove", "id": g2, "reason": "Wrongly created: y"})
+        named = [x for x in out if x.startswith("names a record this run removed: ")]
+        expect("batch names what names a record the run removed, one line for two removals naming one open question, none for a closed task, and the part of a document labelled with it, before its closing line",
+               named == [f"names a record this run removed: {qo} (open) — Names two findings, open — {g1}, {g2}",
+                         f"names a record this run removed: papers/alpha.md:5 (a document's part) — {g1}"]
+               and out[out.index(named[-1]) + 1].startswith("flow batch "))
+        rc, p = dispatch(cfg, ["batch", str(rows)], today=day, as_json=True, quiet=True)
+        expect("planted: a refused batch prints no naming_removed and no parts_naming_removed",
+               rc != 0 and "naming_removed" not in p and "parts_naming_removed" not in p)
+        (root / "papers" / "alpha.md").write_text("# Alpha\n", encoding="utf-8")
+        out, p = batch({"do": "note", "id": qo, "body": "Read."})
+        expect("a batch that removes nothing prints no such line, and both keys are empty",
+               not any(x.startswith("names a record") for x in out))
+        out, p = batch({"do": "tag", "id": g1, "changes": ["+seen"]})
+        expect("a record an earlier run removed is on no line, though a row of this run changes it and an open question names it",
+               card(g1)["state"] == "removed" and not any(x.startswith("names a record") for x in out))
+        g3 = new(["finding", "Third to go", "--evidence", "stated"])
+        go(["ref", qo, "-" + g1, "-" + g2, "+" + g3])
+        rows.write_text(json.dumps({"do": "remove", "id": g3, "reason": "Wrongly created: z"}) + "\n", encoding="utf-8")
+        rc, p = dispatch(cfg, ["batch", str(rows)], today=day, as_json=True, quiet=True)
+        expect("the keys naming_removed and parts_naming_removed hold what the lines say",
+               rc == 0 and p["naming_removed"] == [{"id": qo, "state": "open", "title": "Names two findings, open", "names": [g3]}] and p["parts_naming_removed"] == [])
+        qm, fm = closed_question("answered")
+        out, p = batch({"do": "remove", "id": fm, "reason": "Wrongly created: x"}, {"do": "remove", "id": qm, "reason": "Wrongly created: x"})
+        expect("a batch that removes the finding before its question writes both, and no row says the question fails the check, which is clean",
+               card(qm)["state"] == "removed" and card(fm)["state"] == "removed" and not any("fails `flow check`" in x for x in out) and not go(["check"])["problems"])
+        qk, fk = closed_question("answered")
+        out, p = batch({"do": "remove", "id": fk, "reason": "Wrongly created: x"})
+        expect("a batch that leaves the question answered by the removed finding says so on the removal's row",
+               any(x.startswith(f"row 1: {qk} was answered by {fk} and now fails `flow check`: ") for x in out))
+        go(["remove", qk, "--reason", "Wrongly created: x"])
+
+        # a record and a document the check names, beside the commands that only list
+        latin = root / "papers" / "beta.md"
+        latin.write_bytes(b"caf\xe9\n")
+        g4 = new(["finding", "Goes beside an unreadable document", "--evidence", "stated"])
+        (root / "papers" / "alpha.md").write_text(f"# Alpha\n\nA part. <!-- {g4} -->\n", encoding="utf-8")
+        out, p = batch({"do": "remove", "id": g4, "reason": "Wrongly created: x"})
+        expect("a batch that removes a record is written beside a document that cannot be read, and names the parts of the others",
+               card(g4)["state"] == "removed" and f"names a record this run removed: papers/alpha.md:3 (a document's part) — {g4}" in out)
+        latin.unlink()
+        (root / "papers" / "alpha.md").write_text("# Alpha\n", encoding="utf-8")
+        qh = card(new(["question", "Answered by hand"]))
+        qh.path.write_text(qh.path.read_text(encoding="utf-8").replace("answered_by: null", f"answered_by:\n- {g3}").replace("state: open", "state: answered"),
+                           encoding="utf-8")
+        expect("flow balance is printed where a record holds a list for its answered_by", "## Findings" in txt(["balance"]))
+
+    # the bare `stated`
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp).resolve()
+        do_init(root, build_parser().parse_args(["init", "--log", "LOG.md"]))
+        (root / "doc").mkdir()
+        (root / "doc" / "one.md").write_text("# One\n\n## A\n\nText.\n", encoding="utf-8")
+        cfg = Config(root)
+        day = "2027-01-02"
+
+        def go(argv, ok=True):
+            rc, payload = dispatched(cfg, argv, today=day, as_json=True, quiet=True)
+            expect(" ".join(argv[:2]) + (" refused" if not ok else ""), (rc == 0) == ok)
+            if (rc == 0) != ok:
+                for pr in payload["problems"]:
+                    print("      ", pr["code"], pr.get("path") or pr.get("id"), pr["msg"])
+            return payload
+
+        new = lambda argv: go(argv)["created"][0]
+        card = lambda i: load_all(cfg)[i]
+        said = lambda p: [x["msg"] for x in p["problems"]]
+        items = lambda i: card(i)["evidence"]
+        q = new(["question", "Told?"])
+        old = new(["finding", "An older record", "--evidence", "stated:doc/one.md#a"])
+        closing = lambda: next(x for x in text_of(cfg, ["check"], day=day).splitlines() if x.startswith("flow check: "))
+        expect("the check's closing line says nothing of bare items where there are none", "with no reference" not in closing())
+        f = new(["finding", "The client said the page is in Times", "--evidence", "stated", "--answers", q])
+        expect("the bare `stated` is an evidence item a finding is minted with", items(f) == ["stated"] and card(q)["answered_by"] == f)
+        expect("the check's closing line counts one bare item, and coverage.stated_bare under --json",
+               ", 1 stated item with no reference;" in closing() and go(["check"])["coverage"]["stated_bare"] == 1)
+        form = ", ".join(cfg.forms)
+        for item in ("stated:", "Stated", "reference"):
+            expect(f"planted: `{item}` is no item, and the refusal says so",
+                   said(go(["finding", "x", "--evidence", item], ok=False))[0].endswith(
+                       f"no form: an item is form:target, or `stated` alone, the form one of {form} (`flow doctor` names the prefix an older item takes)"))
+        expect("planted: a finding with no evidence is still refused",
+               said(go(["finding", "x"], ok=False)) == ["a finding takes --evidence FORM:TARGET, one item or more (`stated` alone where there is no reference), "
+                                                       "or --compose ID ID…, the findings it is made of"])
+        go(["evidence", f, "stated"], ok=False)  # no item twice
+        go(["evidence", f, "stated:doc/one.md#a"])
+        go(["evidence", f, "--retire", "stated", "--reason", "sourced"])
+        expect("evidence adds beside the bare item and retires it", items(f) == ["stated:doc/one.md#a"])
+        go(["evidence", f, "--replace", "stated:doc/one.md#a", "stated"])
+        expect("evidence --replace takes an item to the bare word", items(f) == ["stated"])
+        go(["evidence", f, "--replace", "stated", "reference:doc/one.md"])
+        expect("evidence --replace takes the bare word to an item", items(f) == ["reference:doc/one.md"])
+        (root / "r.jsonl").write_text(json.dumps({"id": f, "evidence": ["stated"]}) + "\n", encoding="utf-8")
+        go(["evidence", "--from", str(root / "r.jsonl")])
+        (root / "r.jsonl").write_text(json.dumps({"id": f, "old": "stated", "new": "stated:doc/one.md#a"}) + "\n", encoding="utf-8")
+        go(["evidence", "--replace-from", str(root / "r.jsonl")])
+        (root / "r.jsonl").write_text(json.dumps({"id": f, "old": "stated:doc/one.md#a", "new": "stated"}) + "\n", encoding="utf-8")
+        go(["evidence", "--replace-from", str(root / "r.jsonl")])
+        expect("evidence --from and --replace-from take the bare word", items(f) == ["reference:doc/one.md", "stated"])
+        (root / "r.jsonl").write_text(json.dumps({"id": f, "old": "stated", "reason": "sourced"}) + "\n", encoding="utf-8")
+        go(["evidence", "--retire-from", str(root / "r.jsonl")])
+        expect("evidence --retire-from takes the bare word", items(f) == ["reference:doc/one.md"])
+        go(["evidence", f, "--replace", "reference:doc/one.md", "stated"])
+        g = new(["finding", "Made of both", "--compose", f, old])
+        expect("--compose carries the bare item", items(g) == ["stated", "stated:doc/one.md#a"])
+        go(["evidence", "--move", "stated:doc/one.md", "stated:doc/one.md"], ok=False)
+        (root / "doc" / "one.md").rename(root / "doc" / "uno.md")
+        go(["evidence", "--move", "stated:doc/one.md", "stated:doc/uno.md"])
+        expect("evidence --move leaves the bare item alone", items(g) == ["stated", "stated:doc/uno.md#a"] and items(f) == ["stated"])
+        (root / "doc" / "uno.md").rename(root / "doc" / "one.md")
+        go(["evidence", "--move", "stated:doc/uno.md", "stated:doc/one.md"])
+        expect("find --form stated lists a finding on the bare item",
+               f in [x["id"] for x in go(["find", "--form", "stated", "--only"])["records"]])
+        h = new(["finding", "Two bare and sourced", "--evidence", "stated"])
+        expect("the check's closing line counts the bare items", ", 3 stated items with no reference;" in closing())
+        idx = cfg.index.read_text(encoding="utf-8")
+        shown = text_of(cfg, ["show", f], day=day)
+        about = text_of(cfg, ["about", f], day=day)
+        expect("the index, show and about take a finding on the bare item", f"`{f}`" in idx and "stated" in shown and f in about)
+        expect("artifacts, find --refers and Rested on most name no path for the bare item",
+               not any(x["path"] == "stated" for x in go(["artifacts"])["artifacts"]) and not go(["find", "--refers", "stated"])["records"]
+               and go(["balance"])["rested_most"] == [{"path": "doc/one.md", "findings": 2, "forms": ["stated"]}])
+        both = new(["finding", "Bare beside a target", "--evidence", "stated", "stated:doc/one.md#a"])
+        found = go(["balance"])["findings"]
+        expect("a finding on `stated` alone has no reference only where every item is the bare word",
+               both in found["stated_alone"] and both not in found["stated_unreferenced"] and h in found["stated_unreferenced"])
+        plan = root / "plan.jsonl"
+        go(["forms", "--drop", "stated", "--plan", str(plan)])
+        expect("forms --drop stated --plan runs over the bare item", plan.is_file())
+        (root / "rows.jsonl").write_text(json.dumps({"do": "finding", "title": "By a row", "summary": "S.", "evidence": ["stated"]}) + "\n", encoding="utf-8")
+        p = go(["batch", str(root / "rows.jsonl")])
+        expect("a batch row takes the bare item", items(p["created"][0]) == ["stated"])
+        go(["split", f, "--plan", str(root / "split.jsonl")])
+        expect("a split's plan holds the bare item", '"stated"' in (root / "split.jsonl").read_text(encoding="utf-8"))
+        go(["report", "freeze"])
+        was = card(old).path.read_bytes()
+        go(["check"])
+        go(["doctor", "--fix"])
+        new(["finding", "Another mint", "--evidence", "stated"])
+        expect("an older record is byte for byte as it was after flow check, flow doctor --fix and another mint", card(old).path.read_bytes() == was)
+        (root / "flow.toml").write_text(re.sub(r'(?m)^forms = .*$', 'forms = ["reference"]', (root / "flow.toml").read_text(encoding="utf-8"), count=1), encoding="utf-8")
+        cfg = Config(root)
+        expect("planted: a project whose forms lack stated refuses the bare item",
+               any("outside [evidence] forms" in m or "form 'stated'" in m for m in said(go(["finding", "x", "--evidence", "stated"], ok=False))))
+        e = new(["finding", "Let in", "--evidence", "stated", "--exception", "The person said so."])
+        expect("and takes it with --exception", items(e) == ["stated"])
+
+        text = " ".join(init_instructions(root).split())
+        expect("the paragraphs for a project's instructions say the records hold no decision, after the item on the records' directory",
+               "`flow.toml` binds the names. - The records hold the research and the work around it, and no decision: a finding is a result that says under "
+               "which conditions or parameters something is or was true, or gave which numbers, so that the findings taken out of this project still stand. "
+               "A decision of the person's is no record, since it may change and a finding does not: a standing rule is written in this file, a decision with "
+               "its reasons in the place this project keeps them (named here: its decision records, a document of its own, or this file), and only a decision "
+               "on where the research goes becomes a goal or a direction, on the person's word. - A record's state changes" in text)
+        expect("the comment init writes over [evidence] says stated may stand alone",
+               "# The forms a finding's evidence takes, each item `form:target`, the finding's trust the forms it carries; `stated`\n# may also stand alone, and it holds no ruling."
+               in (root / "flow.toml").read_text(encoding="utf-8"))
+
+
+SECTIONS = [section_01, section_02, section_03, section_04, section_05, section_06, section_07, section_08, section_09, section_10, section_11, section_12, section_13, section_14, section_15, section_16, section_17, section_18, section_19, section_20, section_21, section_22, section_23, section_24, section_25, section_26, section_27, section_28, section_29, section_30, section_31, section_32, section_33, section_34, section_35, section_36, section_37, section_38, lambda: staged_selftest(expect), latex_selftest]
 
 
 # the seconds of the sections that take two or more, as measured on 2026-12-23; they only deal the sections out evenly

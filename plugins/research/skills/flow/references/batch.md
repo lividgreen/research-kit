@@ -21,4 +21,5 @@ This file holds `flow batch`, and a session opens it when three writes or more a
 - markdownlint and the index run once, after the last row, so a violation is reported then, with the rows that wrote the file.
 
 A write whose words depend on what an earlier one prints is a command of its own.
+Where a run removed records, what still names one follows the rows, one line each, `names a record this run removed: ID (state) — title — IDs`, a live record, or `PATH:LINE (a document's part) — IDs`, a label that fails `flow check` (D1); under `--json` the keys `naming_removed` and `parts_naming_removed`.
 The notices are printed row by row and are read after the run, as after a single command, and the log entry is written then, `flow touched --unnamed` naming what it lacks.
