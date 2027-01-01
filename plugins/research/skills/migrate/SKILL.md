@@ -4,7 +4,7 @@ description: Moves a project that is set up for the research plugin to the insta
 license: Apache-2.0
 compatibility: Python 3.11 or later, standard library only, for `scripts/setup.py` of the `init` skill; git for the project; the `init`, `flow` and `library` skills beside this one, whose scripts and references the migration reads.
 metadata:
-  version: "0.19.3"
+  version: "0.20.0"
   requires: init
 ---
 
