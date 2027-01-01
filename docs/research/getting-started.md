@@ -44,7 +44,7 @@ Another is the evidence forms the project accepts, a choice of several (`stated`
 You answer; nothing is installed before.
 
 Then the setup writes, and names each file in its report: `flow.toml`, the records directory with `records/INDEX.md`, `INBOX.md` and the log `WORKLOG.md`; `library.toml` and `library/`; a section `## Records and method` in `CLAUDE.md`, which the next session reads; `.pre-commit-config.yaml` with the two hooks, installed in the git repository; and, from your idea, the project's first idea card, with your words in its body, left in the common deck for the first `whatsnext`.
-It commits nothing; the first commit is the freeze's.
+Last, it asks you once whether to commit the files it wrote.
 
 Leave Claude Code and run `claude` again.
 The setup wrote the instructions file, which, Claude Code's documentation says, is read at the start of a session.

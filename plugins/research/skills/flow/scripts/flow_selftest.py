@@ -1514,6 +1514,10 @@ def section_01():
                 expect("planted: angle brackets in prose are refused, and one line gives the fix for MD033 alone",
                        rc == 1 and "MD033: angle brackets in prose" in pl["problems"][0]["msg"] and "MD032:" not in pl["problems"][0]["msg"]
                        and len(list((r2 / "records" / "ideas").glob("*.md"))) == 1)
+                (r2 / "body.md").write_text("A line naming https://example.org bare.\n", encoding="utf-8")
+                rc, pl = dispatched(c2, ["idea", "An address", "--source", "t", "--body", str(r2 / "body.md")], today=today, as_json=True, quiet=True)
+                expect("planted: a bare address is refused, and one line gives the fix for MD034 alone",
+                       rc == 1 and "MD034: a bare address in prose" in pl["problems"][0]["msg"] and "MD033:" not in pl["problems"][0]["msg"])
                 (r2 / "body.md").write_text("A line.\n## A heading with no blank line above it\n", encoding="utf-8")
                 (r2 / "body.md").write_text("### A body that opens below a second-level heading\n\nA line.\n", encoding="utf-8")
                 rc, _ = dispatched(c2, ["idea", "A deep opening", "--source", "t", "--body", str(r2 / "body.md")], today=today, as_json=True, quiet=True)
@@ -1729,7 +1733,7 @@ def section_03():
         mint = lambda argv, day=today: go(argv, day=day)["created"][0]
         card = lambda i: load_all(cfg)[i]
         stand = lambda i: standing_words(cfg, load_all(cfg), card(i), today)
-        said = lambda p: p["problems"][0]["msg"]
+        said = lambda p: (p["problems"] or [{"msg": ""}])[0]["msg"]
 
         def usage_error(argv):
             with contextlib.redirect_stderr(io.StringIO()):
@@ -2024,7 +2028,7 @@ def section_04():
 
         mint = lambda argv: go(argv)["created"][0]
         card = lambda i: load_all(cfg)[i]
-        said = lambda p: p["problems"][0]["msg"]
+        said = lambda p: (p["problems"] or [{"msg": ""}])[0]["msg"]
         i1, tp, tb = mint(["idea", "an idea"]), mint(["task", "a parked task"]), mint(["task", "a blocked task"])
         qd, tr, qr = mint(["question", "in the person's deck", "--for", "owner"]), mint(["task", "a ready task"]), mint(["question", "a ready question"])
         tu, tz = mint(["task", "an unranked task"]), mint(["task", "one more ready task"])
@@ -2072,6 +2076,39 @@ def section_04():
         expect("a draw with neither an ID nor --refill is refused", "--refill" in said(p))
         go(["draw", "--refill", "--owner", "nobody"], ok=False)
         go(["check"])
+
+        # the dry run: the refill's choice and its words, nothing written
+        go(["return", tz, "--note", "q"])
+        go(["return", tr, "--note", "q"])
+        tree = lambda: {p: (p.stat().st_mtime_ns, p.stat().st_mode, None if p.is_dir() else p.read_bytes()) for p in (root, *root.rglob("*"))}
+        stood = tree()
+        note = io.StringIO()
+        with contextlib.redirect_stderr(note):
+            dry = text_of(cfg, ["draw", "--refill", "--owner", "agent", "--dry-run"])
+        held, locked = globals()["project_lock"], []
+        globals()["project_lock"] = lambda *a: locked.append(a) or contextlib.nullcontext()
+        try:
+            p = go(["draw", "--refill", "--owner", "agent", "--dry-run"])
+        finally:
+            globals()["project_lock"] = held
+        expect("a dry run takes no lock, so it waits for no writer", locked == [])
+        expect("a dry run of the refill writes nothing: no record, no index, no file made, no mode or time changed", tree() == stood)
+        expect("a dry run answers with the cards it would draw and the hand it would leave, and names none as changed",
+               [d["id"] for d in p["drawn"]] == [tr, tz] and p["hand"]["count"] == 4 and p["changed"] == [] and p["records"] == [] and p["dry_run"] is True)
+        expect("a dry run says on the standard error that nothing was written", note.getvalue() == "flow: dry run, nothing was written\n")
+        made = text_of(cfg, ["draw", "--refill", "--owner", "agent"])
+        expect("the refill that follows a dry run prints what the dry run printed, and the line of the index it wrote",
+               dry != "" and made == dry + f"index refreshed: {rel(cfg, cfg.index)}\n")
+        go(["return", tr, "--note", "q"])
+        stood = tree()
+        p = go(["draw", tr, "--owner", "agent", "--dry-run"], ok=False)
+        expect("--dry-run without --refill is refused, nothing written", "--dry-run goes with --refill" in said(p) and tree() == stood)
+        p = go(["draw", "--refill", "--owner", "owner", "--dry-run"], ok=False)
+        expect("a dry run is refused where the refill is", "no limit" in said(p))
+        (root / "rows.jsonl").write_text(json.dumps({"do": "draw", "refill": True, "owner": "agent", "dry-run": True}) + "\n", encoding="utf-8")
+        stood = tree()
+        p = go(["batch", str(root / "rows.jsonl")], ok=False)
+        expect("a dry run is no row of a batch", "no row of a batch" in said(p) and tree() == stood)
 
 
 def section_05():
@@ -2724,7 +2761,8 @@ def section_08():
                    and not list((r3 / "records" / "ideas").glob("idea-*.md")))
             rc, pl = answer(c3, ["check"])
             expect("a newer [kit] release makes `flow check` report the mismatch as a problem, exit 1, with the same words", rc == 1 and "v1.3.0" in pl["problems"][0]["msg"])
-            reads = [answer(c3, argv) for argv in (["state"], ["find", "--type", "idea"], ["index", "--check"], ["doctor"], ["forms"])]
+            reads = [answer(c3, argv) for argv in (["state"], ["find", "--type", "idea"], ["index", "--check"], ["doctor"], ["forms"],
+                                                  ["draw", "--refill", "--owner", "agent", "--dry-run"])]
             expect("a newer [kit] release lets the reads answer, each with the warning",
                    all(rc == 0 and "v1.3.0" in pl.get("kit_ahead", "") for rc, pl in reads))
             buf = io.StringIO()
@@ -8472,7 +8510,173 @@ def section_36():
                    blocked(root, "tags") == (130, "flow: interrupted\n"))
 
 
-SECTIONS = [section_01, section_02, section_03, section_04, section_05, section_06, section_07, section_08, section_09, section_10, section_11, section_12, section_13, section_14, section_15, section_16, section_17, section_18, section_19, section_20, section_21, section_22, section_23, section_24, section_25, section_26, section_27, section_28, section_29, section_30, section_31, section_32, section_33, section_34, section_35, section_36, lambda: staged_selftest(expect), latex_selftest]
+def section_37():
+    # the reflow of a bound document and of an italic label; `flow block --add`; the fix line of a bare address
+    keeps = lambda t: _builtin_reflow(t) == t
+    expect("planted: a run-in head in italics is kept with its sentence, as `*Proof.*` and with a parenthetical before or after its words",
+           keeps("*Proof.* Let n be given.") and keeps("*(i) The bound.* For each n it holds.") and keeps("*(i) The sharp upper bound.* For each n.")
+           and keeps("*Lemma 2 (Jen 1990).* It holds.") and keeps("***Proof.*** Let n be given.") and keeps("- *Proof.* Let n be given.")
+           and keeps("1. *Step one.* Let n be given.") and keeps("* *Proof.* Let n be given.") and keeps("_Proof._ Let n be given."))
+    expect("an italic label is cut from nothing after it: the sentences behind it are split from one another as before",
+           _builtin_reflow("*Proof.* Let n be given. Then stop.") == "*Proof.* Let n be given.\nThen stop.")
+    expect("an italic sentence inside a line, one of five words, and an italic opening a later sentence of a line are split",
+           _builtin_reflow("It is so. *Not here.* Then it ends.") == "It is so.\n*Not here.*\nThen it ends."
+           and _builtin_reflow("*It does not hold here.* Then stop.") == "*It does not hold here.*\nThen stop."
+           and _builtin_reflow("*(i) The very sharp upper bound.* For each n.") == "*(i) The very sharp upper bound.*\nFor each n."
+           and _builtin_reflow("* Proof. Let n be given.") == "* Proof.\n  Let n be given.")
+    expect("an italic that closes after a line's second sentence is no label", _builtin_reflow("*One. Two.* Then.") == "*One.\nTwo.*\nThen.")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp).resolve()
+        do_init(root, build_parser().parse_args(["init", "--log", "LOG.md"]))
+        cfg = Config(root)
+        today = "2026-11-13"
+
+        def go(argv, ok=True, day=today, c=None):
+            rc, payload = dispatched(c or cfg, argv, today=day, as_json=True, quiet=True)
+            expect(" ".join(argv[:2]) + (" refused" if not ok else ""), (rc == 0) == ok)
+            if (rc == 0) != ok:
+                for pr in payload["problems"]:
+                    print("      ", pr["code"], pr.get("path") or pr.get("id"), pr["msg"])
+            return payload
+
+        where = lambda p: [x["path"] for x in p["problems"] if x["code"] == "REFLOW"]
+        (root / "papers").mkdir()
+        binding = root / "library.toml"
+        binding.write_text('[entries]\ndocuments = ["papers/*.md"]\nheading = "Sources"\n', encoding="utf-8")
+        entry = "Smith, A. (1990). A title. A journal 5, 1-9."
+        item = "- Jones, B. (2001). Another title. A press. Read in parts."
+        paper = root / "papers" / "alpha.md"
+        text = (f"---\ntitle: A\n---\n\n# A\n\nOne. Two.\n\n## Sources\n\n{entry}\n\n### Books\n\n{item}\n\n```text\n## Not so. No.\n```\n\n"
+                f"## Notes\n\nThree. Four.\n\n## Sources\n\n{entry}\n\n---\n\nFive. Six.\n")
+        paper.write_text(text, encoding="utf-8")
+        prose = ["papers/alpha.md:7", "papers/alpha.md:23", "papers/alpha.md:31"]
+        p = go(["reflow", "--check", str(paper)], ok=False)
+        expect("planted: reflow --check leaves the entries under a bound document's heading, up to the next heading of the first two levels "
+               "or a rule, and names the prose at its own line past the front matter", where(p) == prose)
+        other = root / "other.md"
+        other.write_text(f"## Sources\n\n{entry}\n", encoding="utf-8")
+        expect("a document no binding names is split as before", where(go(["reflow", "--check", str(other)], ok=False)) == ["other.md:3"])
+        for bound_as, words in (('documents = "papers/*.md"', "a string for a list"), ('documents = ["**/alpha.md"]', "a pattern over directories")):
+            binding.write_text(f'[entries]\n{bound_as}\nheading = "Sources"\n', encoding="utf-8")
+            expect(f"the documents bound as {words} are read so", where(go(["reflow", "--check", str(paper)], ok=False)) == prose)
+        binding.write_text('[entries]\ndocuments = ["papers/*.md"]\n', encoding="utf-8")
+        expect("a heading bound under another name is the one the entries stand under: `References` where none is bound",
+               where(go(["reflow", "--check", str(paper)], ok=False)) == ["papers/alpha.md:7", "papers/alpha.md:11", "papers/alpha.md:15",
+                                                                          "papers/alpha.md:23", "papers/alpha.md:27", "papers/alpha.md:31"])
+        for broken in ("[entries\n", "entries = 3\n", "[entries]\ndocuments = 3\n", '[entries]\ndocuments = [3, "", "/x"]\nheading = 4\n',
+                       '[entries]\ndocuments = [3, "", "/x"]\n'):
+            binding.write_text(broken, encoding="utf-8")
+            p = go(["reflow", "--check", str(paper)], ok=False)
+            expect("a library.toml the library cannot read binds nothing here and is not the flow's to report: " + broken.split("\n")[-2],
+                   len(where(p)) == 6 and len(p["problems"]) == 6)
+        binding.unlink()
+        expect("with no library.toml the entries are split as before", len(where(go(["reflow", "--check", str(paper)], ok=False))) == 6)
+        binding.write_text('[entries]\ndocuments = ["papers/*.md"]\nheading = "Sources"\n', encoding="utf-8")
+
+        draft = root / "draft.md"
+        draft.write_text(entry + "\n", encoding="utf-8")
+        paper.write_text(f"# A\n\nOne.\n\n## Sources\n\n{item}\n", encoding="utf-8")
+        expect("reflow --as reads the draft as appended to DEST: an entry for a DEST that ends in its references is left",
+               where(go(["reflow", "--as", str(paper), str(draft)])) == [])
+        draft.write_text(f"Two. Three.\n\n## Sources\n\n{entry}\n", encoding="utf-8")
+        new = root / "papers" / "new.md"
+        p = go(["reflow", "--as", str(new), str(draft)], ok=False)
+        expect("a draft's own heading counts, for a bound DEST not written yet too, and its prose above is split",
+               [x.endswith("draft.md:1") for x in where(p)] == [True] and not new.exists())
+        binding.write_text('[entries]\ndocuments = ["**/new.md"]\nheading = "Sources"\n', encoding="utf-8")
+        p = go(["reflow", "--as", str(new), str(draft)], ok=False)
+        expect("a DEST not written yet is bound by a pattern over directories too", [x.endswith("draft.md:1") for x in where(p)] == [True])
+        binding.write_text('[entries]\ndocuments = ["papers/*.md"]\nheading = "Sources"\n', encoding="utf-8")
+        p = go(["reflow", "--as", str(root / "new.md"), str(draft)], ok=False)
+        expect("the same draft for a DEST no binding names has its entry split", len(where(p)) == 2)
+
+        paper.write_text(text, encoding="utf-8")
+        go(["reflow", "--write", str(paper)])
+        expect("planted: reflow --write splits the prose of a bound document and leaves its entries, its blank lines and its last newline",
+               paper.read_text(encoding="utf-8") == text.replace("One. Two.", "One.\nTwo.").replace("Three. Four.", "Three.\nFour.")
+               .replace("Five. Six.", "Five.\nSix."))
+        paper.write_text(text.replace("\n", "\r\n"), encoding="utf-8", newline="")
+        expect("a document with CRLF line ends has the same lines left", where(go(["reflow", "--check", str(paper)], ok=False)) == prose)
+
+        # a fence in which the heading stands, closed past the entries' lines: no run is cut inside it
+        fenced = f"````md\n## Sources\n{entry}\n## End\nSeven. Eight.\n````\n\nNine. Ten.\n"
+        paper.write_text(fenced, encoding="utf-8")
+        go(["reflow", "--write", str(paper)])
+        expect("a code fence that holds the entries' heading is left whole, and the prose after it split",
+               paper.read_text(encoding="utf-8") == fenced.replace("Nine. Ten.", "Nine.\nTen."))
+
+        # a project's own module, which strips what it is given
+        (root / "split.py").write_text("def reflow_text(t):\n    return t.replace('. ', '.\\n').strip()\n", encoding="utf-8")
+        toml = root / "flow.toml"
+        had = toml.read_text(encoding="utf-8")
+        toml.write_text(had.replace("[paths]", '[paths]\nreflow_module = "split.py"'), encoding="utf-8")
+        own = f"# A\n\nOne. Two.\n\n\n## Sources\n\n{entry}\n\n## Notes\n\nThree. Four.\n\n## Sources\n\n{entry}\n"
+        paper.write_text(own, encoding="utf-8")
+        go(["reflow", "--write", str(paper)], c=Config(root))
+        expect("with a project's own reflow module the entries are left too, and no blank line nor the last newline is lost",
+               paper.read_text(encoding="utf-8") == own.replace("One. Two.", "One.\nTwo.").replace("Three. Four.", "Three.\nFour."))
+        own = f"# A\n\n## Sources\n\n{entry}\n\n## Notes\n\nThree. Four.\n"
+        paper.write_text(own, encoding="utf-8")
+        go(["reflow", "--write", str(paper)], c=Config(root))
+        expect("such a module loses no last newline of the prose after the entries",
+               paper.read_text(encoding="utf-8") == own.replace("Three. Four.", "Three.\nFour."))
+        toml.write_text(had, encoding="utf-8")
+        # the library alone, with no flow.toml: its bindings are found above the folder the command runs in
+        with tempfile.TemporaryDirectory() as alone:
+            (Path(alone) / "library.toml").write_text('[entries]\ndocuments = ["papers/*.md"]\n', encoding="utf-8")
+            (Path(alone) / "papers").mkdir()
+            (Path(alone) / "papers" / "a.md").write_text(f"# A\n\nOne. Two.\n\n## References\n\n{entry}\n", encoding="utf-8")
+            r = subprocess.run([sys.executable, __file__, "reflow", "--check", "a.md"], capture_output=True, text=True, cwd=Path(alone) / "papers")
+            expect("with no flow.toml the entries of the library.toml above are left too", "a.md:3" in r.stdout and "a.md:7" not in r.stdout)
+        binding.unlink()
+
+        # `flow block --add`
+        card = lambda i: load_all(cfg)[i]
+        mint = lambda argv: go(argv, day="2026-11-01")["created"][0]
+        said = lambda p: (p["problems"] or [{"msg": ""}])[0]["msg"]
+        t1, t2, t3, q = mint(["task", "first"]), mint(["task", "second"]), mint(["task", "the one waiting"]), mint(["question", "a question waiting"])
+        p = go(["block", t3, "--add", "--on", "the release", "--reason", "r"], ok=False)
+        expect("planted: --add on a card that is not blocked is refused, the command that blocks it printed",
+               "is not blocked" in said(p) and f'`flow block {t3} --on X --reason "REASON"`' in said(p))
+        go(["block", t3, "--on", t1, "--on", "2026-11-05", "--on", "the vendor", "--reason", "needs three"], day="2026-11-01")
+        p = go(["block", t3, "--on", "the release", "--reason", "r"], ok=False)
+        expect("planted: without --add a block that holds is not replaced, and the refusal prints the command that adds",
+               f'`flow block {t3} --add --on X --reason "REASON"`' in said(p) and card(t3)["blocked_by"]["on"] == [t1, "2026-11-05", "the vendor"])
+        p = go(["block", t3, "--add", "--on", "the vendor", "--on", "the release", "--reason", "r"], ok=False)
+        expect("an item the card waits on already is refused, nothing written", "waits on the vendor already" in said(p)
+               and card(t3)["blocked_by"]["reason"] == "needs three")
+        go(["block", t3, "--add", "--on", t2, "--reason", "needs the second too"])
+        r = card(t3)
+        expect("--add joins the items to those that hold, drops the one whose day has come, keeps the date and replaces the reason",
+               r["blocked_by"] == {"date": "2026-11-01", "on": [t1, "the vendor", t2], "reason": "needs the second too"})
+        expect("one dated note keeps what the block read",
+               r.body.rstrip().endswith(f"{today} — block restated; the reason read: needs three; the items read: {t1}, 2026-11-05, the vendor")
+               and r.body.count("block restated") == 1)
+        go(["block", q, "--on", "the release", "--reason", "r"], day="2026-11-01")
+        go(["block", q, "--add", "--on", t1, "--reason", "s"])
+        expect("--add on a question sets its checked to the day", card(q)["checked"] == today and card(q)["blocked_by"]["on"] == ["the release", t1])
+        (root / "rows.jsonl").write_text(json.dumps({"do": "block", "id": t3, "add": True, "on": ["the grant"], "reason": "and the grant"}) + "\n", encoding="utf-8")
+        go(["batch", str(root / "rows.jsonl")])
+        expect("a batch row takes add", card(t3)["blocked_by"]["on"] == [t1, "the vendor", t2, "the grant"] and card(t3)["blocked_by"]["date"] == "2026-11-01")
+
+        # the fix line of MD034, under a stand-in that reports it, the real linter's report being its own
+        def bare_address(c, paths):
+            found = {p: len(re.findall(r"(?<![<`])https://", p.read_text(encoding="utf-8"))) for p in paths}
+            return {p: (Counter({"MD034": n} if n else {}), f"{p}:1 MD034/no-bare-urls" if n else "") for p, n in found.items()}
+
+        real = globals()["lint_files"]
+        globals()["lint_files"] = bare_address
+        try:
+            (root / "address.md").write_text("See https://example.org for it.\n", encoding="utf-8")
+            p = go(["note", t1, "--body", str(root / "address.md")], ok=False)
+        finally:
+            globals()["lint_files"] = real
+        expect("planted: a refusal for a bare address carries its fix line",
+               "MD034: a bare address in prose: write it as `<https://example.org>`, with its scheme, or between backticks." in said(p))
+
+
+SECTIONS = [section_01, section_02, section_03, section_04, section_05, section_06, section_07, section_08, section_09, section_10, section_11, section_12, section_13, section_14, section_15, section_16, section_17, section_18, section_19, section_20, section_21, section_22, section_23, section_24, section_25, section_26, section_27, section_28, section_29, section_30, section_31, section_32, section_33, section_34, section_35, section_36, section_37, lambda: staged_selftest(expect), latex_selftest]
 
 
 # the seconds of the sections that take two or more, as measured on 2026-12-23; they only deal the sections out evenly

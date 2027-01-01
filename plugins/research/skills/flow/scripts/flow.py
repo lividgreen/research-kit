@@ -161,6 +161,7 @@ import contextlib
 import copy
 import datetime as dt
 import difflib
+import fnmatch
 import functools
 import hashlib
 import html
@@ -180,7 +181,7 @@ import time
 import tomllib
 import traceback
 from collections import Counter, defaultdict
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 TYPES = ("idea", "question", "task", "finding", "goal", "direction")
 STATES = {
@@ -674,7 +675,9 @@ def _builtin_reflow(text, abbreviations=()):
             if own and b.group(1) == "." and own.search(body[:b.start()]):  # a word of the project's `[reflow] abbreviations`, as spelled
                 continue
             if in_code_span(body, b.start()) or re.match(r"^(?:[-*+](?:[ \t]|$)|\d+[.)](?:[ \t]|$)|#|>|\|)", body[b.end():]) \
-                    or re.fullmatch(r"(\*\*|__)(?:[^*_\s]+ ){0,3}[^*_\s]+(?: \([^()]*\))?\.\1", body[start:b.end(2)].strip()):  # a label, **State.**, **Lemma 2 (Jen 1990).**
+                    or re.fullmatch(r"(\*\*|__)(?:[^*_\s]+ ){0,3}[^*_\s]+(?: \([^()]*\))?\.\1", body[start:b.end(2)].strip()) \
+                    or not start and re.fullmatch(r"(\*\*\*|\*)(?:\([^()]*\) (?:[^*_\s]+ ){0,3}[^*_\s]+|(?:[^*_\s]+ ){0,3}[^*_\s]+(?: \([^()]*\))?)\.\1",
+                                                  body[:b.end(2)].strip()):  # a label, **State.**, **Lemma 2 (Jen 1990).**; at the line's start, *Proof.* too
                 continue
             parts.append(body[start:b.end(2)].strip())
             start = b.end()
@@ -1562,7 +1565,8 @@ def write_record(cfg, rec, reflow=True):
 # The fix for the two rules a body fails most, one line each, added to the refusal where that rule is the one that failed.
 MDLINT_FIXES = {"MD032": "MD032: a list needs a blank line before it and after it, also under a sentence line.",
                 "MD024": "MD024: another heading of the file reads the same, perhaps in a dated note above or below: name yours otherwise.",
-                "MD033": "MD033: angle brackets in prose are read as HTML: put the text between backticks, as `<id>`."}
+                "MD033": "MD033: angle brackets in prose are read as HTML: put the text between backticks, as `<id>`.",
+                "MD034": "MD034: a bare address in prose: write it as `<https://example.org>`, with its scheme, or between backticks."}
 
 
 def lint_files(cfg, paths):
@@ -3554,7 +3558,7 @@ def pass_over(cfg, recs, r, owner, today):
 def cmd_refill(cfg, recs, a, today):
     """A hand filled by rank: from the top of the ranked list, every card whose standing is ready in the common deck or the
     owner's own is drawn, until the hand's limit; the ranked cards passed over are said with why.  An unranked card is never
-    drawn, and a hand with no limit is refused."""
+    drawn, and a hand with no limit is refused.  With --dry-run the same cards are chosen and said, and none is written."""
     if a.ids:
         raise Refused("draw takes an ID or --refill, not both: `flow draw ID --owner O` draws one card, `flow draw --refill --owner O` fills the hand")
     if a.owner not in cfg.owners:
@@ -3574,10 +3578,11 @@ def cmd_refill(cfg, recs, a, today):
             skipped.append({"id": r.id, "type": r.type, "rank": r["rank"], "why": why})
             walk.append(("passed over", skipped[-1]))
             continue
-        draw_into(cfg, r, a.owner, today)
+        if not a.dry_run:
+            draw_into(cfg, r, a.owner, today)
+            drew.append(r)
         drawn.append({"id": r.id, "type": r.type, "rank": r["rank"], "title": r["title"]})
         walk.append(("drawn", drawn[-1]))
-        drew.append(r)
         n += 1
     unranked = sum(1 for r in recs.values() if r.type in CARDS and r["state"] == "open" and r["rank"] is None
                    and r["owner"] in (None, a.owner) and card_standing(cfg, recs, r, today) == ["ready"])
@@ -3585,6 +3590,24 @@ def cmd_refill(cfg, recs, a, today):
     _REFILL.update({"owner": a.owner, "drawn": drawn, "skipped": skipped, "count": n, "limit": lim, "room": lim - n,
                     "walk": walk, "unranked_ready": unranked})
     return [], drew
+
+
+def say_refill(cfg, recs, out, emit):
+    """The lines of a refill, made or tried: each card drawn or passed over in rank order, then the hand."""
+    f = _REFILL
+    out["drawn"], out["skipped"] = f["drawn"], f["skipped"]
+    out["hand"] = {"owner": f["owner"], "count": f["count"], "limit": f["limit"], "room": f["room"]}
+    out["unranked_ready"] = f["unranked_ready"]
+    for word, d in f["walk"]:  # in rank order, each card drawn or passed over
+        emit(f"{word} {d['id']} (rank {d['rank']}, {d['type']}){dash_title(recs, d['id'])}")
+        if word != "drawn":  # why is free text (a block's item among it), so it never follows a title on the line
+            emit(f"  why: {d['why']}")
+    if not f["room"] and not f["drawn"]:
+        emit(f"nothing drawn: {f['owner']}'s hand is full")
+    if f["room"]:
+        emit(("nothing drawn: " if not f["drawn"] else "") + "the ranked list holds no more ready card this hand may draw"
+             + (f"; {f['unranked_ready']} ready card(s) are unranked and a refill never draws one" if f["unranked_ready"] else ""))
+    emit(f"{f['owner']}'s hand: {f['count']} of {f['limit']}" + (f", room for {f['room']}" if f["room"] else ", full"))
 
 
 def draw_refusal(cfg, recs, r, owner, today, held):
@@ -3616,6 +3639,8 @@ def cmd_draw(cfg, recs, a, today):
     ID: the hand is filled by rank to its limit."""
     if a.refill:
         return cmd_refill(cfg, recs, a, today)
+    if a.dry_run:
+        raise Refused("--dry-run goes with --refill, whose cards it prints without drawing them: `flow draw --refill --owner O --dry-run`")
     if not a.ids:
         raise Refused("draw takes an ID (`flow draw ID --owner O`), or --refill to fill the hand by rank")
     cards = [get(recs, i) for i in a.ids]
@@ -3943,12 +3968,16 @@ def cmd_unpark(cfg, recs, a, today):
 
 def cmd_block(cfg, recs, a, today):
     """A block: what the record waits on, each item a task's or a question's id, a date alone or words.  It holds while
-    one item does; a block that no longer holds is replaced, and one that never would is refused."""
+    one item does; a block that no longer holds is replaced, and one that never would is refused.  A block that holds is
+    left as it is unless --add is given: the new items join those that hold, its date kept, its reason replaced, and one
+    dated note says what it read."""
     r = waitable(recs, a.id)
-    if r["blocked_by"] is not None:
-        holds = blocked_now(cfg, recs, r, today)
-        if holds:
-            raise Refused(f"{r.id} is blocked already, on {', '.join(holds)}: unblock it first")
+    holds = blocked_now(cfg, recs, r, today)
+    if holds and not a.add:
+        raise Refused(f"{r.id} is blocked already, on {', '.join(holds)}: `flow block {r.id} --add --on X --reason \"{REASON_PLACEHOLDER}\"` "
+                      f"adds an item and replaces the reason, `flow unblock {r.id}` takes the block off")
+    if a.add and not holds:
+        raise Refused(f"{r.id} is not blocked: `flow block {r.id} --on X --reason \"{REASON_PLACEHOLDER}\"`, without --add, blocks it")
     ons = [o.strip() for o in a.on]
     for on in ons:
         if not on:
@@ -3968,7 +3997,14 @@ def cmd_block(cfg, recs, a, today):
             raise Refused(f"{on} is not after today ({today}): a block until it would never hold")
     if len(set(ons)) < len(ons):
         raise Refused("block names one thing twice in --on")
-    r.fm["blocked_by"] = {"date": today, "on": ons, "reason": a.reason}
+    date = today
+    if a.add:
+        if twice := [o for o in ons if o in holds]:
+            raise Refused(f"{r.id} waits on {', '.join(twice)} already")
+        was = r["blocked_by"]
+        append_note(r, today, f"block restated; the reason read: {was.get('reason') or 'none'}; the items read: {', '.join(blocked_on(was))}")
+        date, ons = was.get("date") or today, holds + ons
+    r.fm["blocked_by"] = {"date": date, "on": ons, "reason": a.reason}
     wait_return(r, "blocked")
     if r.type == "question":
         r.fm["checked"] = today
@@ -8046,30 +8082,115 @@ def cmd_log_archive(cfg, a, today):
 
 # --- the reflow of the project's other prose ----------------------------------------
 
-def reflow_changes(cfg, text):
+def bound_entries(cfg):
+    """What library.toml's `[entries]` binds, as (the pattern of the heading its entries stand under, a test of whether a
+    file is a bound document); None where nothing is bound, or the file is not one the library could read, which is the
+    library's to say.  The library's root is the project's; with no flow.toml there, the nearest library.toml above."""
+    roots = (cfg.root,) if (cfg.root / "flow.toml").is_file() else (cfg.root, *cfg.root.parents)
+    root = next((r for r in roots if (r / "library.toml").is_file()), None)
+    if root is None:
+        return None
+    try:
+        ent = tomllib.loads((root / "library.toml").read_text(encoding="utf-8")).get("entries", {})
+    except (OSError, ValueError):
+        return None
+    if not isinstance(ent, dict):
+        return None
+    globs, heading = ent.get("documents", []), ent.get("heading", "References")
+    globs = [globs] if isinstance(globs, str) else globs
+    if not isinstance(globs, list) or not isinstance(heading, str):
+        return None
+    found = set()
+    for g in globs:
+        try:
+            found.update(f.resolve() for f in root.glob(g))
+        except (OSError, ValueError, TypeError, NotImplementedError):  # no pattern: the library's to say
+            pass
+
+    def named(parts, pattern):  # a file not written yet, which no glob lists: `**` is any directories, another part one name
+        if not pattern:
+            return not parts
+        if pattern[0] == "**":
+            return any(named(parts[i:], pattern[1:]) for i in range(len(parts)))
+        return bool(parts) and fnmatch.fnmatchcase(parts[0], pattern[0]) and named(parts[1:], pattern[1:])
+
+    def bound(path):
+        at = Path(path).resolve()
+        if at.suffix == ".tex":
+            return False
+        if at.exists():
+            return at in found
+        return at.is_relative_to(root.resolve()) and any(named(at.relative_to(root.resolve()).parts, PurePosixPath(g).parts)
+                                                        for g in globs if isinstance(g, str))
+
+    return re.compile(r"^## %s\s*$" % re.escape(heading)), bound
+
+
+def library_entries(bound, path, text):
+    """The numbers of the lines of `text`, the file at `path`, that the library reads as its reference entries' lines: those
+    under the bound heading of a bound document, up to the next heading of the first two levels or a rule, code fences and
+    front matter counted as the library counts them, not at all."""
+    if bound is None or not bound[1](path):
+        return frozenset()
+    on, out = False, set()
+    for n, line in enumerate(text.split("\n"), 1):
+        if re.match(r"^#{1,2} ", line) or re.match(r"^---\s*$", line):
+            on = bool(bound[0].match(line))
+        elif on:
+            out.add(n)
+    return frozenset(out)
+
+
+def reflow_around(cfg, text, kept):
+    """`text` reflowed, the lines numbered in `kept` left as written.  The reflow is given the runs between them, without the
+    blank lines at a run's ends, so a project's module that strips its input loses none.  A code fence's lines are the
+    reflow's to leave and stay in their run, so that no run is cut inside a fence."""
+    lines, fence, cut = text.split("\n"), None, set()
+    for n, line in enumerate(lines, 1):
+        was, fence = fence, fence_after(fence, line)
+        if n in kept and not was and not fence:
+            cut.add(n)
+    if not cut:
+        return cfg.reflow(text)
+    out, run = [], []
+    for n, line in enumerate(lines + [None], 1):
+        if line is not None and n not in cut:
+            run.append(line)
+            continue
+        full = [i for i, l in enumerate(run) if l.strip()]
+        if full:
+            run[full[0]:full[-1] + 1] = cfg.reflow("\n".join(run[full[0]:full[-1] + 1])).strip("\n").split("\n")
+        out, run = out + run + ([] if line is None else [line]), []
+    return "\n".join(out)
+
+
+def reflow_changes(cfg, text, kept=frozenset()):
     """[(line number, line, the lines it would become)] for every line of `text` the reflow changes; a leading front matter
-    block is not prose."""
+    block is not prose, and a line numbered in `kept` is left as written."""
     lines = text.split("\n")
     skip = 0
     if lines[0] == FENCE:
         end = next((i for i in range(1, len(lines)) if lines[i] == FENCE), None)
         skip = end + 1 if end is not None else 0
     body = lines[skip:]
-    new = cfg.reflow("\n".join(body)).split("\n")
+    kept = {n - skip for n in kept if n > skip}
+    new = reflow_around(cfg, "\n".join(body), kept).split("\n")
     out = {}
     for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, body, new, autojunk=False).get_opcodes():
         if tag == "equal":
             continue
         for i in range(i1, min(max(i2, i1 + 1), len(body))):
+            if i + 1 in kept:
+                continue
             # one line replaced by its parts reads straight off the diff; of several, each is reflowed alone
             becomes = new[j1:j2] if i2 - i1 == 1 else cfg.reflow(body[i]).split("\n")
             out[skip + i + 1] = (body[i], becomes if becomes != [body[i]] else new[j1:j2])
     return [(n, line, becomes) for n, (line, becomes) in sorted(out.items())]
 
 
-def reflow_problems(cfg, text, where):
+def reflow_problems(cfg, text, where, kept=frozenset()):
     """The REFLOW problems of `text`: each line the reflow changes, at `where(n)`, with the lines it would become."""
-    return [{"code": "REFLOW", "id": None, "path": where(n), "msg": line, "becomes": becomes} for n, line, becomes in reflow_changes(cfg, text)]
+    return [{"code": "REFLOW", "id": None, "path": where(n), "msg": line, "becomes": becomes} for n, line, becomes in reflow_changes(cfg, text, kept)]
 
 
 def is_index(cfg, path):
@@ -8111,7 +8232,7 @@ def reflow_write(cfg, targets):
             path = recs[t].path
         paths.append(path)
     paths, left = without_index(cfg, paths, targets)
-    written, same, problems = [], [], []
+    written, same, problems, bound = [], [], [], bound_entries(cfg)
     for path in paths:
         try:
             text = path.read_text(encoding="utf-8")
@@ -8122,7 +8243,8 @@ def reflow_write(cfg, targets):
             end = text.find("\n" + FENCE + "\n", len(FENCE))
             if end != -1:
                 head, text = text[:end + len(FENCE) + 2], text[end + len(FENCE) + 2:]
-        body = cfg.reflow(text)
+        past = head.count("\n")
+        body = reflow_around(cfg, text, {n - past for n in library_entries(bound, path, head + text)})
         if body == text:
             same.append(rel(cfg, path))
             continue
@@ -8147,12 +8269,13 @@ def cmd_reflow(cfg, a):
                 raise NotRun(f"{p}: no such file or directory")
             files += sorted(p.rglob("*.md")) if p.is_dir() else [p]
         files, left = without_index(cfg, files, a.check)
+        bound = bound_entries(cfg)
         for f in files:
             try:
                 text = f.read_text(encoding="utf-8")
             except UnicodeDecodeError as e:
                 raise Refused(f"{f}: not UTF-8 ({e.reason} at byte {e.start})")
-            problems += reflow_problems(cfg, text, lambda n, f=f: f"{rel(cfg, f)}:{n}")
+            problems += reflow_problems(cfg, text, lambda n, f=f: f"{rel(cfg, f)}:{n}", library_entries(bound, f, text))
         return problems, f"{len(files)} file(s) read; reflow via {cfg.reflow_source}" + (f"; {left}" if left else "")
     dest, draft = map(Path, a.as_)
     if not draft.exists() or draft.is_dir():  # a pipe is no regular file, and read_body reads it
@@ -8173,7 +8296,10 @@ def cmd_reflow(cfg, a):
         if twin is not None:
             raise Refused(f"{dest} does not exist; {twin.id} is {rel(cfg, twin.path)}: name the record by its id, `--as {twin.id}`")
     text = read_body(draft).strip("\n")
-    problems += reflow_problems(cfg, text, lambda n: f"{draft}:{n}")
+    bound = bound_entries(cfg)  # the draft is read as appended to DEST: an entry for a DEST that ends in its references is one
+    above = dest.read_text(encoding="utf-8", errors="replace").rstrip("\n") + "\n\n" if bound and dest.is_file() else ""
+    past = above.count("\n")
+    problems += reflow_problems(cfg, text, lambda n: f"{draft}:{n}", {n - past for n in library_entries(bound, dest, above + text) if n > past})
     # a record not minted yet: its body will stand under front matter whose `title:` is the document's title, as for any record;
     # a DEST that is no file and names no record: the draft is no record's body either, so MD041 (first line a heading) is off for it
     had = (dest.read_text(encoding="utf-8").rstrip("\n") if dest.is_file() else f"{FENCE}\ntitle: the record's\n{FENCE}" if m
@@ -9365,6 +9491,7 @@ def build_parser():
     p.add_argument("ids", nargs="*", metavar="ID", help="one card or more, all drawn or none")
     p.add_argument("--owner", required=True)
     p.add_argument("--refill", action="store_true", help="no ID: draw by rank from the top every ready card of the common deck or the owner's own, until the hand's limit")
+    p.add_argument("--dry-run", action="store_true", help="with --refill: print what the refill would draw and pass over, and write nothing")
     p = sp.add_parser("return"); p.add_argument("id"); p.add_argument("--note", required=True, help="what the session did on the card and why it goes back")
     p = sp.add_parser("pass", help="a card into another deck, with a note, and out of its hand"); p.add_argument("id")
     p.add_argument("--to", required=True, metavar="OWNER|common", help="the deck it goes to")
@@ -9409,6 +9536,7 @@ def build_parser():
     p.add_argument("--tag", action="append", help="added to the card's tags in the same write; repeatable; a restate drops the tag revival-owner unless it is given again")
     p = sp.add_parser("unpark", help="a parked card back to waiting no more; the tag revival-owner, if it carries it, is removed"); p.add_argument("id"); p.add_argument("--note")
     p = sp.add_parser("block"); p.add_argument("id")
+    p.add_argument("--add", action="store_true", help="the items join the block that holds: its date kept, its reason replaced, a dated note saying what it read")
     p.add_argument("--on", required=True, action="extend", nargs="+", metavar="X",
                    help="one item or more, each a task's or a question's id, a date alone (YYYY-MM-DD) or words; repeatable")
     p.add_argument("--reason", required=True)
@@ -10159,7 +10287,7 @@ def dispatch(cfg, argv, today=None, as_json=False, quiet=False):
             return 1, {"ok": False, "command": "batch", "problems": [{"code": "REFUSED", "id": None, "path": None, "msg": str(e)}]}
     if wrong := misshaped(a):
         wrong[0].error(wrong[1])
-    writes = (a.cmd in TRANSITIONS and not (a.cmd == "split" and a.plan is not None)) or a.cmd == "log" or (a.cmd == "run" and a.run_cmd == "add") or (a.cmd == "index" and not a.print_ and not a.check) or (a.cmd == "reflow" and a.write) \
+    writes = (a.cmd in TRANSITIONS and not (a.cmd == "split" and a.plan is not None) and not (a.cmd == "draw" and a.dry_run)) or a.cmd == "log" or (a.cmd == "run" and a.run_cmd == "add") or (a.cmd == "index" and not a.print_ and not a.check) or (a.cmd == "reflow" and a.write) \
         or (a.cmd == "doctor" and a.fix) or (a.cmd == "forms" and bool(a.offered))
     _SAID[0] = NOTHING if writes else ""
     with printed_after() if writes else contextlib.nullcontext():
@@ -10180,7 +10308,7 @@ def _dispatch(cfg, a, today, as_json, quiet):
 
     try:
         ahead = kit_ahead(cfg)  # the project was brought to a newer release elsewhere: no write, a check that reports it, a warning on a read
-        if ahead and ((a.cmd in TRANSITIONS and not (a.cmd == "split" and a.plan is not None)) or a.cmd == "log" or a.cmd == "run" and a.run_cmd == "add" or a.cmd == "check" or a.cmd == "index" and not (a.print_ or a.check) or a.cmd == "doctor" and a.fix or a.cmd == "reflow" and a.write or a.cmd == "forms" and a.offered):
+        if ahead and ((a.cmd in TRANSITIONS and not (a.cmd == "split" and a.plan is not None) and not (a.cmd == "draw" and a.dry_run)) or a.cmd == "log" or a.cmd == "run" and a.run_cmd == "add" or a.cmd == "check" or a.cmd == "index" and not (a.print_ or a.check) or a.cmd == "doctor" and a.fix or a.cmd == "reflow" and a.write or a.cmd == "forms" and a.offered):
             raise Refused(ahead)  # `check` too: the mismatch is a problem found, exit 1, never "could not run"
         if ahead:
             out["kit_ahead"] = ahead
@@ -10275,6 +10403,14 @@ def _dispatch(cfg, a, today, as_json, quiet):
                 lines = [f"{len(rows)} row(s) written to {a.plan}: fill each `to` with the parts it goes to, then `flow split {a.id} --from {a.plan}` applies the plan"]
             for ln in lines:
                 emit(ln)
+        elif a.cmd == "draw" and a.dry_run:  # the refill's choice and its lines, as a read: no record and no index is written
+            if _BATCH[0]:
+                raise Refused("--dry-run writes nothing and is no row of a batch: `flow draw --refill --owner O --dry-run` alone")
+            cmd_draw(cfg, recs, a, today)
+            out.update(dry_run=True, records=[])
+            say_refill(cfg, recs, out, emit)
+            if not quiet and not as_json:
+                print("flow: dry run, nothing was written", file=sys.stderr)
         elif a.cmd in TRANSITIONS:
             if a.cmd == "rank" and not a.set and not a.id:
                 raise Refused("rank takes ID N, --set ID..., or ID --clear")
@@ -10339,20 +10475,7 @@ def _dispatch(cfg, a, today, as_json, quiet):
                 for w, i, n in _SET_RANKS:
                     emit(f"ranked {i} (rank {n}){dash_title(recs, i)}" if w == "ranked" else f"unranked {i} (was {n}){dash_title(recs, i)}")
             elif a.cmd == "draw" and a.refill:  # a refill: each card said as drawn or passed over, then the hand
-                f = _REFILL
-                out["drawn"], out["skipped"] = f["drawn"], f["skipped"]
-                out["hand"] = {"owner": f["owner"], "count": f["count"], "limit": f["limit"], "room": f["room"]}
-                out["unranked_ready"] = f["unranked_ready"]
-                for word, d in f["walk"]:  # in rank order, each card drawn or passed over
-                    emit(f"{word} {d['id']} (rank {d['rank']}, {d['type']}){dash_title(recs, d['id'])}")
-                    if word != "drawn":  # why is free text (a block's item among it), so it never follows a title on the line
-                        emit(f"  why: {d['why']}")
-                if not f["room"] and not f["drawn"]:
-                    emit(f"nothing drawn: {f['owner']}'s hand is full")
-                if f["room"]:
-                    emit(("nothing drawn: " if not f["drawn"] else "") + "the ranked list holds no more ready card this hand may draw"
-                         + (f"; {f['unranked_ready']} ready card(s) are unranked and a refill never draws one" if f["unranked_ready"] else ""))
-                emit(f"{f['owner']}'s hand: {f['count']} of {f['limit']}" + (f", room for {f['room']}" if f["room"] else ", full"))
+                say_refill(cfg, recs, out, emit)
             elif a.cmd == "split":  # the card changed, then what the split did in one line
                 out.update({k: _SPLIT[k] for k in ("parts", "moved", "kept")}, split=_SPLIT["id"])
                 emit(f"changed {changed[0].id} ({changed_words(cfg, recs, changed[0], today)}; {rel(cfg, changed[0].path)}){dash_title(recs, changed[0].id)}")
