@@ -115,7 +115,7 @@ Deviations are the person's to rule and the agent's to propose: drawing a card i
 A task drawn into the slot of the question that is blocked on it is no deviation, one card standing for the other.
 A card drawn by a deviation counts against the hand's limit, one number and no second class of held card; a deviation that finds the hand full is the person's to settle with the ruling, a card returned or the limit raised.
 The person's instructions, for a project or for one session, may set another way, such as drawing the next ranked card as one lands; the session then follows them and asks no leave card by card.
-A session commits at its freeze, or when the person asks; a transition or a ranking commits nothing by itself.
+When a session commits is the agent's choice; a transition or a ranking commits nothing by itself, and the freeze alone requires the work committed and pushed, so that a session on another computer can go on from it.
 In what the agent writes to the person, a record's first mention in a message carries its title, as `task-0012 (the title)`; later mentions in the same message are the id alone, however long the message; a few records are named each and never as a range of ids.
 
 ## What the person says
@@ -161,6 +161,7 @@ Three writes or more that are known together are one `flow batch FILE`, a JSON o
 A question's body says what counts as an answer, or points at where that is stated; a goal's body what reached means and how far out it lies; a task's body what done means.
 The script reads none of these: they are the session's practice, and the title is the one field stating a goal or a question, the summary explaining it.
 A body refers to a repository path, a document, a probe, a dataset, by a Markdown link whose target is the path from the project root (`[the theorem](<papers/alpha.md#Theorem 2.1>)`, the angle brackets where the target holds a space), an absolute path or one climbing above the root by `..` being outside the tree and failing V24 as an evidence item's fails V6; a URL, a bare `#anchor` and a path in backticks are prose, so the check never fails on a guess.
+A URL is prose to that check alone: markdownlint refuses a bare address in prose (MD034), which is written `<https://example.org>`, with its scheme, or between backticks.
 The front matter is the subset of YAML the script writes: plain scalars, single-quoted strings (a quote doubled inside), double-quoted strings with escapes, `null`, `true`/`false`, integers, block lists (`- item`) and one-level maps; a hand edit stays inside that subset, and `flow check` reads every record back.
 A record points at where its subject is STATED and never restates it, because the statement moves and a copy does not.
 A design record is never authority: a record points at a round for its reasoning or its history, never cites it for a rule, a criterion or a method, since the criteria a round fixed bound that round alone.
@@ -168,7 +169,7 @@ Run `flow check` before committing; the project's hook runs `flow check --staged
 
 ## The log entry
 
-`flow log add FILE` writes the entry FILE holds at the top of the log, under its title: reflowed to one sentence per line, a bold label of at most four words ending in a period, such as `**State.**` or `**Theorem 2.1.**`, a parenthetical allowed after its words as in `**Proposition 5.3 (Jen 1990).**`, kept with its sentence, and reverted where markdownlint reports a violation the log did not have, as a record's write is.
+`flow log add FILE` writes the entry FILE holds at the top of the log, under its title: reflowed to one sentence per line, a bold label of at most four words ending in a period, such as `**State.**` or `**Theorem 2.1.**`, a parenthetical allowed after its words as in `**Proposition 5.3 (Jen 1990).**`, or an italic label at a line's start such as `*Proof.*` or `*(i) The bound.*`, kept with its sentence, and reverted where markdownlint reports a violation the log did not have, as a record's write is.
 `--freeze` adds the freeze's mark, the paragraph `**Freeze.** TODAY.` with today's date, at the entry's end where FILE holds none; an entry extended by hand takes the paragraph by hand, and what else it holds is the agent's.
 It refuses an entry that does not open with its `## YYYY-MM-DD — headline` and its State paragraph, labelled `**State.**` or `**State (…).**` with a parenthesis of the project's, one dated after today or before the top entry, and a file holding two entries.
 An entry and a note are dated the day they are written: a session that crosses midnight dates its entry by the day of its freeze, and where the work was the day before, the State paragraph or the note's first sentence says so.

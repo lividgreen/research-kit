@@ -68,7 +68,7 @@ Where the `flow` skill is not loaded, load it before the steps: no record is min
    The report's `Compared with` line shows which base it took: `the freeze of DATE`, or, where no committed entry holds a Freeze paragraph yet, the commit of the log's newest committed entry, with `no freeze being marked yet`, and a line after it saying that the base is the log's newest committed entry until a Freeze paragraph is committed, which the next freeze writes.
    Without git, or with no committed log entry, it prints the present state and says which comparison it did not make, and refuses nothing.
 6. **A commit with named paths, then the push as the backup.**
-   The session commits at its freeze, or when the person asks before it; no transition and no ranking commits by itself.
+   The freeze requires the work committed and pushed, so that a session on another computer can go on from it; whether the session committed before it was the agent's choice, and no transition and no ranking commits by itself.
    Before the commit, `git status --porcelain` shows whether the tree holds staged or unstaged changes outside the paths committed, another session's files in a shared tree among them: a plain commit takes what the index holds, another session's staged files among them, and the hook runner stashes the unstaged changes while the hooks run, so an edit written in that window can keep the stash from applying.
    Where there are some, commit from a `git worktree` of the freeze's own, as Install's "Several sessions in one tree" says, so that the commit holds the session's paths alone; the hooks are no reason for it, since they check the index and not the working tree.
    Or say in the turn that the runner is about to stash them.

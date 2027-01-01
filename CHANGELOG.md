@@ -4,6 +4,16 @@ Each release is a tag; the version is read from the tag and the version fields `
 
 ## Unreleased
 
+The `research` plugin:
+
+- `flow reflow --check`, `--write` and `--as` leave the reference entries of a document `library.toml` binds as written, so the reflow no longer breaks an entry the library reads from one line.
+- The reflow keeps an italic label at a line's start with its sentence, as `*Proof.*` or `*(i) The bound.*`, as it keeps a bold one; `library` splits by the same rule.
+- `flow block ID --add --on X --reason "…"` adds items to a block that holds, keeping its date, and the refusal without `--add` prints that command.
+- `flow draw --refill --owner O --dry-run` prints what the refill would draw and pass over, and writes nothing.
+- A write refused for a bare address (MD034) says how to write it.
+- When a session commits is the agent's choice, as the `flow`, `whatsnext` and `freeze` skills now say; the freeze alone requires the work committed and pushed, so that a session on another computer can go on from it.
+- The `whatsnext` skill reads the cards a refill would draw before it makes it: one whose remaining steps are the person's goes to their deck, one that waits on something is blocked on it, and an idea that waits loses its rank.
+
 ## v0.19.2 — 2026-12-31
 
 **Upgrading**: move the plugins and the hooks' `rev` together, as [Install](docs/install.md#following-the-releases) says, and restart, which loads the changed hook.

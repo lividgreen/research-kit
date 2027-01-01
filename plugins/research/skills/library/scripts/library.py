@@ -352,7 +352,9 @@ def _builtin_reflow(text, abbreviations=()):
             if own and b.group(1) == "." and own.search(body[:b.start()]):  # a word of the project's `[reflow] abbreviations`, as spelled
                 continue
             if in_code_span(body, b.start()) or re.match(r"^(?:[-*+](?:[ \t]|$)|\d+[.)](?:[ \t]|$)|#|>|\|)", body[b.end():]) \
-                    or re.fullmatch(r"(\*\*|__)(?:[^*_\s]+ ){0,3}[^*_\s]+(?: \([^()]*\))?\.\1", body[start:b.end(2)].strip()):  # a label, **State.**, **Lemma 2 (Jen 1990).**
+                    or re.fullmatch(r"(\*\*|__)(?:[^*_\s]+ ){0,3}[^*_\s]+(?: \([^()]*\))?\.\1", body[start:b.end(2)].strip()) \
+                    or not start and re.fullmatch(r"(\*\*\*|\*)(?:\([^()]*\) (?:[^*_\s]+ ){0,3}[^*_\s]+|(?:[^*_\s]+ ){0,3}[^*_\s]+(?: \([^()]*\))?)\.\1",
+                                                  body[:b.end(2)].strip()):  # a label, **State.**, **Lemma 2 (Jen 1990).**; at the line's start, *Proof.* too
                 continue
             parts.append(body[start:b.end(2)].strip())
             start = b.end()

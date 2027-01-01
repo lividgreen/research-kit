@@ -36,6 +36,7 @@ It works no card: a card is read to be ranked, and what an idea holds, a goal, a
    Never glob or read a record directory.
    Where the planning needs something found out that the records do not hold, the question is minted first, before the act that finds it out, and then goes the usual way, drawn and answered by a finding with its evidence, as the `method` skill's part "Evidence" says: a probe of the machine comes after the question "what are the parameters of this computer?", and its figures are the finding's, never prose in the body of a goal or another record.
    Before ranking a record, open what it points at — the document section, the module, the artifact — since records age.
+   Look there and in the card's own body for a wait that stands in the prose alone, a date, an event or another card's outcome, which no block holds: step 7 settles it before the refill.
    The balance is read with the inventory, `flow balance`: a card it lists is read and, where it holds two things, its split is proposed among the session's proposals, by the `flow` skill's "When a card is split", a card that is one thing with a stale statement is restated when it is next held, and a ranking splits nothing.
    A block is calculated, so one on a record that has settled holds no more and needs no hand; a block on words is unblocked by hand once the words no longer hold (`flow unblock ID --on "…" --note "…"`).
 4. **Rank.**
@@ -64,7 +65,12 @@ It works no card: a card is read to be ranked, and what an idea holds, a goal, a
    Record the read of each question the session opened in step 3 or touched here with `flow checked ID …`, where no `flow rank ID N` refreshed it already; `--set` asserts no read.
    Goals and directions are the person's: one the person names in an inbox item is step 2's, and one an idea holds is put to them while the idea is held and worked, as the `flow` skill's "The mints" (`references/mints.md`) says, and never here; one is minted or closed (`flow goal`, `flow reach`, `flow giveup`, `flow direction`, `flow drop`) only on their word; a goal reached or given up, or a direction dropped, clears nothing on its questions, and the notice it prints names them: each is decided on here, re-ranked, given another goal or direction with `flow serves`, or left.
 7. **Refill the agent's hand.**
-   `flow draw --refill --owner agent` (`agent` is the agent's name as `[hand]` names it by default, and a project that names its hands otherwise uses its own name here and below) draws by rank from the top every ready card of the common deck and the agent's own, ideas, questions and tasks alike, until the hand's limit.
+   Before the refill, `flow draw --refill --owner agent --dry-run` prints the cards it would draw and writes nothing, and each is read whole (`agent` is the agent's name as `[hand]` names it by default, and a project that names its hands otherwise uses its own name here and below).
+   One whose remaining steps are the person's, an idea put to them and not answered among them, is passed to their deck, `flow pass ID --to owner --note "…"`.
+   A question or a task whose body names something it waits for, a date or an event's words included, is blocked on it, `flow block ID --on X --reason "…"`.
+   An idea that waits, which no block holds, loses its rank, `flow rank ID --clear`, the log entry saying what it waits for, since a refill draws no unranked card.
+   The dry run is repeated until every card it would draw is the agent's to work now, and a hand this leaves under its limit is right.
+   `flow draw --refill --owner agent` draws by rank from the top every ready card of the common deck and the agent's own, ideas, questions and tasks alike, until the hand's limit.
    It prints each card drawn, each ranked card it passed over with why, and the hand as `3 of 4` with the room left; an unranked card is never drawn by it, and a card parked or blocked is unparked or unblocked first only with a reason.
    A card drawn is worked as it stands, a question or an idea included: no task is minted to hold its place.
    A hand left under its limit is explained in the log entry for the ranking, from the lines the command printed: which cards it passed over and why, and the ready cards that stand unranked.
@@ -93,4 +99,4 @@ The report, in this order:
 7. `Housekeeping`, one line each: the inbox's count and whether the log's top entry was added since the base, the script's, and the checks by exit code (`flow check` and the project's offline gates), the agent's;
 8. `Work the hand.`, the script's: the go-word the person types to have the session work the agent's hand.
 
-The skill stops there, a ranking and a refill, and works no card; the commit is the session's, made at its freeze or when the person asks, and this skill commits nothing by itself.
+The skill stops there, a ranking and a refill, and works no card; it commits nothing by itself, when a session commits being the agent's choice, and only the freeze requires the work committed and pushed.
