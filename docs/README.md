@@ -15,10 +15,11 @@ An agent can read the whole documentation as one file at <https://research-kit.l
 
 ## The `research` plugin
 
-The [plugin's page](../plugins/research/README.md) says what each of its thirteen skills is for.
+The [plugin's page](../plugins/research/README.md) says what each of its fourteen skills is for.
 
 - [Getting started](research/getting-started.md) — a first project step by step: the records as written, a failed check, a card, the dashboard
-- [The research setup](research/research-init.md) — what a setup is, what `/research:research-init` probes, asks, writes and installs
+- [The research setup](research/init.md) — what a setup is, what `/research:init` probes, asks, writes and installs
+- [Migrating the research setup](research/migrate.md) — how `/research:migrate` moves a project to a new release, step by step
 - [The flow](research/flow.md) — the records' tool: the commands, the index, the directions and the log, `flow.toml`, every code `flow check` reports, its words
 - [Flow cards](research/flow-cards.md) — the specification of a record: the files, the form, every field of the four kinds, the states and the transitions
 - [What is next](research/whatsnext.md) — `/research:whatsnext`: the hand reviewed, the inbox read, the list ranked under a focus, the hand refilled
@@ -34,9 +35,10 @@ The [plugin's page](../plugins/research/README.md) says what each of its thirtee
 
 ## The `formal` plugin
 
-The [plugin's page](../plugins/formal/README.md) says what its three skills, the prover agent and the manifest generator are for.
+The [plugin's page](../plugins/formal/README.md) says what its four skills, the prover agent and the manifest generator are for.
 
-- [The formal setup](formal/formal-init.md) — what a setup is, what `/formal:formal-init` probes, writes and installs, `formal.toml`
+- [The formal setup](formal/init.md) — what a setup is, what `/formal:init` probes, writes and installs, `formal.toml`
+- [Migrating the prover side](formal/migrate.md) — how `/formal:migrate` moves the pins and the manifest generator to a new release
 - [The handoff](formal/handoff.md) — what a prover prompt carries, the prover agent, `formal handoffcheck`
 - [The landing](formal/land.md) — the `formal` commands, the manifest and its grammar, `formal check` and the three gates, its words
 

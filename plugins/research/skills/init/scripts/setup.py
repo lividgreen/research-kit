@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""setup — the probe behind the `research-init` skill: what the project and the machine have, and what
+"""setup — the probe behind the `init` and `migrate` skills: what the project and the machine have, and what
 the kit's setup needs that is missing.
 
-  setup probe [--root DIR] [--json]   the report the skill's procedure reads
+  setup probe [--root DIR] [--json]   the report the skills' procedures read
   setup --selftest
 
 The probe writes nothing and installs nothing; it reports, the agent proposes, the person
@@ -903,7 +903,7 @@ def kit_pins(root, version, record=None, latest=None, dirty=None, main_tree=None
 def kit_setup(root, version):
     """The release the project's setup was last brought to, `[kit] release` in its flow.toml, against the release
     `version` (the plugin this runs from, the installed one): an upgrade step, `ok` where they are one; `pending` where
-    the marker is behind, its commands the releases whose upgrading paragraphs to read and the setup's verify step (step 7),
+    the marker is behind, its commands the releases whose upgrading paragraphs to read and the verify step of `/research:migrate` (step 7),
     which writes the marker once the steps before it are taken, or where it is ahead, the project brought further on another machine, its commands the
     moves of this plugin; `none` where flow.toml or its line is absent (written before v0.7.0), the pins' oldest tag
     standing in; `not run` where this script's release is unknown.  `release` is the marker read, or None."""
@@ -918,10 +918,10 @@ def kit_setup(root, version):
     me = f"v{version}" if version else None
     if marker is None:
         return step("none", "flow.toml has no `[kit] release` (written before v0.7.0), so the releases to read are counted from the oldest pin; "
-                    "`flow doctor` names the line, and the setup's verify step writes it")
+                    "`flow doctor` names the line, and the verify step of `/research:migrate` writes it")
     if not kit_tag(marker):
         return step("pending", f"`[kit] release` reads {marker!r}, which is no release tag",
-                    [f"write `[kit] release = \"{me or 'vX.Y.Z'}\"` in flow.toml once the setup's steps up to it are taken"])
+                    [f"write `[kit] release = \"{me or 'vX.Y.Z'}\"` in flow.toml once the steps up to it are taken"])
     if not me:
         return step("not run", f"the setup was last brought to {marker}; this script's release is unknown, so it is not compared", release=marker)
     if kit_tag(marker) == kit_tag(me):
@@ -929,7 +929,7 @@ def kit_setup(root, version):
     if kit_tag(marker) < kit_tag(me):
         return step("pending", f"the setup was last brought to {marker}; the installed release is {me}",
                     [f"read the Upgrading paragraph of each release after {marker} up to {me}, in {kit_changelog(me)}",
-                     f"step 7 of the setup, the verify step, writes `[kit] release = \"{me}\"` once the steps before it are taken"], marker)
+                     f"step 7 of `/research:migrate`, the verify step, writes `[kit] release = \"{me}\"` once the steps before it are taken"], marker)
     return step("pending", f"the project was brought to {marker} on another machine or checkout, and this plugin is {me}, behind it: "
                 "the flow's scripts refuse to write until it moves",
                 ["claude plugin marketplace update research-kit", "claude plugin update research@research-kit --scope project",
@@ -1137,7 +1137,22 @@ def upgrade(root, pins, flow=FLOW, facts=None):
 
 
 FORMAL_LINE = ("formal.toml stands here, so the formal plugin is set up: run `formal probe`, "
-               "and /formal:formal-init only where that probe proposes something")
+               "and `/formal:migrate` only where that probe proposes something")
+
+
+MIGRATE_NEVER = "no flow.toml, so the project is not set up and there is nothing to move: `/research:init` sets it up"
+
+
+def migrate_pointer(root, steps):
+    """The line on the move to a release, which the skills act on instead of naming steps of their own: `MIGRATE_NEVER` where there
+    is no flow.toml, the pending steps with `/research:migrate` where one beyond `instructions`, which the setup takes itself, is
+    pending, else None."""
+    if not (root / "flow.toml").is_file():
+        return MIGRATE_NEVER
+    pending = [s["item"] for s in steps if s["state"] == "pending"]
+    if not set(pending) - {"instructions"}:
+        return None
+    return f"run `/research:migrate`, which takes what a move to the release asks: {', '.join(pending)}"
 
 
 def formal_pointer(root):
@@ -1152,10 +1167,11 @@ def probe(root, flow=FLOW):
     version = kit_version()
     kind, where = layout()
     pins = next(it for it in proj if it["item"] == "pins at one tag")
+    steps = upgrade(root, pins, flow, facts)
     return {"root": str(root), "environment": env, "project": proj, "facts": facts,
             "kit": {"version": version, "tag": f"v{version}" if version else None, "layout": kind, "path": where},
             "proposals": proposals(env, hook_runner) + file_proposals(proj) + text_command_proposal(root),
-            "upgrade": {"flow": str(flow), "steps": upgrade(root, pins, flow, facts), "formal": formal_pointer(root)}}
+            "upgrade": {"flow": str(flow), "steps": steps, "migrate": migrate_pointer(root, steps), "formal": formal_pointer(root)}}
 
 
 def mark(it):
@@ -1192,8 +1208,9 @@ def render(rep):
         lines.append(f"  {UPGRADE_MARK[s['state']]}  {s['item']}: {s['detail']}")
         for c in s["commands"]:
             lines.append(f"    {c}")
-    if up.get("formal"):
-        lines.append(f"  {up['formal']}")
+    for line in (up.get("migrate"), up.get("formal")):
+        if line:
+            lines.append(f"  {line}")
     missing_req = [it["item"] for it in rep["environment"] + rep["project"] if not it["ok"] and it["need"] == REQUIRED]
     pending = [s["item"] for s in up["steps"] if s["state"] == "pending"]
     lines += ["", "setup probe: " + (f"{len(missing_req)} required item(s) missing: {', '.join(missing_req)}" if missing_req else "every required item is present")

@@ -420,7 +420,7 @@ The `flow` skill's part on a project-level operation (`references/project.md`) g
 No command retires a form in one step.
 
 `--offered FORM`, repeatable and run alone (with `--drop` or `--plan` it is refused), adds each FORM to `[evidence] offered` in `flow.toml`, in place, by the writer `flow doctor --fix` uses: the one-line list extended, the file's other bytes, its comment after the list and its line ends kept.
-The setup runs it for a form that is in neither `forms` nor `offered`, once the person has been asked about it, whatever the answer.
+The setup and the migration run it for a form that is in neither `forms` nor `offered`, once the person has been asked about it, whatever the answer.
 It prints one line, `flow.toml: [evidence] offered now holds FORM, FORM`, then the forms' rows as `flow forms` does; a FORM that is there already is named in that line, and a run where every FORM is there already is refused.
 It is refused, exit 2 and nothing written, for a FORM that is no form the flow knows (the five it ships, those bound under `[evidence.resolvers]`, those of `forms`, named in the refusal), where `offered` is absent (`flow doctor --fix` writes it), where it is commented out (a decline: nothing is recorded), and where the doctor cannot write it, the key over several lines or no list, no `forms` line to write it after, or line ends mixed, each said, with what to add by hand.
 It writes no log entry, as `flow doctor --fix` writes none for `offered`; under `--json` the rows stand as before and `offered_added` lists the forms written.
@@ -644,7 +644,7 @@ It writes two hands: `agent`, the agent's across its sessions, with a limit of f
 It writes the five evidence forms the kit ships in `[evidence] forms`; the project keeps the ones it accepts and adds its own words, and an item of a form not listed is refused.
 It writes the same five in `[evidence] offered`, the forms the setup puts to the person: it records what was put and accepts nothing, `forms` alone deciding what a finding may rest on; `flow check` fails an entry that is no form the flow knows, and nothing else reads the list but `flow forms`.
 The project's instructions name the log, the registry, the gates that cover the records, the archive rule and what each evidence form means for the project; the skill names no project path itself.
-It writes `[kit] release`, the release the setup last brought the project to, at the running plugin's version, and `--force` keeps the one the file holds; the setup's verify step moves it, on the person's word, once every step up to the installed release is taken, and the page shows it as `vX.Y.Z`.
+It writes `[kit] release`, the release the setup last brought the project to, at the running plugin's version, and `--force` keeps the one the file holds; the verify step of [`/research:migrate`](migrate.md) moves it, on the person's word, once every step up to the installed release is taken, and the page shows it as `vX.Y.Z`.
 A value that is no `vN.N.N` is refused when `flow.toml` is read.
 A value of the wrong type is refused with its key.
 
@@ -754,7 +754,7 @@ oldest_ideas = 5
 
 [kit]
 # The research-kit release the setup last brought this project to: written by `flow init`, moved by the
-# setup's verify step (`/research:research-init`) once every step up to the installed release is taken.  A flow
+# verify step of `/research:migrate` once every step up to the installed release is taken.  A flow
 # script older than it refuses to write, the project having been brought further on another machine.
 release = "vX.Y.Z"
 ```
@@ -793,7 +793,7 @@ The targets of a bound form are the resolver's, so the flow reads no path out of
 The flow's script reads its own release from the `SKILL.md` beside it, or from the package the remote hooks install; a copy of the script alone has none and refuses nothing on the marker.
 Where the marker is newer than the script, the project was migrated on another machine or checkout and this plugin, or this hook's pinned tag, is behind: every write (a transition, `flow init --force`, `flow doctor --fix`, `flow log add`, `flow index`) is refused and `flow check` reports the mismatch as a problem (exit 1), each naming both releases and the commands that move the plugin, `claude plugin marketplace update research-kit`, `claude plugin update research@research-kit --scope project` and a restart, or, for remote hooks, the kit's `rev` set by hand (`prek autoupdate` or `pre-commit autoupdate` moves every repository's `rev` in the file); the reads answer, with a warning on the standard error first.
 The hooks' `rev` is committed, so a checkout gets the tag the migrating commit moved it to.
-Where the marker is older than the script, nothing refuses: `flow state` prints one line first, `the setup was last brought to vX; this is vY: run /research:research-init before the records are committed, since a hook pinned at the older release can refuse what this one writes`, and `flow check` says nothing.
+Where the marker is older than the script, nothing refuses: `flow state` prints one line first, `the setup was last brought to vX; this is vY: run /research:migrate before the records are committed, since a hook pinned at the older release can refuse what this one writes`, and `flow check` says nothing.
 A `flow.toml` without the line, written before v0.7.0, is a thing for `flow doctor`'s hand, never mechanical, since the machine does not know which release the project stood at.
 
 ## The check

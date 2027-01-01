@@ -20,7 +20,7 @@
       "interface": {
         "displayName": "formal",
         "shortDescription": "The prover side: handoff, landing, the prover agent, the manifest generator.",
-        "longDescription": "Three skills and an agent for a project that pairs its documents with a machine-checked library: `formal-init` sets the prover side up and checks it, `handoff` composes and checks the prompt a prover session gets, `land` verifies its report at the tree with the manifest diff and a cold read-back before any document moves, `prover` is the session itself as a subagent; `DeclManifest.lean` writes a Lean package's declaration manifest. Needs the research plugin.",
+        "longDescription": "Four skills and an agent for a project that pairs its documents with a machine-checked library: `init` sets the prover side up and checks it, `migrate` moves it to a new release, `handoff` composes and checks the prompt a prover session gets, `land` verifies its report at the tree with the manifest diff and a cold read-back before any document moves, `prover` is the session itself as a subagent; `DeclManifest.lean` writes a Lean package's declaration manifest. Needs the research plugin.",
         "defaultPrompt": [
           "Use formal to compose and check a handoff for the next formal target.",
           "Use formal to land the prover session's report: the manifest diff and the read-back first."

@@ -1,6 +1,20 @@
 # The evidence forms' options
 
-This file holds how the forms are put to the person and what each option says, and a session opens it at a first setup and where the probe's `forms` step names a form.
+This file holds when and how the forms are put to the person and what each option says, and a session opens it at a first setup (`init`) and where the probe's `forms` step names a form (`migrate`).
+
+## When a form is put
+
+`flow.toml` records the forms put to the person in `[evidence] offered`, a list.
+The probe's `forms` step is pending where a form the flow knows, the five it ships and each bound under `[evidence.resolvers]`, is not in `offered`, or where the key is absent.
+The question asks which forms the project rests results on as a matter of course, and says that a rare finding outside them is an exception, a note the person directs (the `flow` skill's "Evidence and trust" (`references/evidence.md`)):
+
+- at a first setup every form is put to the person as below, and `offered` is written with them;
+- at a later run, where every known form is in `offered`, no question is asked: the plan states `[evidence] forms` as it stands and that it is changed on the person's word in `flow.toml`, and that `offered` records the forms put to the person and accepts nothing, `forms` alone deciding what a finding may rest on;
+- where a form is in `forms` and not in `offered`, the person has accepted it: `flow doctor --fix` adds it to `offered` with no question;
+- where a form is known, in neither list, that form alone is put to the person, in one question, and `flow forms --offered FORM` records it whatever the answer;
+- where the key is absent, a project set up before it was written, `flow doctor --fix` writes it with every form the flow knows and the agent asks nothing, the person having been asked at v0.14.0.
+
+## How the question is put
 
 Wherever the plan states or the question asks the forms, it shows what `flow forms` prints, run by the agent: for each form whether it is in `forms`, whether it is in `offered`, and how many standing findings carry an item of it, and of those how many would keep an item of another accepted form and how many would be left with none.
 A first setup has no `flow.toml` and no findings, so it shows no numbers.

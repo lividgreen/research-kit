@@ -204,6 +204,10 @@ def upgrade_scenarios(tmp, v, expect):
     u.mkdir()
     steps = lambda flow=FLOW: {s["item"]: s for s in upgrade(u, kit_pins(u, v), flow)}
     expect("with no flow.toml there are no records to migrate", steps()["records"]["state"] == "none")
+    pins = lambda: kit_pins(u, v, tmp / "none.json")  # no install record of this machine's
+    line = lambda: migrate_pointer(u, upgrade(u, pins()))
+    expect("a project never set up: the line sends to `/research:init` and proposes no migration",
+           line() == MIGRATE_NEVER and "`/research:init`" in MIGRATE_NEVER and "/research:migrate" not in MIGRATE_NEVER, str(line()))
     if not FLOW.is_file():
         print(f"  --  the upgrade's flow steps not tested: no flow skill beside this one ({FLOW})")
         return
@@ -214,6 +218,18 @@ def upgrade_scenarios(tmp, v, expect):
     s = steps()
     expect("a tree the flow wrote has no upgrade step pending", s["records"]["state"] == "ok" and s["index"]["state"] == "ok", str(s))
     bound = (u / "flow.toml").read_text(encoding="utf-8")
+    expect("`instructions` pending alone, which the setup takes, draws no line on a migration",
+           steps()["instructions"]["state"] == "pending" and line() is None, str(line()))
+    (u / "CLAUDE.md").write_text("## Records and method\n", encoding="utf-8")
+    expect("set up and current: no line", line() is None, str(line()))
+    behind = re.sub(r'(?m)^release = "v[^"]*"$', 'release = "v0.0.1"', bound)
+    (u / "flow.toml").write_text(behind, encoding="utf-8")
+    expect("set up and behind: the line names `/research:migrate` and the pending step", behind != bound
+           and line() == "run `/research:migrate`, which takes what a move to the release asks: setup", str(line()))
+    (u / "CLAUDE.md").unlink()
+    expect("behind with `instructions` pending too, the line names both",
+           str(line()).endswith("asks: setup, instructions"), str(line()))
+    (u / "flow.toml").write_text(bound, encoding="utf-8")
     (u / "flow.toml").write_text(bound + '\n[role.prover]\ntier = "x"\n', encoding="utf-8")
     s = steps()
     expect("a table the flow does not read is named in the records step, which stays ok",
@@ -277,7 +293,7 @@ def forms_scenarios(tmp, v, expect):
     expect("an installed plugin behind asks the restart", any(c.startswith("claude plugin update") for c in pins["commands"]) and pins["commands"][-1] == RESTART, str(pins["commands"]))
     # the formal plugin's line
     expect("the line on the formal plugin says to run `formal probe`, and the formal setup only where that probe proposes something",
-           "`formal probe`" in FORMAL_LINE and "only where that probe proposes something" in FORMAL_LINE and FORMAL_LINE.count("/formal:formal-init") == 1)
+           "`formal probe`" in FORMAL_LINE and "only where that probe proposes something" in FORMAL_LINE and FORMAL_LINE.count("/formal:migrate") == 1)
     # the forms the flow ships are the setup's list
     kept = re.search(r"^SHIPPED_FORMS = \((.*?)\)", FLOW.read_text(encoding="utf-8"), re.M) if FLOW.is_file() else None
     expect("the shipped forms are the flow's own", kept is not None and tuple(re.findall(r'"([^"]+)"', kept.group(1))) == SHIPPED_FORMS)
@@ -344,7 +360,7 @@ def forms_scenarios(tmp, v, expect):
            r["state"] == "pending" and r["detail"] == "measured is in `[evidence] forms` and not in `[evidence] offered`, so the person accepted it; "
            "reference is known to the flow, in neither list, so the person was never offered it"
            and r["commands"][0] == "run `flow doctor --fix`, which adds measured to `[evidence] offered`, and ask nothing"
-           and r["commands"][1].startswith("put reference alone to the person, in one question") and "/research:research-init" not in " ".join(r["commands"]), str(r))
+           and r["commands"][1].startswith("put reference alone to the person, in one question") and "/research:" not in " ".join(r["commands"]), str(r))
     toml('[evidence]\nforms = ["stated", "measured"]\noffered = ["formal", "statistical", "peer-reviewed", "stated", "reference"]\n')
     r = step()
     expect("a form of `forms` alone missing leaves one command, the doctor's", r["state"] == "pending" and len(r["commands"]) == 1 and r["commands"][0].startswith("run `flow doctor --fix`"), str(r))
@@ -488,9 +504,9 @@ def marker_scenarios(tmp, v, expect):
     expect("a marker at the installed release is ok", kit_setup(p, v)["state"] == "ok" and kit_setup(p, v)["release"] == f"v{v}")
     toml('[kit]\nrelease = "v0.0.1"\n')
     s = kit_setup(p, v)
-    expect("a marker behind names the paragraphs to read after it, then the setup whose verify step moves it",
+    expect("a marker behind names the paragraphs to read after it, then the migration whose verify step moves it",
            s["state"] == "pending" and s["commands"][0] == f"read the Upgrading paragraph of each release after v0.0.1 up to v{v}, in {kit_changelog(f'v{v}')}"
-           and s["commands"][1] == f"step 7 of the setup, the verify step, writes `[kit] release = \"v{v}\"` once the steps before it are taken", str(s))
+           and s["commands"][1] == f"step 7 of `/research:migrate`, the verify step, writes `[kit] release = \"v{v}\"` once the steps before it are taken", str(s))
     kit_hooks(p, "v0.0.1")
     pins = kit_pins(p, v, tmp / "none.json", latest=lambda: (f"v{v}", None), dirty=clean)
     steps = {x["item"]: x for x in upgrade(p, pins, tmp / "nowhere.py")}
@@ -747,7 +763,7 @@ def selftest_run():
                and not any(re.search(r"\b(uv|pipx|npm|brew|apt-get)\b|pip install", c[0].replace(sys.executable, "")) for c in lines))
         expect("the environment holds no item `installers`", "installers" not in {it["item"] for it in rep3["environment"]} and len(environment()) == 2)
         kit = Path(tmp) / "kit"
-        here = kit / "plugins" / "research" / "skills" / "research-init" / "scripts"
+        here = kit / "plugins" / "research" / "skills" / "init" / "scripts"
         here.mkdir(parents=True)
         (kit / "plugins" / "research" / ".claude-plugin").mkdir()
         (kit / "plugins" / "research" / ".claude-plugin" / "plugin.json").write_text("{}", encoding="utf-8")
@@ -817,6 +833,8 @@ def selftest_run():
         expect("probe --json is one JSON document", r.returncode == 0 and json.loads(r.stdout)["root"] == str(bare))
         expect("probe --json carries the upgrade steps", r.returncode == 0
                and [s["item"] for s in json.loads(r.stdout)["upgrade"]["steps"]] == ["pins", "setup", "records", "forms", "instructions"])
+        expect("probe --json carries upgrade.migrate, and the report prints its line",
+               json.loads(r.stdout)["upgrade"]["migrate"] == MIGRATE_NEVER and f"\n  {MIGRATE_NEVER}\n\nsetup probe: " in render(probe(bare)))
         expect("probe --json carries upgrade.formal as null where no formal.toml stands", json.loads(r.stdout)["upgrade"]["formal"] is None
                and "formal.toml stands" not in render(probe(bare)))
         (bare / "formal.toml").write_text("[workspace]\ndir = \"lean\"\n", encoding="utf-8")
@@ -826,7 +844,7 @@ def selftest_run():
                and [s["item"] for s in json.loads(r.stdout)["upgrade"]["steps"]] == ["pins", "setup", "records", "forms", "instructions"])
         text = render(probe(bare))
         expect("the report ends its upgrade section with the one line, which is no pending step",
-               text.count("/formal:formal-init") == 1 and f"\n  {FORMAL_LINE}\n\nsetup probe: " in text and "no upgrade step pending" in text.splitlines()[-1], text[-600:])
+               text.count("/formal:migrate") == 1 and f"\n  {FORMAL_LINE}\n\nsetup probe: " in text and "no upgrade step pending" in text.splitlines()[-1], text[-600:])
         (bare / "formal.toml").unlink()
         latex_scenarios(Path(tmp), expect)
         installed_scenarios(Path(tmp), v, expect)

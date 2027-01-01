@@ -27,7 +27,7 @@ The scope of a run is what the person gives with the command, and otherwise all 
 
 1. **The measures.**
    `flow state`, then `flow balance --top 20`, and `flow balance --json` where the ids are wanted; `flow check`, whose failure is named in the report and mended on the person's word, as the treatment's first act.
-   Nothing is judged from a measure: a finding that nothing names may be sound, a file many findings rest on may be a report of many results, and a day of many mints may be a migration.
+   Nothing is judged from a measure: a finding that nothing names may be sound, a file many findings rest on may be a report of many results, and a day of many mints may be the one the project's earlier material was brought in.
    The measures give the order of reading, and the counts the report opens with.
 2. **The findings, in groups.**
    The groups, in this order, a finding read once where it is in several: each file under `Rested on most` (`flow find --refers PATH --type finding`); the findings on `stated` alone (`flow find --form stated --only`); each task under `Named most` that many findings name (`flow find --refers TASK --type finding`); the findings nothing names (`flow find --type finding --unnamed`).

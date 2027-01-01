@@ -28,7 +28,7 @@ Install the plugin ([Install](install.md)), open your agent in a project and tal
 | "Where were we?" | The session summary is printed, and the work goes on from the agent's hand. |
 | "Let's freeze here." | What the session found and did not record is saved to the records, the checks run, and the work is committed for the next session. |
 
-In Claude Code each skill is also a slash command: `/research:research-init`, `/research:whatsnext`, `/research:freeze`, `/research:flow`, `/research:library` and the rest.
+In Claude Code each skill is also a slash command: `/research:init`, `/research:whatsnext`, `/research:freeze`, `/research:flow`, `/research:library` and the rest.
 
 ## Where next
 
@@ -40,9 +40,9 @@ In Claude Code each skill is also a slash command: `/research:research-init`, `/
 
 ## What is in the box
 
-- The [`research` plugin](../plugins/research/README.md), for any research project: the records and their flow, the reference library, the checks on every commit, the dashboard, a session's start and its freeze, a checkup of the records, three reviews, and three working rules, thirteen skills in all.
-  [Getting started](research/getting-started.md) walks through a first project, and each tool has its page: [the setup](research/research-init.md), [the flow](research/flow.md) and its [cards](research/flow-cards.md), [what is next](research/whatsnext.md) and [the freeze](research/freeze.md), [the checkup](research/checkup.md), [the audit](research/audit.md), [scrutiny](research/scrutinize.md) and [the attribution check](research/attribution.md), [the library](research/library.md) and its [cards](research/library-cards.md), [the dashboard](research/dashboard.md), [the working rules](research/working-rules.md).
-- The [`formal` plugin](../plugins/formal/README.md), for a project that pairs its documents with a Lean 4 library: a handoff to a prover session that is checked before it is sent, a landing that reads the built tree before any document changes, and checks on the documents, three skills with the prover agent and the manifest generator.
-  Its pages are [the setup](formal/formal-init.md), [the handoff](formal/handoff.md) and [the landing](formal/land.md).
+- The [`research` plugin](../plugins/research/README.md), for any research project: the records and their flow, the reference library, the checks on every commit, the dashboard, a session's start and its freeze, a checkup of the records, three reviews, and three working rules, fourteen skills in all.
+  [Getting started](research/getting-started.md) walks through a first project, and each tool has its page: [the setup](research/init.md) and [the migration](research/migrate.md), [the flow](research/flow.md) and its [cards](research/flow-cards.md), [what is next](research/whatsnext.md) and [the freeze](research/freeze.md), [the checkup](research/checkup.md), [the audit](research/audit.md), [scrutiny](research/scrutinize.md) and [the attribution check](research/attribution.md), [the library](research/library.md) and its [cards](research/library-cards.md), [the dashboard](research/dashboard.md), [the working rules](research/working-rules.md).
+- The [`formal` plugin](../plugins/formal/README.md), for a project that pairs its documents with a Lean 4 library: a handoff to a prover session that is checked before it is sent, a landing that reads the built tree before any document changes, and checks on the documents, four skills with the prover agent and the manifest generator.
+  Its pages are [the setup](formal/init.md), [the migration](formal/migrate.md), [the handoff](formal/handoff.md) and [the landing](formal/land.md).
 
 Every page is listed in the [documentation](README.md), and each skill's own page is what the agent reads.

@@ -23,8 +23,8 @@ A claim that a result is absent from an upstream library, or present in it, is c
 ## What the project tells it
 
 The shapes `library claims` matches are `[claims] shapes` in `library.toml`, where a project with a prover adds its own words, such as `first formalization` or `machine-checked`.
-[The research setup](research-init.md) forms with you the documents a reader sees that `library.toml` does not bind, a blog or a front page, and which documents a review may correct in the session and which it reports and asks you about first, and writes them into the instructions file under a `### Reviews` heading, inside its `## Records and method` section.
-Where it is missing, or does not say what the review needs, the review says so and advises the [setup](research-init.md), which forms it in a project set up before as well; where only this review's part is missing and a full setup is not needed, it asks you for that part in place and, on your word, writes it where the setup would.
+[The research setup](init.md) forms with you the documents a reader sees that `library.toml` does not bind, a blog or a front page, and which documents a review may correct in the session and which it reports and asks you about first, and writes them into the instructions file under a `### Reviews` heading, inside its `## Records and method` section.
+Where it is missing, or does not say what the review needs, the review says so and advises the [setup](init.md), which forms it in a project set up before as well; where only this review's part is missing and a full setup is not needed, it asks you for that part in place and, on your word, writes it where the setup would.
 A run takes the documents you give with the command, and otherwise the bound ones with those, and says which it took.
 
 ## Words

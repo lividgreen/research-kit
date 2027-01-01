@@ -14,8 +14,8 @@ A machine-checked proof is what validates an argument in the strong sense, and i
 
 ## The project's part
 
-The setup (`/research:research-init`) forms with the person the conventions an argument is held to and writes them under a `### Reviews` heading of the instructions file, inside its `## Records and method` section: how a regime condition is written, which objects form an abstract class and which are its instances, the status labels the project uses; which documents a review may correct in the session, and which it reports and asks the person about first; scrutiny reads them there.
-Where the instructions file has no such part, or it does not say what this review needs, the review says so and advises `/research:research-init`, which forms it with the person in a project set up before as well; where only this review's part is missing and a full setup is not needed, it asks the person for that part in place and, on their word, writes it where the setup would.
+The setup (`/research:init`) forms with the person the conventions an argument is held to and writes them under a `### Reviews` heading of the instructions file, inside its `## Records and method` section: how a regime condition is written, which objects form an abstract class and which are its instances, the status labels the project uses; which documents a review may correct in the session, and which it reports and asks the person about first; scrutiny reads them there.
+Where the instructions file has no such part, or it does not say what this review needs, the review says so and advises `/research:init`, which forms it with the person in a project set up before as well; where only this review's part is missing and a full setup is not needed, it asks the person for that part in place and, on their word, writes it where the setup would.
 The target is what the person names with the command; read it whole, and every section, lemma or assumption it invokes, opened, never recalled.
 
 ## The steps

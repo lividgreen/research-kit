@@ -11,7 +11,7 @@ plugins/<plugin>/                 one plugin each: research and formal
   plugin.json                     its Agent Plugins manifest (Codex and others)
   skills/<name>/SKILL.md          one skill each; scripts/ and references/ beside it; component.toml where the
                                   skill adds pages to the dashboard
-  skills/*-init/                  each plugin's setup skill: research's over scripts/setup.py, formal's over `formal probe`
+  skills/init/, skills/migrate/   each plugin's setup and migration: research's over scripts/setup.py, formal's over `formal probe`
   hooks/hooks.json, hooks/skill_hook.py, hooks/run_hook.py
                                   the research plugin's Claude Code hooks, one Python file each: the `flow` and `library` skills'
                                   check, and the harness's statements for the record of runs
@@ -60,7 +60,7 @@ runs each script's `--selftest` (one planted defect per rule; `formal`'s over a 
 - every picture the README shows is a file of the repository, the logo among them;
 - every file of `site/`, where the repository has one, follows the rules in [The website](#the-website), and the check refuses a planted file for each rule;
 - every relative link of the README, `CONTRIBUTING.md`, `SECURITY.md`, this documentation and the plugins' READMEs resolves, and every repository path their prose names in backticks exists;
-- [The flow](research/flow.md), [The library](research/library.md) and [The formal setup](formal/formal-init.md) show the bindings files as each `init` writes them, the first two name every code their checks can report, and [Flow cards](research/flow-cards.md) and [Library cards](research/library-cards.md) list the fields as the tools write them.
+- [The flow](research/flow.md), [The library](research/library.md) and [The formal setup](formal/init.md) show the bindings files as each `init` writes them, the first two name every code their checks can report, and [Flow cards](research/flow-cards.md) and [Library cards](research/library-cards.md) list the fields as the tools write them.
 
 It also runs `markdownlint` over the repository's Markdown with `.markdownlint.jsonc` where it is on PATH, and `claude plugin validate --strict` where the Claude CLI is on PATH.
 The selftests run at once and beside the other checks, as many as the machine has processors, the flow's in three shares (`flow.py --selftest 1/3`); their lines are printed last.

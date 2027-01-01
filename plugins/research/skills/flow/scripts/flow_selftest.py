@@ -2777,7 +2777,7 @@ def section_08():
             c3 = at('release = "v1.1.0"')
             rc, pl = answer(c3, ["state"])
             expect("an older [kit] release has `flow state` say so first, and `flow check` say nothing",
-                   rc == 0 and pl["lines"][0] == "the setup was last brought to v1.1.0; this is v1.2.0: run `/research:research-init` before the records are committed, "
+                   rc == 0 and pl["lines"][0] == "the setup was last brought to v1.1.0; this is v1.2.0: run `/research:migrate` before the records are committed, "
                    "since a hook pinned at the older release can refuse what this one writes"
                    and answer(c3, ["check"])[0] == 0 and "v1.1.0" not in text_of(c3, ["check"]))
             expect("the same release asks nothing", answer(at('release = "v1.2.0"'), ["state"])[1]["kit_behind"] is None)
@@ -2802,7 +2802,7 @@ def section_08():
                     expect("init --force over a newer [kit] release is refused", "v99.0.0" in str(e) and "flow.toml" in (r3 / "flow.toml").read_text())
             (r3 / "flow.toml").write_text(re.sub(r"(?m)^#? ?release = .*$", 'release = "v0.0.1"', toml3), encoding="utf-8")
             do_init(r3, build_parser().parse_args(["init", "--force"]))
-            expect("init --force keeps an older [kit] release: only the setup's verify step moves it",
+            expect("init --force keeps an older [kit] release: only a migration's verify step moves it",
                    '\nrelease = "v0.0.1"\n' in (r3 / "flow.toml").read_text(encoding="utf-8"))
             (r3 / "flow.toml").write_text(re.sub(r"(?m)^#? ?release = .*\n", "", toml3), encoding="utf-8")
             do_init(r3, build_parser().parse_args(["init", "--force"]))

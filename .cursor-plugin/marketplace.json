@@ -4,7 +4,7 @@
     "name": "Mykola Palamarchuk"
   },
   "metadata": {
-    "description": "Two plugins: research (the setup, the flow, a session's start and its freeze, the reference library, the dashboard, checkup, audit, scrutinize, attribution, the method, design, debug) and formal (the prover side: formal-init, handoff, land, the prover agent, the manifest generator)."
+    "description": "Two plugins: research (the setup, the migration to a new release, the flow, a session's start and its freeze, the reference library, the dashboard, checkup, audit, scrutinize, attribution, the method, design, debug) and formal (the prover side: init, migrate, handoff, land, the prover agent, the manifest generator)."
   },
   "plugins": [
     {

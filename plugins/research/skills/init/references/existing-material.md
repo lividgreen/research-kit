@@ -20,9 +20,9 @@ The `flow` and `library` skills define what the records and the cards are; this 
    Records are made with `flow` and cards with `library`, so they are valid by construction.
    A record written by hand is only one the commands cannot express, with `origin: legacy`; an older list of works is loaded as seeded cards (`--seed`), ungraded, since no reading is claimed that nobody made.
 5. **Point, never restate.**
-   A record or a card names where its subject is stated — the document's section, the module, the old note — so the migration copies no statement.
+   A record or a card names where its subject is stated — the document's section, the module, the old note — so bringing it in copies no statement.
 6. **Remove nothing.**
-   The old files stay until the person retires them, after the checks pass; the migration adds and never deletes.
+   The old files stay until the person retires them, after the checks pass; bringing material in adds and never deletes.
 7. **End with the checks.**
    `flow check` and `library check` pass, or the report names each problem that stands, beside the mapping that was applied and what was left out and why.
 
@@ -35,7 +35,7 @@ A project whose results are Markdown tables of measured rates in its reports, wi
 - A document that numbers its statements by words of its own ("Confirmation 3", "Law 2", "§4.2") binds them in `[evidence] statement_words`, and `stated:doc/report-0005.md#Confirmation 3` resolves.
 - A claim the reports state with no table, no anchor and no committed data behind it is no finding: it stays prose, or becomes the task that would measure it.
 
-So "no findings at migration, the results stay in the reports" is not a start: the results stay in the reports and a finding points at each, which is what lets a question be answered by one.
+So "no findings brought in, the results stay in the reports" is not a start: the results stay in the reports and a finding points at each, which is what lets a question be answered by one.
 
 A roadmap is two things the model keeps apart.
 Its order of deliverables, what ships and when, is the project's registry, which stays the roadmap's and is named in the instructions; its open items are the work, which become records, ranked on the next list, the roadmap pointing at no record and no record copying it.
@@ -58,7 +58,7 @@ The survey reads each and counts what it holds before proposing anything:
 The mapping goes to the person as one message, in this shape, before anything is written:
 
 ```text
-The migration, proposed — nothing is written until you say so.
+The records, proposed — nothing is written until you say so.
 
 Registry: doc/ROADMAP.md stays the order of deliverables (C1 → C3); the instructions will name it.
 Records:

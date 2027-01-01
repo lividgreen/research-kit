@@ -4,6 +4,17 @@ Each release is a tag; the version is read from the tag and the version fields `
 
 ## Unreleased
 
+**Upgrading**: move the plugins and the hooks' `rev` together, as [Install](docs/install.md#following-the-releases) says, and restart; no record changes, and a check newly fails only over a `flow.toml` value of the wrong type (named at the end of this paragraph).
+Two commands are renamed: `/research:research-init` is `/research:init`, which sets a project up and re-checks it, and `/research:migrate`, which moves it to a new release; `/formal:formal-init` is `/formal:init` and `/formal:migrate`.
+After the restart the move goes on with `/research:migrate`, and the old names in a project's instructions file are replaced by hand.
+Another agent's install by the `skills` CLI is made again as [Install](docs/install.md#agent-skills-only) says, and its old `research-init` folder removed.
+The instructions file gains one item, which `flow init --print-instructions` prints: what the records hold, and where a decision goes, with the place this project keeps its decisions named in it.
+A finding that holds a decision of the person's, a working value for a postponed question among them, is removed as wrongly created (`flow remove`), once the decision is written where the project keeps its decisions; a question parked on it is parked again with a reason that names that place (`flow park Q --reason "…" --revival "…"`).
+`flow find --form stated --only` and `flow find --exception` are where to look for such findings first, and `/research:checkup`, which the migration offers at its end, reads the records and proposes the rest.
+An evidence item may now be the bare word `stated`, which a hook left at an older `rev` fails (V6).
+A `flow.toml` value of the wrong type, which an older script passed over or met with a traceback, is now refused with its key: `false` or `[]` for a path, a limit of a hand that is no whole number.
+`library citecheck`, which no hook runs, reads `Smith and others (2020)` as a citation now, and may name one that no entry answers.
+
 The `research` plugin:
 
 - `flow balance` says how the records are filled, under `Findings`, `Rested on most` and `Cards`, and under `--json` in the keys `findings`, `rested_most` and `cards`.
@@ -30,10 +41,18 @@ The `research` plugin:
 - A `[question] sizes` written as one string is one size, where it was read as its letters.
 - The refusal of a bare address in prose (MD034) names the form for an e-mail address too.
 - `flow log add` notes, and refuses nothing, where the entry's line for this session is not what `flow run line` prints at that moment.
+- `/research:research-init` is now two skills: `/research:init` sets a project up, re-checks it and brings in its earlier material, and `/research:migrate` moves it to a new release and asks at the end whether to run the checkup.
+- The setup probe ends its upgrade section with a line naming `/research:migrate` where something is to move, and `/research:init` for a project never set up (`upgrade.migrate` under `--json`).
 
 The `formal` plugin:
 
 - A landing adds no `stated` item for a document's row: the label closing the row's line ties it to its finding.
+- `/formal:formal-init` is now `/formal:init`, which sets the prover side up and re-checks it, and `/formal:migrate`, which moves the pins and a stale generator to a new release.
+- `formal probe` says in one line what `/formal:migrate` would take, or that `/formal:init` sets the prover side up (`migrate` under `--json`).
+
+The repository:
+
+- The install page gives one `skills` command a plugin, the `formal` plugin's `init` and `migrate` installed under other names.
 
 ## v0.19.3 — 2027-01-01
 

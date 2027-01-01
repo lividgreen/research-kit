@@ -14,7 +14,7 @@ The audit reads what no script reads; the scripts run first, so its effort goes 
 
 ## The project's part
 
-The setup (`/research:research-init`) forms with the person what the project's reviews hold its documents to and writes it under a `### Reviews` heading of the instructions file, inside its `## Records and method` section; the audit reads it there, each item a check of its own in step 2:
+The setup (`/research:init`) forms with the person what the project's reviews hold its documents to and writes it under a `### Reviews` heading of the instructions file, inside its `## Records and method` section; the audit reads it there, each item a check of its own in step 2:
 
 - the documents that form the corpus, the draft and deferred ones among them, which no gate reads and which therefore go stale first;
 - which document imports which;
@@ -25,7 +25,7 @@ The setup (`/research:research-init`) forms with the person what the project's r
 - which documents a review may correct in the session, and which it reports and asks the person about first (an ADR, a contract, a history held as written at its date);
 - the gates this audit runs first, by name, where they are more than the hooks.
 
-Where the instructions file has no such part, or it does not say what this review needs, the review says so and advises `/research:research-init`, which forms it with the person in a project set up before as well; where only this review's part is missing and a full setup is not needed, it asks the person for that part in place and, on their word, writes it where the setup would.
+Where the instructions file has no such part, or it does not say what this review needs, the review says so and advises `/research:init`, which forms it with the person in a project set up before as well; where only this review's part is missing and a full setup is not needed, it asks the person for that part in place and, on their word, writes it where the setup would.
 The scope of a run is what the person gives with the command, and otherwise the corpus; the report says which it took.
 
 ## The steps
