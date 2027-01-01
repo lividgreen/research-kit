@@ -20,6 +20,10 @@ The `research` plugin:
 - A postponed idea stays an idea with no wait and no rank, and `whatsnext` reads the person's decisions about cards before it ranks.
 - A landing mints a finding for each result that is one by the kinds' test, whether or not a record names it yet, and what a design round decided is no finding.
 - The setup writes into the project's instructions where its decisions go.
+- `library citecheck` lets a text leave off a `II`, `III`, `IV`, `Jr` or `Sr` an entry writes after the first surname, so `Culik II, K.` answers `Culik (1988)`.
+- `library citecheck` reads `and others` as it reads `et al.`.
+- `library citecheck` answers a list of names before `et al.` or `and others`, as `Kapoor, Bloom et al. (2017)`, by the first of them where no entry answers the last.
+- `library citecheck` reads a possessive with up to three lower-case words before the year, as `Kneser's theorem (1953)`, where an entry answers the name and the year, and fails nothing for it otherwise.
 
 The `formal` plugin:
 

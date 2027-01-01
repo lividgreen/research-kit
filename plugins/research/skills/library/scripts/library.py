@@ -2493,12 +2493,23 @@ CITE_PARTICLES = PARTICLES | {"el"}
 # the repetitions below are counted, far past any citation written: unbounded, a long run of names takes time by its square
 CITE_NAME = r"(?:(?:%s) ){0,4}[A-ZÀ-Ž](?:(?!['’]s\b)[\w'’-])*" % "|".join(f"[{p[0].upper()}{p[0]}]{p[1:]}" for p in sorted(CITE_PARTICLES))
 CITE_JOINED = rf"{CITE_NAME}(?:–{CITE_NAME}){{0,8}}"  # an en dash joins two authors, where a hyphen stays inside one name
-CITE_AUTHORS = rf"(?P<joined>(?P<name>{CITE_NAME})(?:–{CITE_NAME}){{0,8}})(?:(?:, {CITE_JOINED}){{0,40}},? (?:and|&) {CITE_JOINED}| et al\.?)?"
+CITE_AUTHORS = rf"(?P<joined>(?P<name>{CITE_NAME})(?:–{CITE_NAME}){{0,8}})(?:(?:, {CITE_JOINED}){{0,40}},? (?:and|&) {CITE_JOINED}|(?P<more> et al\.?| and others\b['’]?))?"
 CITE_YEAR = r"(?:1[5-9]|20)\d\d[a-z]?|n\. ?d\.|in press|forthcoming"
 # a letter alone continues the year before it: `Smith (2001a, b)` cites 2001a and 2001b
-CITE_YEARS = rf"(?P<years>(?:{CITE_YEAR})(?:, ?(?:{CITE_YEAR}|[a-z](?=\s*(?:[,;)]|$))))*)"
+CITE_YEARS = rf"(?P<years>(?:{CITE_YEAR})(?:, ?(?:{CITE_YEAR}|[a-z](?=\s*(?:[,;)]|$)))){{0,40}})"
+# the names listed before the one `et al.` or `and others` follows (Kapoor, Bloom et al.): an entry is by the first of them, and the comma
+# may as well close an opening word (However, Smith et al.), so the entries say which it is
+CITE_LEAD = re.compile(rf"(?<![\w'’-])(?P<joined>(?P<name>{CITE_NAME})(?:–{CITE_NAME}){{0,8}})(?:, {CITE_JOINED}){{0,39}}, $")
 CITE_NARRATIVE = re.compile(rf"(?<![\w'’-]){CITE_AUTHORS}(?:['’]s)? \({CITE_YEARS}(?:[,;][^()]*)?\)")
 CITE_PAREN = re.compile(rf"(?<![\w'’-]){CITE_AUTHORS}(?:['’]s)?,? {CITE_YEARS}(?![\w])")
+# a possessive with words of its own before the year (Kneser's theorem (1953)): at most three, all in lower case, none a conjunction or
+# a preposition that hands the year to something else.  The year may be another's (Smith's lemma (1990)), so it is read only where an
+# entry answers both the name and the year: it cites that entry, and fails nothing of its own
+CITE_OWNED = re.compile(rf"(?<![\w'’-]){CITE_AUTHORS}(?:['’]s|(?<=s['’]))"
+                        r"(?: (?!(?:and|or|nor|but|in|since|until|before|after|during|from|by)(?![\w-]))[a-zß-öø-ÿ]+(?:-[a-zß-öø-ÿ]+)*){1,3}"
+                        rf" \({CITE_YEARS}(?:[,;][^()]*)?\)")
+# a numeral of a generation, which an entry writes after the surname and a text leaves off (Culik II)
+GENERATION = re.compile(r"(?<=\S) (?:II|III|IV|Jr\.?|Sr\.?)$")
 # the capitalized words a year follows in prose that are no author: (In 2020), (March 1990)
 NOT_AUTHORS = {"in", "on", "at", "by", "since", "from", "until", "before", "after", "during", "the", "a", "an", "see", "cf",
                "january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november",
@@ -2512,14 +2523,17 @@ def year_token(text):
     return m.group(0) if m else "n.d." if t.startswith(("n. d", "n.d")) else t
 
 
-def citations(text_lines):
+def citations(text_lines, listed):
     """(line number, name, year, the citation as written, the name with what an en dash joins to it) of every author-year citation in the lines given:
     `Jen (1990)`, `Jen and Rowland (1990a, b)`, `Jen et al.'s (1990)`, `Jen's (1990)`, `Jen–Rowland (1990)` and
-    inside parentheses `(Jen, 1990; see Rowland 2001, p. 4)`.  A code span is not read."""
+    inside parentheses `(Jen, 1990; see Rowland 2001, p. 4)`.  `Jen's theorem (1990)` is read where `listed(name, with what is joined,
+    year)` says an entry answers, and the first name of a list before `et al.` is read where it answers and the last does not.  A code span
+    is not read."""
     out = []
     for n, line in text_lines:
         line = re.sub(r"`[^`]*`", "", line)
         found = [(m.start(), m) for m in CITE_NARRATIVE.finditer(line)]
+        found += [(m.start(), m) for m in CITE_OWNED.finditer(line)]
         for group in re.finditer(r"\(([^()]*)\)", line):
             for part in group.group(1).split(";"):
                 found += [(group.start(), m) for m in CITE_PAREN.finditer(part)]
@@ -2529,7 +2543,13 @@ def citations(text_lines):
             year = ""
             for y in re.split(r", ?", m.group("years")):
                 year = year[:4] + y if len(y) == 1 and year[:4].isdigit() else year_token(y)
-                out.append((n, m.group("name"), year, m.group(0).strip(), m.group("joined")))
+                name, joined = m.group("name"), m.group("joined")
+                if m.group("more") and not listed(norm(name), norm(joined), year):
+                    lead = CITE_LEAD.search(m.string[max(0, m.start() - 1000):m.start()])
+                    if lead and listed(norm(lead.group("name")), norm(lead.group("joined")), year):
+                        name, joined = lead.group("name"), lead.group("joined")
+                if m.re is not CITE_OWNED or listed(norm(name), norm(joined), year):
+                    out.append((n, name, year, m.group(0).strip(), joined))
     return out
 
 
@@ -2571,14 +2591,19 @@ def citecheck(cfg, files):
         entries = []
         for e in reference_entries(cfg, [f]):
             first = re.split(r",| and | & ", e["authors"])[0].strip()  # the first author's surname alone
-            entries.append((norm(first), year_token(entry_match(e["raw"]).group(2)), e))
-        firsts = {sur for sur, _, _ in entries}
-        cited = [c for c in citations(text) if not no_surname(c[1]) or norm(c[1]) in firsts]
+            surs = {norm(first), norm(GENERATION.sub("", first))}  # `Culik II` answers to Culik too
+            entries.append((surs, year_token(entry_match(e["raw"]).group(2)), e))
+        firsts = {sur for surs, _, _ in entries for sur in surs}
+
+        def answering(who, whole, year):
+            return [i for i, (surs, y, _) in enumerate(entries) if y == year and any(answers(s, who) or answers(s, whole) for s in surs)]
+
+        cited = [c for c in citations(text, answering) if not no_surname(c[1]) or norm(c[1]) in firsts]
         n_cites, n_entries = n_cites + len(cited), n_entries + len(entries)
         hit = set()
         for n, name, year, said, joined in cited:
             who, whole = norm(name), norm(joined)  # one person's name typed with an en dash is the whole of it
-            match = [i for i, (sur, y, _) in enumerate(entries) if y == year and (answers(sur, who) or answers(sur, whole))]
+            match = answering(who, whole, year)
             hit.update(match)
             if not match:
                 problems.append({"code": "CITE", "key": None, "path": f"{rel(cfg, f)}:{n}",
