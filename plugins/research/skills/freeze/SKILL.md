@@ -28,7 +28,7 @@ Where the `flow` skill is not loaded, load it before the steps: no record is min
    At the month's first freeze, `flow log archive --before DATE` moves the older entries.
 2. **Flush what only the context holds.**
    Inventory the conversation turn by turn, the person's messages and the replies both, under the test: if the transcript were deleted now, would anything the person said, or anything the person was told, be lost?
-   Each item goes to its home by kind: an idea in the person's words, verbatim and dated (`flow idea`); a ruling where the project keeps its rules, never a card's content; a reading given in a reply into the body of the record it is about, with its standing; a correction as a dated line in the record; an unanswered question as a question or an idea; a decision that waits on the person, asked with the agent's question tool in the turn and, where it stays open, a task in their deck, `flow task "…" --summary "…" --body FILE --for OWNER`, its title naming the decision, the card that waits blocked on it with `flow block ID --on TASK --reason "…"`; a preference about the process to the agent's memory.
+   Each item goes to its home by kind: an idea in the person's words, verbatim and dated (`flow idea`); a decision where the project keeps its decisions, never a card of its own; a reading given in a reply into the body of the record it is about, with its standing; a correction as a dated line in the record; an unanswered question as a question or an idea; a decision that waits on the person, asked with the agent's question tool in the turn and, where it stays open, a task in their deck, `flow task "…" --summary "…" --body FILE --for OWNER`, its title naming the decision, the card that waits blocked on it with `flow block ID --on TASK --reason "…"`; a preference about the process to the agent's memory.
    Then close the lifecycle of everything the session created: a task made or aborted, an idea consumed or left in the heap.
    Then the held cards: for each card the session's hand holds, the log entry says what the session did on it, and one left untouched is returned (`flow return ID --note "…"`) or passed (`flow pass ID --to OWNER --note "…"`) with a note.
    A freeze ranks nothing: a question minted is named unranked, and the list is the `whatsnext` skill's.
@@ -45,6 +45,7 @@ Where the `flow` skill is not loaded, load it before the steps: no record is min
    It is dispatched with what `flow role second-reader` prints of a model and an effort, passed in the dispatch tool's own parameters, and with neither where the role is not bound.
    It is given each finding's id, title, summary and evidence items and nothing of the producer's reasoning, with these rules:
    - open each evidence item at its place and read it whole; read no record, log or design note of the project;
+   - the bare item `stated` names no place: a finding that carries no other item gets `could not check`, with that reason;
    - list every checkable assertion the title and the summary make: each number, each "every", "exactly", "at most", "no other", each named member or non-member;
    - for each assertion, say where the evidence asserts it, with the line; a value a script prints and does not assert is a reading, as the `method` skill's "Evidence" has it;
    - say where the sentence claims more than the evidence, in range or in kind;
@@ -99,5 +100,5 @@ Where the `flow` skill is not loaded, load it before the steps: no record is min
 ## The agent's memory
 
 The agent's memory is per machine and fails the clone test, so nothing a continuation needs lives there alone.
-It holds a fact about the process that no record owns — a trap paid for, a tool's behaviour, a preference of the person — and never what the repository records, and never a tree-derived figure.
+It holds a fact about the process that no record owns — a trap paid for, a tool's behaviour, a preference of the person, a decision that holds for a while — and never what the repository records, and never a tree-derived figure.
 An incident goes to the log, the rule it earned to the skill or the instructions that own it, the agent's own trap to its memory; a lesson that holds for every project moves from the memory into a skill.

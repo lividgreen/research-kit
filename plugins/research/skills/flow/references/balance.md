@@ -32,7 +32,7 @@ The log entry names the split card and its parts, and `flow touched` lists the r
 
 ## The signals
 
-`flow balance` reads the records and prints what may be out of balance, five lines a heading unless `--top N` asks for more; nothing it prints is refused or failed, and each line is a card or a count to look at.
+`flow balance` reads the records and prints what may be out of balance, five lines a heading unless `--top N` asks for more; nothing it prints is refused or failed, and each line is a card, a file or a count to look at.
 A card whose statement is over the budget is read whole (`flow show ID --all`): where it holds two things it is split, and where it is one thing its statement is restated shorter, what it argued at length staying in the history.
 A card with a long history has a statement that may no longer say where it stands: it is read with its newest notes and restated (`flow restate`), and a note that holds a result no finding states becomes a finding.
 `flow note` says so too, when a note written since the statement is past what `flow show` prints, and a card leaves this heading once it is restated.
@@ -42,13 +42,15 @@ A goal or a direction that many questions serve is the person's to divide; one t
 A loose question is given what it serves (`flow serves`) where it serves something, and is left where it stands alone, since a record needs nothing above it.
 A tag one record holds lists nothing: it is replaced by the tag the others use or taken off.
 The files read whole are each session's first cost: an instructions file that has grown is the person's to cut, by what the project's setup wrote into it and what gathered since.
+`Findings`, `Rested on most` and `Cards` say how the records are filled and are no verdict on any record: a finding nothing names may be sound, and a file many findings rest on may be a report of many results.
+They are where the `checkup` skill starts to read; a session judges nothing by them, and the checkup is the person's to call and the migration's to propose.
 
 ## Re-balancing a project
 
-It is done on the person's word, or proposed by `whatsnext` where the signals name a card of the hand or of the top of the ranked list.
+It is done on the person's word, or proposed by `whatsnext` where the signals of the first four headings name a card of the hand or of the top of the ranked list.
 
 1. `flow balance`, and `flow balance --json` where the loose records are wanted by id.
-2. Each card named is read and judged by "When a card is split"; a card left as it is costs one clause in the log entry, so the next reading does not judge it again.
+2. Each card named under the first four headings is read and judged by "When a card is split"; a card left as it is costs one clause in the log entry, so the next reading does not judge it again.
 3. A restate for a card that is one thing, and a plan for a card that is two, `flow split ID --plan FILE`, filled and read through.
 4. The person sees the plans where "The plan" says so.
 5. `flow split ID --from FILE` for each, then `flow check`.

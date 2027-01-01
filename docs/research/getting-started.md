@@ -162,7 +162,7 @@ mkdir probes && printf 'assert 2 + 2 == 4\n' > probes/lemma.py   # a self-assert
 printf 'The lemma holds, and probes/lemma.py asserts it.\n' > resolution.md
 flow draw task-0001 --owner agent
 flow make task-0001 --resolution resolution.md
-flow remove task-0002 --reason "the lemma settles the question, so no route is left to design"
+flow remove task-0002 --reason "Dropped: the lemma settles the question, so no route is left to design"
 flow finding "A implies B" --evidence statistical:probes/lemma.py --ref task-0001 --answers question-0001 --summary "A implies B, shown by the lemma and asserted by a probe that checks it, which settles the question."
 flow check
 flow state

@@ -51,16 +51,15 @@ These are one project's rules, earned over a research programme that pairs writt
   A check that stops at a term the criterion leaves open makes a question of that term.
   What goes to the owner is the goal and the directions, an outward act, and options a test leaves apart that lead to different programmes, each put with what it leads to.
 - A design answer is a recommendation, its consequences and the alternatives, briefly, with the evidence after.
-- A question the owner cannot answer but may postpone, the answer being the research's and the working value the owner's, is neither closed nor answered by that value; it takes the `flow` skill's four steps, in "Questions in practice" (`references/closings.md`):
-  the owner's decision is written where the project keeps its own word;
-  a finding says what is true, the working value and whose decision of which day it is, with `stated:FILE#anchor` as its evidence and the question in `--ref`, no `--answers`;
-  the question is parked, its reason naming the finding and its revival what reopens the search;
-  when the answer lands, its finding answers the question and the working-value finding is removed.
+- A question the owner cannot answer but may postpone, the answer being the research's and the working value the owner's, is neither closed nor answered by that value; it takes the `flow` skill's three steps, in "Questions in practice" (`references/closings.md`):
+  the owner's decision, the working value and that the search waits, is written where the project keeps its decisions, and no finding is minted for it;
+  the question is parked, its reason naming that place and never the value, and its revival what reopens the search;
+  when the answer lands, its finding answers the question and the edit where the decision was written is proposed to the owner.
 - A ruled decision is not put to the owner again: executing a ruling is the agent's.
 - Before the agent applies a decision of the person's, it checks it against the flow's rules and the project's own; where it conflicts with one, the agent says so, names the rule, and asks before applying it.
 - Reversible options are paths, not forks: take the one of highest benefit and go; a wall is a pivot, not a question.
 - The owner's test is applied literally: a binary test as given, with the borderline cases listed, never widened into a category of the agent's own.
-- The owner's statements are captured as they are made — an idea in their words with its date and source, a ruling where the project's rules live, a preference in the agent's memory — and a task is minted when its shape is already there.
+- The owner's statements are captured as they are made — an idea in their words with its date and source, a decision where the project keeps its decisions and never as a finding, a preference in the agent's memory — and a task is minted when its shape is already there.
 - A record is written for a reader with no other record open: its title says what the card is and its summary explains it, by the `flow` skill's part "Writing a title and a summary" (`references/mints.md`).
 - The owner's own ideas get the citation discipline: checked against the exporting statements before they are agreed with.
 - Publication is the owner's alone: no session schedules, proposes or sequences it, and nothing is sent anywhere without the owner's word for that item.

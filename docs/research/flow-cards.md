@@ -26,6 +26,7 @@ The refusal says that nothing was written and, on a mint, that the id it names i
 Where the root holds a `.markdownlint-cli2.*` file and none of the plain `.markdownlint.*` ones, and `[paths] markdownlint_config` binds none, the lint runs through `markdownlint-cli2`, which reads that file, where it is on PATH; otherwise `markdownlint` runs with the flow's built-in rules, and one line on the standard error says that the file is not read by `markdownlint` and that the built-in rules were used.
 A body is a statement and a history: the statement is the text before the first dated note, which an idea, a question and a task are minted with (`--body FILE`, or `-` for the standard input; a mint with none is refused) and which `flow restate` keeps current, and the history is the dated notes; `flow show`, of one record or several, prints the history as far as the budget `[read] budget` allows each ([A card's body](flow.md#a-cards-body)).
 A body points at where its subject is STATED — a document's section, a module, a round — and never restates it, because the statement moves and a copy does not.
+A finding is the one record that says its subject: its title and summary state the claim with the conditions that bound it.
 A question's body says what counts as an answer, or points at where that is stated; a goal's body what reached means and how far out it lies; a task's body what done means; the check reads none of these, and they are the convention a session keeps.
 A body points at a repository path by a Markdown link whose target is the path from the project root, `[the theorem](<papers/alpha.md#Theorem 2.1>)`, the angle brackets where the target holds a space; `flow artifacts` lists every such path with the records naming it, and the check holds the path before any anchor to existence and to the tree, an absolute path or one climbing above the root by `..` being outside it (V24 on a live record, a warning on a closed or removed one), while a URL, a bare `#anchor` and a path in backticks are prose.
 Transitions append dated notes to the end of a body, each `YYYY-MM-DD — label:` and, after one blank line, the text of the file given (`--body FILE` and `--resolution FILE` take a file, never inline text, or `-` for the standard input): `resolution:` for a task made, or aborted with `--resolution`, `note:` for any record given `flow note ID --body FILE`, `FIELD set: WORDS` for one given `flow set … --note WORDS`, and `title set; it read:` with the old title in a code span, the words of `--note` after it, for a title set (`--to-summary` writes none); `returned:`, `passed from A to B:`, `unparked:` and `unblocked:` carry their one-line notes (`unblocked ITEM:` where `--on` removed one item), an idea returned partly worked has what it produced so far appended, as `returned: NOTE; produced so far: idea-0002, task-0003`, and a question reopened has `reopened: REASON; it was STATE`, with `by F` where a finding settled it and `(DATE: its closing reason)` where it carried one.
@@ -176,7 +177,7 @@ A task and a question are connected when either references the other, so a refer
 ### A finding
 
 `id`, `type`, `state`, `title`, `summary`, `evidence`, `references`, `value`, `exception`, `crosscheck`, `closed`, `origin`, `source`, `created`, `tags`.
-A finding is a checkable claim, and its trust is read off the forms its evidence carries; it stands until it is found false, and is then removed.
+A finding is a result of the research, a claim that is true or false and names its conditions, and its trust is read off the forms its evidence carries; it is portable, it can live without the project, and it contradicts no standing finding; a demand on the project is a ruling and no finding; it stands until it is removed, most often as wrongly created.
 
 | Field | Holds | Written by |
 | --- | --- | --- |
@@ -197,12 +198,12 @@ An evidence item's form is one of the words `[evidence] forms` lists, unless the
 | `statistical` | `statistical:probes/p.py`; `statistical:results/run.md#FV-1` | the project's own data: a probe listed in the register of `[evidence] probes`, a Markdown table whose first column holds the file's name in backticks; or a committed result by its path, a row anchor checked as a document's |
 | `peer-reviewed` | `peer-reviewed:jen1990`, `peer-reviewed:jen1990#lemma` | a card of the bound reference library, by its key; an extract after `#` |
 | `stated` | `stated`; `stated:notes/client.md#2026-12-01`; `stated:notes/derivation.md#Lemma 2` | a fact that cannot be validated, accepted as stated, most often what someone said, recorded as said: the bare word needs no target and resolves against nothing, and a target is a place in a document of the project, a numbered statement of it — Theorem, Proposition, Lemma, Corollary, Definition, Remark, Fact, Conjecture or Example, then its number, at a line start, after `**` or in a heading — or a table row of it whose first cell is the id, two or three capitals, a hyphen, then letters and digits |
-| `reference` | `reference:https://doi.org/…`; `reference:notes/talk.md` | any other source: a URL, held to its form alone; a repository path, held to its existence and to the tree, an absolute path or one climbing above the root by `..` refused |
+| `reference` | `reference:https://doi.org/…`; `reference:notes/talk.md` | any other source: a URL, held to its form alone, which may name a repository at a commit where a version matters; a repository path, held to its existence and to the tree, an absolute path or one climbing above the root by `..` refused |
 | the project's own | `benchmark:results/bench.md` | a path, held to its existence; anything else reported unchecked |
 
 A declaration resolves when it exists in the manifests, a private declaration's included; whether a document may cite it is the `formal` plugin's gates' claim, at the document row and the citation.
 Where no resolver, register or library is found, such evidence is reported unchecked and the check's coverage line says so; an item of a form the project does not list, where the finding carries no exception, and an item with no form, are refused.
-A finding resting on `stated` alone is the project's own word and the trust to raise: `flow evidence` adds the proof formalized, the probe run or the work cited.
+A finding resting on `stated` alone is accepted as stated, the trust to raise where it can be: `flow evidence` adds the proof formalized, the probe run or the work cited.
 
 ### A goal
 
@@ -310,12 +311,12 @@ A split task stays open and is blocked on its parts as a split question is, the 
 | From | To | Transition | What else it writes |
 | --- | --- | --- | --- |
 | — | `standing` | `finding --evidence ITEM…`, the one mint whatever produced it; `--answers Q` closes Q answered by it | `title`, `summary`, `evidence`, `references`, `tags`, `value` where `--value` gives one, `exception` where `--exception` gives one, a body where `--body` gives one |
-| `standing` | `removed` | `remove --reason`, when it is found false | `closed` with its date and reason; the card kept, out of the index's lists and counts |
+| `standing` | `removed` | `remove --reason`, when it should not stand, most often as wrongly created, or is shown not to hold | `closed` with its date and reason; the card kept, out of the index's lists and counts |
 
 A task's finding is minted after the task is made or aborted, referencing it, as the skill's practice; `flow evidence` adds items to a standing finding's evidence, and replaces or retires one whose file is gone with a dated note in the body; over many findings in one run it adds and swaps items from rows (`--from`, `--replace-from`) and moves a path (`--move`, `--move-from`).
 A finding carries an optional `exception` where a person directed its evidence outside `[evidence] forms`: the exception is minted or set with the finding and removed, with a dated note, by the `evidence` command that leaves the finding with items of accepted forms alone.
 A finding carries an optional `crosscheck` where a second reader has checked its claim against its evidence: `flow crosscheck` writes it and a change of the title, the summary or the evidence clears it, leaving a dated line in the body, so a record that carries one was read as it now stands.
-A finding found false is removed and never reopened: what rested on it is reviewed by hand, a question it answered reopened, re-answered or left, and the finding that replaces it references it; a finding removed by mistake is restored from git.
+A removed finding is never reopened: what rested on it is reviewed by hand, a question it answered is reopened, answered again or, where it never was a question, removed, and where the finding was shown not to hold, the one that replaces it references it; a finding removed by mistake is restored from git.
 A split finding stands as the composite of its parts: it gains them in `references`, keeps its evidence and gains each item a part that exists holds and it lacks (an item outside `[evidence] forms` only where it holds an `exception`, else the split is refused), each part holds the items the plan gave it and no reference to the finding, and a question it answered is answered by the part its plan row names ([Splitting a card](flow.md#splitting-a-card)).
 
 ### A goal's

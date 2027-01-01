@@ -97,7 +97,7 @@ The agent judges a finding's value at its mint, `flow finding … --value V`, fr
 
 - High: the finding settles or narrows a part of a goal, as the answer to a question that serves one or as a headline result of a document, or much of the later work rests on it.
 - Medium: a step; the answer to a question serving a direction alone; a numbered statement of a document; a result several records rest on.
-- Low: support, a row, a helper, a measurement, a working value.
+- Low: support, a row, a helper, a measurement.
 
 The signals are the judgment's inputs and never its verdict.
 `flow find --type finding --signals` prints under each finding the question it answers and what that question serves (`answers`, `serves`), the parts of the documents `[documents] globs` names whose label names it (`parts`), and how many records name it in `references` (`referrers`), the same four under `--json`; with `--value none` it is the one read from which a tree of findings is judged, and the judgments are written with `flow set --from FILE`.

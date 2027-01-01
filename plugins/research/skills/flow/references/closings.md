@@ -15,7 +15,7 @@ This file holds the closings, the notice a closing prints, questions in practice
 | impossible | open question → impossible, by the standing finding that shows it | `flow impossible question-0001 --by finding-0002` |
 | wrong | open question → wrong, with a dated reason | `flow wrong question-0001 --reason "…"` |
 | reopen | any closed question (answered, impossible, wrong, removed) → open, in the common deck, its `answered_by` and its closing cleared, `checked` at today, a dated note keeping what it was; a consumed idea → open, in the common deck, its `consumed_by` kept | `flow reopen question-0001 --reason "…"`, `flow reopen idea-0001 --reason "…"` |
-| remove | open idea, open question, open task never started or standing finding → removed with a dated reason; a started task is aborted instead | `flow remove idea-0001 --reason "…"` |
+| remove | open idea, a question open or closed, open task never started or standing finding → removed with a dated reason that opens with which it is; a started task is aborted instead | `flow remove idea-0001 --reason "…"` |
 | consume | open idea → consumed, fully processed: its `consumed_by` lists the cards it produced and is kept, its deck, hand and rank cleared; refused where `consumed_by` is empty | `flow consume idea-0001` |
 | reach, giveup | open goal → reached or given up, with a dated reason | `flow reach goal-0001 --reason "…"` (what shows it reached), `flow giveup goal-0001 --reason "…"` |
 | drop | open direction → closed, with a dated reason | `flow drop direction-0001 --reason "…"` |
@@ -45,12 +45,22 @@ A question closes one of four ways:
 
 No closing of a question is refused for a task that names it, and no task's closing closes a question; `answer`, `impossible` and `--answers` refuse a removed finding and a question that is not open, which is reopened first.
 `flow reopen` is refused on a question or an idea tagged `do-not-reopen`, the person's mark that a matter stays settled: on that refusal the agent asks the person what to do and never lifts the tag (`flow tag Q -do-not-reopen`) unasked.
+`flow remove` takes a question that carries the tag, nothing being reopened; a removed question is in none of the index's lists, so the agent removes one on the person's word alone, and the place the decision is written says that the matter is not asked again.
 Its note reads `reopened: REASON; it was STATE`, with `by F` where a finding settled it and `(DATE: its closing reason)` where it carried one; an idea takes it only consumed, a removed idea staying final and restored from git where it was removed by mistake; no other kind is reopened, redone work being a new task that references the old one.
 
 An idea removed keeps its `consumed_by`: an idea dropped partly worked keeps what it produced.
-A finding found false is removed: `flow remove F --reason R` keeps its card, out of the index's lists and counts, and the notice names everything that refers to it.
-What rested on it is the session's to review by hand, case by case, and the finding that replaces it references the removed one.
-A question it answered stays `answered`, and `flow remove` prints that question with the two commands, `flow reopen Q --reason "REASON"` and, once it is reopened, `flow remove Q --reason "REASON"`, and refuses nothing.
+A removal says that a card should not stand, and it is one act for every kind that takes it, `flow remove ID --reason R`.
+A card wrongly created is the first case and the one expected most: it is no card of its kind (a decision minted as a finding or as a question, what a task built minted as a finding), it repeats another, or it was minted by mistake.
+The other reasons take the same act and have none of their own: an idea or a question dropped, a task never started that will not be done, a finding shown not to hold.
+The reason opens with which it is, `Wrongly created: …`, `Dropped: …`, `Shown not to hold: …`, since the graveyard keeps it and nothing else tells them apart.
+A finding that names its conditions does not go stale: one that a later change of the project made untrue was written without them, and is restated with them (`flow set F title "…"`, `flow set F summary "…"`) or removed as wrongly created.
+A finding that a later result shows never held under its own conditions, a proof with a gap, a measurement with an error, is the other case: it is removed with `Shown not to hold:`, the reason naming what shows it, and is never restated to fit.
+Two standing findings that contradict each other are settled when it is seen: the one overtaken or shown not to hold is removed, or, where both are facts accepted as stated, each says who said it and when, so that both stand.
+Many removals known together are a project-level operation: a plan the person sees, then one `flow batch`.
+A removed finding keeps its card, out of the index's lists and counts, and the notice names everything that refers to it.
+What rested on it is the session's to review by hand, case by case, and where a finding was shown not to hold, the one that replaces it references the removed one.
+A question it answered stays `answered`, and `flow remove` prints that question with the ways out and refuses nothing: the question is reopened (`flow reopen Q --reason "REASON"`), answered again by a finding that stands, or, where it never was a question, removed (`flow remove Q --reason "REASON"`).
+A question is removed open or closed: one that was answered, impossible or wrong keeps what it was in a dated note, `removed: REASON; it was answered by F`, and its answer is cleared.
 The tag `refuted` keeps its meaning, a finding whose claim is a negation.
 
 ## The notice
@@ -72,12 +82,12 @@ A question is named, by `flow check`'s warning and by the index's section `Tasks
 The warning reads `` ID: its tasks are all closed and it was not read since: answer it, mint a task (`flow task TITLE --summary S --body FILE --ref ID`), park it, or `flow checked ID` ``: the question is answered, a next task is minted, it is parked, or it is read and `flow checked ID` says so.
 A question worked as it stands, as `whatsnext` step 7 has it, is held and so not named.
 A question asks one thing, and its body says what answers it.
-A question whose answer is not the person's to rule, but whose search the person may postpone, using a working value meanwhile, is real and stays open; it is set down in four steps:
-the person's decision is written where the project keeps its own word, a decision file or the goal's body under a heading;
-a finding is minted that says what is true, the working value and whose decision of which day it is, never the answer itself, with `stated:FILE#anchor` as its evidence and `--ref QUESTION`, no `--answers`;
-the question is parked, its reason naming that finding and its revival what reopens the search;
-when the answer lands, its finding answers the question (`--answers`) and the working-value finding is removed.
-Such a question is never closed `wrong`, since it is not stated incorrectly, and it is never answered by the working value; `stated` is the form that holds a person's decision, so a working-value finding rests on `stated` where the project's `[evidence] forms` lists it, and is an exception, on the person's direction, where it does not.
+A question whose answer is not the person's to rule, but whose search the person may postpone, using a working value meanwhile, is real and stays open; it is set down in three steps:
+the person's decision, the working value and that the search waits, is written where the project keeps its decisions, a file of the repository and never the agent's memory alone, which does not travel, and no finding is minted for it;
+the question is parked, its reason saying that the search waits on the person's decision and naming the place that decision is written, and its revival what reopens the search; the working value is read at that place and never copied into the card, since it may change there;
+when the answer lands, its finding answers the question (`--answers`), and the agent tells the person that the working value is superseded and proposes the edit at the place it is written, made on their word.
+Such a question is never closed `wrong`, since it is not stated incorrectly, and it is never answered by the working value, which is a decision and no finding.
+A question that a decision of the person's settled was none of the research: it is removed as wrongly created, open or answered (`flow remove Q --reason "Wrongly created: …"`), the decision written where the project keeps its decisions and the finding that held it removed the same way.
 A question in a hand is worked where it stands: a design round on it is a dated note (`flow note Q --body FILE`), and the tasks the work needs are minted where a piece is too big.
 An open end a round finds beyond that is a question of its own, referencing the finding that exposed it (`flow question "…" --summary "…" --body FILE --ref finding-0001`) or minted from an idea captured first (`--ref IDEA`), and is never appended to the first question's body as what stays open: a question that gathers its residues has no answer anyone can reach, and the next list can no longer rank it by how near it is to done.
 A question whose parts each carry weight alone is split: at its mint, into one question per part; at answering, the part answered closes the question, and each part still open is minted on its own with a pointer to where it is stated.
@@ -93,7 +103,7 @@ What a question takes as its answer is fixed at its mint; the probes and criteri
 A question's body points at where the question is STATED (a document's section, a module) and never restates it.
 No question is parked, ranked down or excluded for lacking a route; parking carries a dated reason and a revival, what would bring the card back, and a park without one is refused.
 A result is registered in a document as a specific numbered statement with its rows and boundary, never as a thesis rewrite, and the finding that records it is written from the landed artifact, never from the design record that commissioned it.
-A landing mints a finding for each result of the artifact that another record could need, not the headline alone, and says in the task's resolution which results it left without one; `flow artifacts --uncited PATH` lists what no finding cites.
+A landing mints a finding for each result of the artifact that is one by the kinds' test (`SKILL.md`), not the headline alone and whether or not a record names it yet, and says in the task's resolution which results it left without one and what the task built, changed or chose, which is no finding; `flow artifacts --uncited PATH` lists what no finding cites.
 
 ## Goals and directions
 

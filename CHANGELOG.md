@@ -12,6 +12,18 @@ The `research` plugin:
 - `flow remove` takes a question that is answered, impossible or wrong in one command, keeping what it was in a dated note.
 - An evidence item may be the bare word `stated`, for a fact accepted as stated with no reference; a script older than this release fails it (V6).
 - The paragraph `flow init --print-instructions` prints says that the records hold research and no decision, and where a decision goes.
+- The `flow` skill says what the records are for: research and the work around it, each finding readable without the project and contradicting no other, and a person's decision no record of any kind.
+- A ruling, a demand on the project, is no finding, and neither is what the project did, built or decided; someone's words, recorded as said, may be one.
+- `stated` is a fact that cannot be validated, accepted as stated; it is no longer the form that holds a person's decision, and a document compiled from the findings is never a finding's evidence.
+- A removal says that a card should not stand, most often one wrongly created, and its reason opens `Wrongly created:`, `Dropped:` or `Shown not to hold:`.
+- A question the person postpones with a working value takes three steps and mints no finding: the decision is written where the project keeps its decisions, and the parked question's reason names that place.
+- A postponed idea stays an idea with no wait and no rank, and `whatsnext` reads the person's decisions about cards before it ranks.
+- A landing mints a finding for each result that is one by the kinds' test, whether or not a record names it yet, and what a design round decided is no finding.
+- The setup writes into the project's instructions where its decisions go.
+
+The `formal` plugin:
+
+- A landing adds no `stated` item for a document's row: the label closing the row's line ties it to its finding.
 
 ## v0.19.3 — 2027-01-01
 
