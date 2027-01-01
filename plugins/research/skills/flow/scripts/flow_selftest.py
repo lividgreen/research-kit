@@ -1517,7 +1517,8 @@ def section_01():
                 (r2 / "body.md").write_text("A line naming https://example.org bare.\n", encoding="utf-8")
                 rc, pl = dispatched(c2, ["idea", "An address", "--source", "t", "--body", str(r2 / "body.md")], today=today, as_json=True, quiet=True)
                 expect("planted: a bare address is refused, and one line gives the fix for MD034 alone",
-                       rc == 1 and "MD034: a bare address in prose" in pl["problems"][0]["msg"] and "MD033:" not in pl["problems"][0]["msg"])
+                       rc == 1 and "MD034: a bare address in prose: write `<https://example.org>` (a URL with its scheme) or `<name@example.org>`, or put it "
+                       "between backticks." in pl["problems"][0]["msg"] and "MD033:" not in pl["problems"][0]["msg"])
                 (r2 / "body.md").write_text("A line.\n## A heading with no blank line above it\n", encoding="utf-8")
                 (r2 / "body.md").write_text("### A body that opens below a second-level heading\n\nA line.\n", encoding="utf-8")
                 rc, _ = dispatched(c2, ["idea", "A deep opening", "--source", "t", "--body", str(r2 / "body.md")], today=today, as_json=True, quiet=True)
@@ -8676,7 +8677,8 @@ def section_37():
         finally:
             globals()["lint_files"] = real
         expect("planted: a refusal for a bare address carries its fix line",
-               "MD034: a bare address in prose: write it as `<https://example.org>`, with its scheme, or between backticks." in said(p))
+               "MD034: a bare address in prose: write `<https://example.org>` (a URL with its scheme) or `<name@example.org>`, or put it between "
+               "backticks." in said(p))
 
 
 def section_38():
@@ -9040,7 +9042,229 @@ def section_38():
                in (root / "flow.toml").read_text(encoding="utf-8"))
 
 
-SECTIONS = [section_01, section_02, section_03, section_04, section_05, section_06, section_07, section_08, section_09, section_10, section_11, section_12, section_13, section_14, section_15, section_16, section_17, section_18, section_19, section_20, section_21, section_22, section_23, section_24, section_25, section_26, section_27, section_28, section_29, section_30, section_31, section_32, section_33, section_34, section_35, section_36, section_37, section_38, lambda: staged_selftest(expect), latex_selftest]
+def section_39():
+    # `flow reflow --under`, the bindings held to their types, and `flow log add`'s note on a session line
+    with tempfile.TemporaryDirectory() as tmp:
+        for name, cases in (("under", under_cases), ("types", type_cases), ("note", note_cases)):
+            root = Path(tmp) / name
+            root.mkdir()
+            cases(root)
+
+
+def under_cases(root):
+    today = "2026-09-25"
+    do_init(root, build_parser().parse_args(["init"]))
+    (root / "library.toml").write_text('[entries]\ndocuments = ["doc/*.md"]\n', encoding="utf-8")
+    (root / "doc").mkdir()
+    paper, draft = root / "doc" / "paper.md", root / "refs.md"
+    body = "# Paper\n\n## Body\n\nOne sentence.\n\n## References\n\nOld, A. 2001. An old paper. J. Old 1, 2.\n\n## Appendix\n\nMore.\n"
+    entries = "Ada, A. 2020. A title of a paper. Journal of Things 3, 1-9.\n\nBell, B. 2021. Another title. Annals of Stuff 4, 10-19.\n"
+
+    def reflow(*more, dest=paper):
+        rc, p = dispatch(Config(root), ["reflow", "--as", str(dest), str(draft), *more], today=today, as_json=True, quiet=True)
+        return rc, p
+
+    said = lambda rc_p: rc_p[1]["problems"][0]["msg"]
+    paper.write_text(body, encoding="utf-8")
+    draft.write_text(entries, encoding="utf-8")
+    expect("planted: where something follows the references, reflow --as splits a draft's reference entries",
+           [x["code"] for x in reflow()[1]["problems"]] == ["REFLOW", "REFLOW"])
+    rc, p = reflow("--under", "References")
+    expect("reflow --under keeps a draft's reference entries whole at the end of the section, and says where the draft stands",
+           rc == 0 and not p["problems"] and "; markdownlint " in p["coverage"]
+           and (p["coverage"].endswith(f"markdownlint as at {paper}, the draft at the end of its section 'References'")
+                or p["coverage"].endswith("markdownlint ABSENT, so the draft is not linted")))
+    expect("reflow --under writes nothing", paper.read_text(encoding="utf-8") == body and sorted(x.name for x in paper.parent.iterdir()) == ["paper.md"])
+    rc_p = reflow("--under", "## References")
+    expect("planted: --under with the `#` marks is refused, exit 2",
+           rc_p[0] == 2 and said(rc_p) == "--under takes the heading's words without its `#` marks, not '## References'")
+    rc_p = reflow("--under", "X")
+    expect("planted: --under a heading DEST has not is refused, exit 2", rc_p[0] == 2 and said(rc_p) == f"{paper} has no heading 'X'")
+    rc_p = reflow("--under", "references")
+    expect("planted: --under matches the heading's words exactly", rc_p[0] == 2 and said(rc_p) == f"{paper} has no heading 'references'")
+    paper.write_text("# P\n\n## Notes\n\nA.\n\n## Else\n\n## Notes\n\nB.\n", encoding="utf-8")
+    rc_p = reflow("--under", "Notes")
+    expect("planted: --under a heading that occurs twice is refused with its lines, exit 2",
+           rc_p[0] == 2 and said(rc_p) == f"{paper} has the heading 'Notes' 2 times, at lines 3, 9: --under takes a heading that stands once")
+    for argv in (["reflow", "--check", str(paper), "--under", "Notes"], ["reflow", "--write", str(paper), "--under", "Notes"]):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+            try:
+                rc = dispatch(Config(root), argv, today=today, as_json=False, quiet=True)[0]
+            except SystemExit as e:
+                rc = e.code
+        expect(f"planted: --under with {argv[1]} is a usage error, exit 2", rc == 2 and "flow reflow: error: --under HEADING goes with --as DEST DRAFT" in err.getvalue())
+    fenced = "# Paper\n\n```text\n## References\n```\n"
+    paper.write_text(fenced, encoding="utf-8")
+    rc_p = reflow("--under", "References")
+    expect("planted: a heading inside a code fence is no heading", rc_p[0] == 2 and said(rc_p) == f"{paper} has no heading 'References'")
+    paper.write_text(fenced + "\n## References\n\nOld, A. 2001. An old paper. J. Old 1, 2.\n\n## Appendix\n\nMore.\n", encoding="utf-8")
+    expect("a heading inside a code fence is not counted beside the real one", reflow("--under", "References")[0] == 0)
+    commented = "# Paper\n\n<!--\n## References\n-->\n\n`<!--` opens a comment.\n\n## References <!-- the list -->\n\nOld, A. 2001.\n\n## Appendix\n"
+    paper.write_text(commented, encoding="utf-8")
+    expect("planted: a heading inside an HTML comment is none, and a `<!--` in a code span opens none",
+           under_heading(paper, "paper", "References") == (commented.split("\n\n## Appendix")[0], "## Appendix", 13))
+    paper.write_text("# Paper\n\n<!--\n## Hidden\n-->\n", encoding="utf-8")
+    rc_p = reflow("--under", "Hidden")
+    expect("planted: --under a heading that is commented out alone is refused", rc_p[0] == 2 and said(rc_p) == f"{paper} has no heading 'Hidden'")
+    paper.write_text("Paper\n=====\n\nReferences\n----------\n\nOld, A. 2001.\n\nAppendix\n--------\n\nMore.\n", encoding="utf-8")
+    expect("--under takes a setext heading, and the next one ends its section",
+           reflow("--under", "References")[1]["coverage"].count("at the end of its section 'References'") == bool(shutil.which("markdownlint"))
+           and under_heading(paper, "paper", "References") == ("Paper\n=====\n\nReferences\n----------\n\nOld, A. 2001.", "Appendix\n--------\n\nMore.", 9))
+    if not shutil.which("markdownlint"):
+        print("  --  reflow --under's lint not tested: no markdownlint on PATH")
+        return
+    _MDLINT_STANDIN[0] = False  # the cases that test linting run the real linter
+    try:
+        paper.write_text("# P\n\n## References\n\nAn entry.\n\n## Appendix\n### Glued in DEST already\n\nMore.\n", encoding="utf-8")
+        draft.write_text("A clean draft.\n", encoding="utf-8")
+        rc, p = reflow("--under", "References")
+        expect("planted: reflow --under reports none of DEST's own violations below the draft as new", rc == 0 and not p["problems"])
+        draft.write_text("A line.\n### A heading glued to it\n", encoding="utf-8")
+        p = reflow("--under", "References")[1]
+        expect("planted: reflow --under names a violation of the draft at the draft's own line",
+               [x["path"] for x in p["problems"] if x["code"] == "MARKDOWNLINT"] == [f"{draft}:2"])
+        draft.write_text("Text.\n\n## Appendix\n\nText.\n", encoding="utf-8")
+        p = reflow("--under", "References")[1]
+        expect("planted: a violation the draft causes below itself is named at DEST's own line",
+               [(x["path"], x["msg"].split("/")[0]) for x in p["problems"]] == [(f"{paper}:7", "MD024")])
+    finally:
+        _MDLINT_STANDIN[0] = True
+
+
+def type_cases(root):
+    do_init(root, build_parser().parse_args(["init", "--log", "LOG.md"]))
+    written = (root / "flow.toml").read_text(encoding="utf-8")
+    (root / "docs").mkdir()
+
+    def refusal(text):
+        (root / "flow.toml").write_text(text, encoding="utf-8")
+        try:
+            Config(root)
+        except Refused as e:
+            return str(e)
+        return None
+
+    expect("a flow.toml as flow init writes it loads", refusal(written) is None)
+    for table in ("paths", "prefixes", "hand", "question", "evidence", "library", "index"):
+        got = refusal(f"{table} = 1\n")
+        expect(f"planted: a scalar where [{table}] belongs is refused",
+               got == f"flow.toml: `{table}` is 1, where a table belongs: write `[{table}]` and its keys under it")
+    wrong = [("paths", k, "1", "a string") for k in ("records", "index", "archive", "directions", "inbox", "ranks", "log", "log_archive",
+                                                     "reflow_module", "markdownlint_config")]
+    wrong += [("prefixes", k, "1", "a string") for k in TYPES]
+    wrong += [("prefixes", "id_width", v, "a whole number") for v in ("4.5", "true", '"x"')]
+    wrong += [("hand", "agent", v, "a whole number") for v in ('""', "false", "true", "4.5", "inf", "[]", '"x"')]
+    wrong += [("question", "sizes", v, "a string or a list of strings") for v in ("1", "[1]")]
+    wrong += [("evidence", k, "1", "a string") for k in ("probes", "row_id")]
+    wrong += [("evidence", k, v, "a string or a list of strings") for k in ("forms", "offered", "statement_words") for v in ("1", "[1]")]
+    wrong += [("library", "command", v, "a string or a list of strings") for v in ("1", "[1]")]
+    wrong += [("index", k, v, "a whole number") for k in ("recent_findings", "oldest_ideas") for v in ('"x"', "4.5", "true")]
+    wrong += [("paths", k, "false", "a string") for k in ("log", "log_archive", "reflow_module", "markdownlint_config")]
+    for table, key, value, belongs in wrong:
+        got = refusal(f"[{table}]\n{key} = {value}\n")
+        shown = json.dumps(tomllib.loads(f"k = {value}")["k"])
+        expect(f"planted: [{table}] {key} = {value} is refused",
+               got == f"flow.toml: `[{table}] {key}` is {shown}, where {belongs} belongs")
+    expect("planted: a NUL in a path is refused, the runs directory's too",
+           refusal('[paths]\nrecords = "a\\u0000b"\n') == 'flow.toml: `[paths] records` is "a\\u0000b", where a path with no NUL character belongs'
+           and refusal('[paths]\nruns = "a\\u0000b"\n') == 'flow.toml: `[paths] runs` is "a\\u0000b", where a path with no NUL character belongs')
+    expect("a key of the project's own under [paths] is not read", refusal('[paths]\nnotes = "a\\u0000b"\nmore = 1\n') is None)
+    expect("planted: a log that is a directory is refused",
+           refusal('[paths]\nlog = "."\n') == """flow.toml: `[paths] log` is ".", where a file's path, not a directory's, belongs"""
+           and refusal('[paths]\nlog = "docs"\n') == """flow.toml: `[paths] log` is "docs", where a file's path, not a directory's, belongs""")
+    expect("a whole number written as a string loads as the number it is, and an empty log binds none",
+           refusal('[prefixes]\nid_width = "5"\n[hand]\nagent = " 4 "\nowner = "1_0"\n[index]\nrecent_findings = "3"\n[paths]\nlog = ""\n') is None
+           and Config(root).id_width == 5)
+    expect("a whole number written 4.0 loads, and one string for [question] sizes is one size",
+           refusal('[prefixes]\nid_width = 4.0\n[hand]\nagent = 4.0\n[index]\nrecent_findings = 3.0\n[question]\nsizes = "large"\n') is None
+           and (Config(root).id_width, Config(root).sizes) == (4, ("large",)))
+    own = (("[paths]\nruns = 1\n", "is not a directory of the project"), ("card = 1\n", "[card] is a table of"), ("read = 1\n", "[read] is a table of"),
+           ("documents = 1\n", "[documents] is a table of"), ('[index]\ndue_within = "x"\n', "is not a number of days"),
+           ("[kit]\nrelease = 1\n", "is no release tag"), ("reflow = 1\n", "[reflow] is a table"), ("roles = 1\n", "[roles] is a table of tables"),
+           ("tiers = 1\n", "[tiers] is a table of tables"), ("[evidence]\nresolvers = 1\n", "[evidence.resolvers] is a table of"),
+           ('[hand]\ncommon = "x"\n', "common deck"))
+    for text, words in own:
+        got = refusal(text)
+        expect(f"a key with a refusal of its own keeps it: {text.strip()!r}", got is not None and words in got and "belongs" not in got)
+    for table in ("task", "finding"):
+        (root / "flow.toml").write_text(f"{table} = 1\n{written}", encoding="utf-8")
+        for argv in (["doctor"], ["doctor", "--fix"]):
+            rc, p = dispatch(Config(root), argv, today=today, as_json=True, quiet=True)
+            expect(f"planted: {' '.join(argv)} refuses a scalar where an older model's [{table}] belongs, exit 2",
+                   rc == 2 and p["problems"][0]["msg"] == f"flow.toml: `{table}` is 1, where a table belongs: `[{table}]` is an older model's, so delete the line")
+        expect(f"flow check reads no [{table}]", dispatch(Config(root), ["check"], today=today, as_json=True, quiet=True)[0] == 0)
+    (root / "flow.toml").write_text(written + "\n[finding]\nstatuses = 1\n", encoding="utf-8")
+    rc, p = dispatch(Config(root), ["doctor"], today=today, as_json=True, quiet=True)
+    expect("planted: doctor refuses an older model's statuses that is no list, exit 2",
+           rc == 2 and p["problems"][0]["msg"] == "flow.toml: `[finding] statuses` is 1, where a list of strings belongs")
+    (root / "flow.toml").unlink()
+    try:
+        do_init(root, build_parser().parse_args(["init", "--log", "docs"]))
+        got = None
+    except Refused as e:
+        got = str(e)
+    expect("planted: flow init refuses a log that is a directory, writing no flow.toml",
+           got == """flow.toml: `[paths] log` is "docs", where a file's path, not a directory's, belongs""" and not (root / "flow.toml").exists())
+
+
+def note_cases(root):
+    today = "2026-09-25"
+    do_init(root, build_parser().parse_args(["init", "--log", "LOG.md"]))
+    (root / "LOG.md").write_text("# Log\n", encoding="utf-8")
+    entry = root / "entry.md"
+    session = "abcd1234-0000"
+    held = {k: os.environ.get(k) for k in ("RESEARCH_KIT_STATE", "CLAUDE_CODE_SESSION_ID")}
+    os.environ["RESEARCH_KIT_STATE"] = str(root / "state")
+    os.environ["CLAUDE_CODE_SESSION_ID"] = session
+    try:
+        (root / "state").mkdir()
+        spool = root / "state" / f"{session}.jsonl"
+        said_by = lambda model, at: json.dumps({"event": "self", "time": f"2026-09-25T{at}:00Z", "session": session, "agent": None,
+                                                "model": model, "effort": "high", "harness": "claude-code", "harness_version": "2.1.358"})
+        spool.write_text(said_by("m-one", "09:00") + "\n", encoding="utf-8")
+        cfg = Config(root)
+        old = session_line(cfg, session, read_spool(session))
+
+        def add(*lines, flags=(), ok=True, day=today):
+            entry.write_text(f"## {day} — work\n\n**State.** Nothing in flight.\n\n" + "\n".join(lines) + "\n", encoding="utf-8")
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+                rc = dispatch(cfg, ["log", "add", str(entry), *flags], today=today, as_json=False, quiet=False)[0]
+            if (rc == 0) != ok:
+                expect("log add in the note's cases " + ("runs" if ok else "is refused"), False)
+            return [x for x in err.getvalue().splitlines() if x.startswith("flow: note")]
+
+        expect("log add says nothing of the line flow run line prints now", add(old) == [])
+        spool.write_text(said_by("m-one", "09:00") + "\n" + said_by("m-two", "14:55") + "\n", encoding="utf-8")
+        now = session_line(cfg, session, read_spool(session))
+        note = [f"flow: note — the entry's session line is not what `flow run line` prints now, which is: {now}"]
+        expect("planted: log add notes a session line from before the model changed, and writes the entry",
+               now != old and add(old) == note and old in (root / "LOG.md").read_text(encoding="utf-8"))
+        expect("and notes it in an entry that closes with --freeze", add(old, flags=("--freeze",)) == note)
+        expect("planted: one stale line beside the current one is noted", add(now, "", old) == note)
+        expect("planted: a line whose count of runs or whose version moved is noted", add(now.replace("0 pending", "1 pending")) == note)
+        expect("no note for the current line", add(now) == [])
+        expect("no note for the current line with a sentence after it on the same line", add(now + " Then more.") == [])
+        expect("no note for a line of another session", add(old.replace("abcd1234", "0badf00d")) == [])
+        expect("no note for a sentence that only names the session", add("Session abcd1234 did the port.") == [])
+        expect("no note for a line inside a code fence", add("```text", old, "```", "", now) == [])
+        expect("no note for a line in a list item", add("- " + old) == [])
+        expect("no note for a line inside an HTML comment", add("<!--", old, "-->", "", now) == [])
+        expect("no note for a refused entry", add(old, ok=False, day="2026-09-26") == [])
+        os.environ["CLAUDE_CODE_SESSION_ID"] = "feed0000-0000"
+        expect("no note for a session with no spool", add(old, "", "Session feed0000: x.") == [])
+        os.environ.pop("CLAUDE_CODE_SESSION_ID")
+        expect("no note where the session is unknown", add(old) == [])
+        os.environ["CLAUDE_CODE_SESSION_ID"] = session
+        cfg.runs = None
+        expect("no note where no record of runs is kept", add(old) == [])
+    finally:
+        for k, v in held.items():
+            os.environ.pop(k, None) if v is None else os.environ.update({k: v})
+
+
+SECTIONS = [section_01, section_02, section_03, section_04, section_05, section_06, section_07, section_08, section_09, section_10, section_11, section_12, section_13, section_14, section_15, section_16, section_17, section_18, section_19, section_20, section_21, section_22, section_23, section_24, section_25, section_26, section_27, section_28, section_29, section_30, section_31, section_32, section_33, section_34, section_35, section_36, section_37, section_38, section_39, lambda: staged_selftest(expect), latex_selftest]
 
 
 # the seconds of the sections that take two or more, as measured on 2026-12-23; they only deal the sections out evenly

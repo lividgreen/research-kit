@@ -186,7 +186,7 @@ Three writes or more that are known together are one `flow batch FILE`, a JSON o
 A question's body says what counts as an answer, or points at where that is stated; a goal's body what reached means and how far out it lies; a task's body what done means.
 The script reads none of these: they are the session's practice, and the title is the one field stating a goal or a question, the summary explaining it.
 A body refers to a repository path, a document, a probe, a dataset, by a Markdown link whose target is the path from the project root (`[the theorem](<papers/alpha.md#Theorem 2.1>)`, the angle brackets where the target holds a space), an absolute path or one climbing above the root by `..` being outside the tree and failing V24 as an evidence item's fails V6; a URL, a bare `#anchor` and a path in backticks are prose, so the check never fails on a guess.
-A URL is prose to that check alone: markdownlint refuses a bare address in prose (MD034), which is written `<https://example.org>`, with its scheme, or between backticks.
+A URL is prose to that check alone: markdownlint refuses a bare address in prose (MD034), which is written `<https://example.org>`, a URL with its scheme, or `<name@example.org>`, or put between backticks.
 The front matter is the subset of YAML the script writes: plain scalars, single-quoted strings (a quote doubled inside), double-quoted strings with escapes, `null`, `true`/`false`, integers, block lists (`- item`) and one-level maps; a hand edit stays inside that subset, and `flow check` reads every record back.
 A record points at where its subject is STATED and never restates it, because the statement moves and a copy does not.
 A finding is the one record that says its subject: its title and summary state the claim with the conditions that bound it, the regime, the range, the version, and never less than the statement does; where the conditions are the hypotheses of a statement a machine checked or a document numbers, the evidence item is where they stand in full.
@@ -203,6 +203,7 @@ A session that lands one thing after another adds an entry at each landing, seve
 A session's entry says in one sentence what its own approach to a card was, formed before it read what earlier work left, and which approach it took, as the `method` skill's "The problem before the plan" has it.
 Every entry carries a paragraph labelled `**Decided alone.**` of what the agent decided without the person, `nothing` where it decided nothing, so that a reversal costs the person one word.
 Every entry names, in one line, the model and the plugin's version the session ran on, the version being at the end of `flow state`'s first line; where the project keeps the record of runs (`[paths] runs`), that line is the one `flow run line` prints, carried as printed.
+`flow log add` notes on standard error, and refuses nothing, where the entry's line for this session is not what `flow run line` prints at that moment.
 
 `flow state --check`, at the freeze, decides what a machine can see of it and prints one line per failure:
 

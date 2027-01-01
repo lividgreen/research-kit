@@ -63,6 +63,7 @@ A finding's mint, `flow finding` or a `finding` row of `flow batch`, writes the 
   A subagent that only minted findings has `writer` lines and no line of its cost: the sum has it while the session's spool stands, thirty days.
   A session told to stay under a limit reads it before each dispatch; how the harness weighs the four counts against its limit is not stated, so the figure is compared with an earlier one and never read as a share of the limit.
 - `flow run line` prints the one line a log entry carries, to be carried as printed; the pending runs are recorded first, since the line counts them.
+  `flow log add` writes an entry whose line for this session differs from what it prints at that moment, and notes it with the current line on standard error; it says nothing where no record of runs is kept or the harness stated nothing for the session.
 
 ## What the harness states
 
