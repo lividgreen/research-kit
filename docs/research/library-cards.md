@@ -37,7 +37,7 @@ Everything else is written by the command named and never by hand.
 | `authors` | a list, each `Surname, I.` | register (`--author`, repeated); `type --author`; `verify --take authors` |
 | `year` | an integer, or `null` | register; `type --year`; `verify --take year` |
 | `venue` | where it appeared | register; `type --venue`; `verify --take venue` |
-| `doi`, `arxiv`, `openalex`, `zbmath`, `isbn` | the work's identifiers, each normalized; no two cards share one; a preprint and its published version are one card carrying both | register; hand |
+| `doi`, `arxiv`, `openalex`, `zbmath`, `isbn` | the work's identifiers, each normalized; no two cards share one, save an ISBN, which every chapter of a book and every paper of a volume carries: two cards with it are one work unless either is a `chapter` or their DOIs differ; a preprint and its published version are one card carrying both | register; hand |
 | `url` | the work's address, a repository's or a page's | register; hand |
 | `metadata` | a map of `from` (`hand`, or the resolver that wrote the fields), `on` (the date) and `typed` (the fields a hand wrote over the resolver's, comma-separated, or `null`) | register; `type` and `verify --take` keep `typed` |
 | `verified` | `null` until a resolver has been asked; then a map of `on` and `by`, the interfaces that answered | `resolve --register` (not with `--override`); `verify` |

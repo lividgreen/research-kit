@@ -32,7 +32,8 @@ Online lookups — arXiv, Crossref, OpenAlex and others — fill in a card's fie
 | a copy, a re-check, a lost copy back | `library fetch KEY`, `library verify KEY`, `library restore` |
 | works citing a card, a saved query | `library watch --add NAME --citing KEY`, `library watch`, `library candidates` |
 
-A card is named by its key or by any of its identifiers wherever a command takes `REF`; every command takes `--json`; `library init` is the write behind the setup, and `library init --print-instructions` prints the paragraphs for the instructions file for the bindings as they stand, writing nothing and refusing nothing; `library --help` lists every command and `library <command> --help` its flags, and neither needs a bindings file.
+A card is named by its key or by any of its identifiers wherever a command takes `REF`, and an ISBN that several cards carry names none: the command is refused with their keys.
+Every command takes `--json`; `library init` is the write behind the setup, and `library init --print-instructions` prints the paragraphs for the instructions file for the bindings as they stand, writing nothing and refusing nothing; `library --help` lists every command and `library <command> --help` its flags, and neither needs a bindings file.
 A card's `--json` carries beside its fields `lines`, the list of `{"label", "text"}` pairs a card says beside its title, only the ones that hold something, in finished words: `by` (the authors, by surname, and the year, `Jen & Lovelace, 1990`, `Jen et al., 1990` for more than two) and `read` (what was read of the work, the words `library read --what` wrote); `library find`, `library show` and the other commands that answer cards carry it, and the [dashboard](dashboard.md) prints it at the foot of the card's face without reading a file.
 
 ![A work's page on the dashboard: its card at the left, with its authors and what was read of it, and the panel with the notes, the extracts with their pages and the fields](../assets/screenshots/dashboard-library-card.webp)
@@ -94,6 +95,7 @@ Where a key is cited is computed from the files `[cite] scan` names and never st
 ## `library.toml`
 
 `library init --kept --scan records --scan WORKLOG.md` writes the bindings file at the project root, with the bindings filled in and the optional ones commented; it is the schema, with every binding explained where it stands, and the kit's tests hold this page to what `init` writes.
+`[entries] documents` takes files and globs of files: a directory, or a glob that matches one, is refused with the glob to write, by `library init --documents` too, while `[cite] scan` takes directories.
 A project whose documents cite by key alone binds no `[entries] documents`; a project with no reports binds no internal directories; both halves of the check then say they looked at nothing there.
 
 ```toml
@@ -170,7 +172,7 @@ The hooks' entry is `library check --staged`, because the runner sets aside the 
 | L0 | a card's front matter cannot be read: it is outside the subset the tool writes |
 | L1 | the file's name is not lowercase letters, digits and hyphens, or the key is not the file's name |
 | L2 | a field is missing, unknown or of the wrong shape, a kind the project does not list, a title missing, a year that is not a number, `metadata` or `verified` incomplete |
-| L3 | two cards carry the same identifier |
+| L3 | two cards carry the same identifier; an ISBN makes no two of them one work where either is a `chapter` or their DOIs differ |
 | L4 | a read grade is not one of the four, a read without its date or, for a work read in parts, without which parts; an ungraded card that is not seeded |
 | L5 | `via`, `related` or a body citation names a card that does not exist, a related card that does not name this one back, or an extract the cited card does not carry |
 | L6 | a copy without a path and a hash, outside the store or the kept directory, or not matching its recorded hash |
@@ -193,6 +195,9 @@ The hooks' entry is `library check --staged`, because the runner sets aside the 
 - an author-year citation that no entry answers: none whose first author is the cited name, with the cited date, a letter suffix included;
 - an entry the text never cites;
 - a line under the heading written like an entry and not read as one, which no citation can reach.
+
+A possessive right after the surname is no part of it (`Smith's (1990)` cites Smith), an en dash between surnames joins two authors, the first of them the one an entry answers (`Jones–Brown (2004)`), as is an entry that lists the whole of it as one surname, where a hyphen stays inside one name, and a particle is read with a capital as well (`El Yacoubi`, `Van den Broeck`).
+A possessive with a word between it and the year (`Smith's lemma (1990)`) is not read.
 
 Under `--json` each is a problem of code `CITE`; the last line counts the documents, the citations and the entries read.
 It ties no entry to a card, which is `library check`'s L12, and it does not read a LaTeX document, whose citations `library check` holds to the `.bib`.

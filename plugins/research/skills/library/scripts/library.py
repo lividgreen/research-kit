@@ -237,6 +237,9 @@ class Config:
         ent = raw.get("entries", {})
         self.entry_docs = as_tuple(ent.get("documents", ()))
         self.entry_heading = ent.get("heading", "References")
+        for pattern in self.entry_docs:
+            if found := directory_bound(self.root, str(pattern)):
+                raise Refused(f"library.toml: [entries] documents holds \"{pattern}\", which {found[0]}: name the files by a glob, \"{found[1]}\"")
         self._reflow = None
 
     def reflow(self, text):
@@ -279,6 +282,30 @@ class Config:
             elif p.is_dir():
                 out += sorted([*p.rglob("*.md"), *p.rglob("*.tex")])
         return out
+
+
+def directory_bound(root, pattern):
+    """Where `pattern`, an entry of `[entries] documents`, is a directory or a glob that matches one: what it is, and the glob to
+    write in its place; None otherwise, a path that does not exist among them."""
+    base = pattern.rstrip("/")
+    if os.path.isabs(base):  # a glob is taken from the root alone: an absolute one ends in a traceback
+        base = os.path.relpath(base, root)
+    try:
+        if (root / pattern).is_dir():
+            what, d = "is a directory", root / pattern
+            base = re.sub(r"([*?\[])", r"[\1]", base)  # the directory's own name, which the glob must not read as a pattern
+        else:
+            d = next((m for m in sorted(root.glob(pattern)) if m.is_dir()), None)
+            if d is None:
+                return None
+            what = "matches the project's root" if d == root else f"matches the directory {d.relative_to(root).as_posix()}"
+    except (ValueError, NotImplementedError):  # a pattern pathlib takes no glob of
+        return None
+    if base in ("", "."):
+        base = "*"
+    elif base.split("/")[-1] != "*":
+        base += "/*"
+    return what, base + (".tex" if any(d.glob("*.tex")) and not any(d.glob("*.md")) else ".md")
 
 
 def as_tuple(v):
@@ -899,15 +926,27 @@ def norm_ident(field, value):
     return v
 
 
+def one_work(f, a, b):
+    """Whether two cards, or a card and the fields of a new one, that carry the same identifier `f` are one work by it.  An ISBN is a
+    book's: every chapter and every paper of a volume carries it, so it makes no one work where either is a chapter or the two carry
+    different DOIs."""
+    if f != "isbn":
+        return True
+    dois = {norm_ident("doi", x["doi"]).lower() for x in (a, b) if x.get("doi")}
+    return "chapter" not in (a.get("kind"), b.get("kind")) and len(dois) < 2
+
+
 def by_ref(cards, ref):
-    """A card by its key, or by any of its identifiers."""
+    """A card by its key, or by any of its identifiers; an ISBN that several cards carry names none of them."""
     if ref in cards:
         return cards[ref]
     for f in IDENTS + ("url",):
         want = norm_ident(f, ref).lower()
-        for c in cards.values():
-            if c[f] and str(c[f]).lower() == want:
-                return c
+        found = [c for c in cards.values() if c[f] and str(c[f]).lower() == want]
+        if f == "isbn" and len(found) > 1:
+            raise Refused(f"{f} {ref} is on {', '.join(sorted(c.key for c in found))}: name the card by its key")
+        if found:
+            return found[0]
     raise Refused(f"{ref} is neither a key nor an identifier of a card")
 
 
@@ -1502,6 +1541,7 @@ def validate(cfg, cards, broken, today):
                 or sections(c.body).get("", "").strip():
             bad("L10", c, "the body is `## Notes` then `## Extracts`, with nothing before them and no other heading at that level")
     for (f, v), ks in idents.items():
+        ks = [k for k in ks if any(o != k and one_work(f, cards[k].fm, cards[o].fm) for o in ks)]
         if len(ks) > 1:
             problems.append({"code": "L3", "key": None, "path": None, "msg": f"{f} {v} on {', '.join(ks)}"})
     files = defaultdict(list)
@@ -1641,7 +1681,7 @@ def cmd_register(cfg, cards, a, today):
     ids = {f: norm_ident(f, getattr(a, f)) if getattr(a, f) else None for f in IDENTS}
     for c in cards.values():
         for f, v in ids.items():
-            if v and c[f] and str(c[f]).lower() == v.lower():
+            if v and c[f] and str(c[f]).lower() == v.lower() and one_work(f, {"kind": a.kind, **ids}, c.fm):
                 raise Refused(f"{f} {v} is already {c.key}")
     if a.via and (a.via not in cards):
         raise Refused(f"--via names {a.via}, which is not a card")
@@ -2448,13 +2488,17 @@ def claims(cfg, cards, docs=None):
 # `check` ties each reference entry to a card; this ties the text to its own list, so the two close
 # the chain from a sentence to a card.  Offline, and read from the document alone.
 
-CITE_NAME = r"(?:(?:%s) )*[A-ZÀ-Ž][\w'’-]*" % "|".join(sorted(PARTICLES))
-CITE_AUTHORS = rf"(?P<name>{CITE_NAME})(?:(?:, {CITE_NAME})*,? (?:and|&) {CITE_NAME}| et al\.?)?"
+# a particle opens a surname with a capital too (El Yacoubi, Van den Broeck), and a possessive is no part of the name (Smith's)
+CITE_PARTICLES = PARTICLES | {"el"}
+# the repetitions below are counted, far past any citation written: unbounded, a long run of names takes time by its square
+CITE_NAME = r"(?:(?:%s) ){0,4}[A-ZÀ-Ž](?:(?!['’]s\b)[\w'’-])*" % "|".join(f"[{p[0].upper()}{p[0]}]{p[1:]}" for p in sorted(CITE_PARTICLES))
+CITE_JOINED = rf"{CITE_NAME}(?:–{CITE_NAME}){{0,8}}"  # an en dash joins two authors, where a hyphen stays inside one name
+CITE_AUTHORS = rf"(?P<joined>(?P<name>{CITE_NAME})(?:–{CITE_NAME}){{0,8}})(?:(?:, {CITE_JOINED}){{0,40}},? (?:and|&) {CITE_JOINED}| et al\.?)?"
 CITE_YEAR = r"(?:1[5-9]|20)\d\d[a-z]?|n\. ?d\.|in press|forthcoming"
 # a letter alone continues the year before it: `Smith (2001a, b)` cites 2001a and 2001b
 CITE_YEARS = rf"(?P<years>(?:{CITE_YEAR})(?:, ?(?:{CITE_YEAR}|[a-z](?=\s*(?:[,;)]|$))))*)"
 CITE_NARRATIVE = re.compile(rf"(?<![\w'’-]){CITE_AUTHORS}(?:['’]s)? \({CITE_YEARS}(?:[,;][^()]*)?\)")
-CITE_PAREN = re.compile(rf"(?<![\w'’-]){CITE_AUTHORS},? {CITE_YEARS}(?![\w])")
+CITE_PAREN = re.compile(rf"(?<![\w'’-]){CITE_AUTHORS}(?:['’]s)?,? {CITE_YEARS}(?![\w])")
 # the capitalized words a year follows in prose that are no author: (In 2020), (March 1990)
 NOT_AUTHORS = {"in", "on", "at", "by", "since", "from", "until", "before", "after", "during", "the", "a", "an", "see", "cf",
                "january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november",
@@ -2469,9 +2513,9 @@ def year_token(text):
 
 
 def citations(text_lines):
-    """(line number, name, year, the citation as written) of every author-year citation in the lines given:
-    `Jen (1990)`, `Jen and Rowland (1990a, b)`, `Jen et al.'s (1990)`, and inside parentheses `(Jen, 1990;
-    see Rowland 2001, p. 4)`.  A code span is not read."""
+    """(line number, name, year, the citation as written, the name with what an en dash joins to it) of every author-year citation in the lines given:
+    `Jen (1990)`, `Jen and Rowland (1990a, b)`, `Jen et al.'s (1990)`, `Jen's (1990)`, `Jen–Rowland (1990)` and
+    inside parentheses `(Jen, 1990; see Rowland 2001, p. 4)`.  A code span is not read."""
     out = []
     for n, line in text_lines:
         line = re.sub(r"`[^`]*`", "", line)
@@ -2485,7 +2529,7 @@ def citations(text_lines):
             year = ""
             for y in re.split(r", ?", m.group("years")):
                 year = year[:4] + y if len(y) == 1 and year[:4].isdigit() else year_token(y)
-                out.append((n, m.group("name"), year, m.group(0).strip()))
+                out.append((n, m.group("name"), year, m.group(0).strip(), m.group("joined")))
     return out
 
 
@@ -2495,6 +2539,14 @@ def no_surname(name):
     word = name.split()[-1]
     return any(c.isdigit() for c in word) or (len(word) > 1 and word.isupper()) \
         or any(sum(c.isupper() for c in part) >= 3 for part in word.split("-"))
+
+
+def answers(surname_, name):
+    """Whether an entry's first surname, normalized, answers a cited name, normalized: the name is the surname or its last words, or
+    the surname behind the particles the name opens with (`De Jong` cited, `Jong, P. de` listed)."""
+    words = name.split()
+    rest = next((i for i, w in enumerate(words) if w not in CITE_PARTICLES), len(words))
+    return surname_ == name or surname_.endswith(" " + name) or any(surname_ == " ".join(words[i:]) for i in range(1, rest + 1))
 
 
 def citecheck(cfg, files):
@@ -2524,9 +2576,9 @@ def citecheck(cfg, files):
         cited = [c for c in citations(text) if not no_surname(c[1]) or norm(c[1]) in firsts]
         n_cites, n_entries = n_cites + len(cited), n_entries + len(entries)
         hit = set()
-        for n, name, year, said in cited:
-            who = norm(name)
-            match = [i for i, (sur, y, _) in enumerate(entries) if y == year and (sur == who or sur.endswith(" " + who))]
+        for n, name, year, said, joined in cited:
+            who, whole = norm(name), norm(joined)  # one person's name typed with an en dash is the whole of it
+            match = [i for i, (sur, y, _) in enumerate(entries) if y == year and (answers(sur, who) or answers(sur, whole))]
             hit.update(match)
             if not match:
                 problems.append({"code": "CITE", "key": None, "path": f"{rel(cfg, f)}:{n}",
@@ -3129,7 +3181,7 @@ def cmd_resolve(cfg, cards, a, today):
     ids = {f: norm_ident(f, v) if v else None for f, v in ids.items()}
     for c in cards.values():
         for f, v in ids.items():
-            if v and c[f] and str(c[f]).lower() == v.lower():
+            if v and c[f] and str(c[f]).lower() == v.lower() and one_work(f, {"kind": a.kind or chosen.get("kind"), **ids}, c.fm):
                 raise Refused(f"{f} {v} is already {c.key}")
     title_typed = a.title
     if "\ufffd" in str(chosen.get("title") or "") and not title_typed:
@@ -3725,11 +3777,15 @@ def cmd_type(cfg, cards, a, today):
                 raise Refused(f"a card naming a file of the project is of an internal kind, one of {cfg.internal_kinds}")
         elif a.kind in cfg.internal_kinds:
             raise Refused(f"a card of kind {a.kind} names the project's file it stands for (--file)")
+    after = {**c.fm, **{f: new[f] for f in changed}}
     for f in IDENTS + ("url",):
-        if f in changed:
+        # a corrected identifier, and the card's ISBN where its new kind, or a DOI given up, makes another card of it the same work
+        v = after[f]
+        if v and (f in changed or f == "isbn" and ("kind" in changed or "doi" in changed)):
             for other in cards.values():
-                if other is not c and other[f] and str(other[f]).lower() == new[f].lower():
-                    raise Refused(f"{f} {new[f]} is already {other.key}")
+                if other is not c and other[f] and str(other[f]).lower() == str(v).lower() and one_work(f, after, other.fm) \
+                        and (f in changed or not one_work(f, c.fm, other.fm)):
+                    raise Refused(f"{f} {v} is already {other.key}")
     for f in changed:
         c.fm[f] = new[f]
     md = c["metadata"] if isinstance(c["metadata"], dict) else {"from": "hand", "on": today, "typed": None}
@@ -3869,6 +3925,12 @@ def do_init(root, a):
     toml = root / "library.toml"
     if toml.is_file() and not a.force:
         raise Refused(f"{toml} exists (use --force to overwrite the bindings file alone)")
+    made = [a.dir, f"{a.dir}/cards", *([f"{a.dir}/kept"] if a.kept else []), *(a.internal or [])]  # the directories this init makes
+    for pattern in a.documents or []:
+        d = os.path.normpath(pattern)
+        here = next((m for m in map(os.path.normpath, made) if m == d or m.startswith(d + os.sep)), None)
+        if found := directory_bound(root, pattern) or here and ("names a directory init makes", d + "/*.md"):
+            raise Refused(f"--documents \"{pattern}\" {found[0]}: name the files by a glob, --documents \"{found[1]}\"")
     q = lambda xs: ", ".join(f'"{x}"' for x in xs)
     text = INIT_TOML.format(dir=a.dir, kept=f'kept = "{a.dir}/kept"             # TRACKED: copies nothing can fetch again\n' if a.kept else
                             f'# kept = "{a.dir}/kept"           # TRACKED: copies nothing can fetch again (obtained by hand, no address)\n',

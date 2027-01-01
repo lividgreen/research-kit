@@ -4,6 +4,10 @@ Each release is a tag; the version is read from the tag and the version fields `
 
 ## Unreleased
 
+**Upgrading**: move the plugins and the hooks' `rev` together, as [Install](docs/install.md#following-the-releases) says, and restart; no record changes.
+A directory under `[entries] documents` in `library.toml`, which ended `library check` in a traceback, now has every `library` command refused, and `flow check` with it (V23), until the glob the refusal prints is written in its place.
+An ISBN left out of a card because another chapter of the book had it can be written back, `library type KEY --isbn …`, and a project that kept its reference entries or its italic labels from the reflow by a step of its own can drop that step.
+
 The `research` plugin:
 
 - `flow reflow --check`, `--write` and `--as` leave the reference entries of a document `library.toml` binds as written, so the reflow no longer breaks an entry the library reads from one line.
@@ -13,6 +17,10 @@ The `research` plugin:
 - A write refused for a bare address (MD034) says how to write it.
 - When a session commits is the agent's choice, as the `flow`, `whatsnext` and `freeze` skills now say; the freeze alone requires the work committed and pushed, so that a session on another computer can go on from it.
 - The `whatsnext` skill reads the cards a refill would draw before it makes it: one whose remaining steps are the person's goes to their deck, one that waits on something is blocked on it, and an idea that waits loses its rank.
+- `library citecheck` reads a possessive surname (`Smith's (1990)`), an en dash between surnames as two authors, the first of them the one an entry answers (`Jones–Brown (2004)`, and an entry that lists `Jones–Brown` as one surname still does), and a particle written with a capital, `El` among them (`El Yacoubi`, `Van den Broeck`).
+- An ISBN is a book's: two cards that carry one are one work only where neither is a `chapter` and their DOIs do not differ, for `register`, `resolve --register`, `type` and L3; a command given an ISBN that several cards carry is refused with their keys.
+- A directory under `[entries] documents`, or a glob that matches one, is refused with the glob to write, where `library.toml` is read and by `library init --documents`; it ended `library check` and `library show` in a traceback.
+- `flow check` prints the library's own refusal where the library refuses `library.toml` (V23); it said that the answer was no JSON.
 
 ## v0.19.2 — 2026-12-31
 
