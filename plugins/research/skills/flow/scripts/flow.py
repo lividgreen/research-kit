@@ -137,7 +137,8 @@ check; `pages` (the dashboard's page manifest); `--json` on every command.
   flow reflow --check PATH...    the lines of the project's other prose that are not one sentence per line (the
                                  generated index is left out)
   flow reflow --as DEST DRAFT    a draft checked as if appended to DEST (a file or a record's id): the reflow,
-                                 then markdownlint
+                                 then markdownlint; `--under HEADING`: as standing at the end of DEST's section
+                                 of that heading
 `flow init [--records DIR] [--log FILE] [--owner O]... [--force]` writes a project's `flow.toml`, its
 directories and its inbox, and prints the paragraph the project's instructions should carry.
 A goal and a direction are minted and closed on the owner's word alone; a question names them by id in
@@ -387,6 +388,73 @@ def reflow_abbreviations(raw, toml):
     return tuple(dict.fromkeys(out))
 
 
+# The tables of flow.toml and, in each, the type of every key whose reader would take another for granted; `*` is every key
+# of the table.  A key with a refusal of its own where it is read (`[card]`, `[read]`, `[roles]`, …) is not listed, and a key
+# the flow does not read is left alone (`flow doctor` notes it).
+BINDING_TYPES = {
+    "paths": dict.fromkeys(("records", "index", "archive", "directions", "inbox", "ranks", "log", "log_archive",
+                            "reflow_module", "markdownlint_config"), "string"),
+    "prefixes": {**dict.fromkeys(TYPES, "string"), "id_width": "integer"},
+    "hand": {"*": "integer", COMMON: None},  # a hand named COMMON has a refusal of its own
+    "question": {"sizes": "words"},
+    "evidence": {"probes": "string", "row_id": "string", "forms": "words", "offered": "words", "statement_words": "words"},
+    "library": {"command": "words"},
+    "index": {"recent_findings": "integer", "oldest_ideas": "integer"},
+}
+
+
+def _strings(v):
+    return isinstance(v, list) and all(isinstance(x, str) for x in v)
+
+
+def _whole(v):
+    """A whole number, `4.0` too, or a string that `int` reads as one, which loads as that number."""
+    if isinstance(v, str):
+        try:
+            int(v)
+        except ValueError:
+            return False
+        return True
+    return isinstance(v, float) and v.is_integer() or isinstance(v, int) and not isinstance(v, bool)
+
+
+# each type's test and the words its refusal uses
+BINDING_KINDS = {
+    "string": (lambda v: isinstance(v, str), "a string"),
+    "integer": (_whole, "a whole number"),
+    "words": (lambda v: isinstance(v, str) or _strings(v), "a string or a list of strings"),
+}
+
+
+def misplaced(key, value, belongs):
+    """The refusal of a value of flow.toml that is not of its key's type."""
+    return f"flow.toml: `{key}` is {json.dumps(value, default=str, ensure_ascii=False)}, where {belongs} belongs"
+
+
+def directory_log(root, log):
+    """The refusal of a `[paths] log` that names a directory of the project at `root`, else None."""
+    if log and os.path.isdir(os.path.join(root, log)):  # a name no file system takes is not asked about: `isdir` says no
+        return misplaced("[paths] log", log, "a file's path, not a directory's,")
+    return None
+
+
+def check_binding_types(raw, root):
+    """Each table and key of BINDING_TYPES held to its type, a path of `[paths]` to holding no NUL character and `[paths] log`
+    to naming no directory of the project at `root`: the first that is not is refused."""
+    for table, keys in BINDING_TYPES.items():
+        held = raw.get(table, {})
+        if not isinstance(held, dict):
+            raise Refused(misplaced(table, held, "a table") + f": write `[{table}]` and its keys under it")
+        for key, value in held.items():
+            kind = keys.get(key, keys.get("*"))
+            if kind and not BINDING_KINDS[kind][0](value):
+                raise Refused(misplaced(f"[{table}] {key}", value, BINDING_KINDS[kind][1]))
+            if table == "paths" and (kind or key == "runs") and isinstance(value, str) and "\0" in value:
+                raise Refused(misplaced(f"[{table}] {key}", value, "a path with no NUL character"))
+    if why := directory_log(root, raw.get("paths", {}).get("log")):
+        raise Refused(why)
+
+
 class Config:
     @property
     def machine_checked(self):
@@ -410,6 +478,7 @@ class Config:
             except (tomllib.TOMLDecodeError, UnicodeDecodeError) as e:
                 raise Refused(f"{self.root / 'flow.toml'} does not parse: {e}")
         self.raw = raw
+        check_binding_types(raw, self.root)
         # the research-kit release the setup last brought the project to, and this script's own
         kit = raw.get("kit", {})
         self.kit_release = kit.get("release") if isinstance(kit, dict) else None
@@ -516,7 +585,8 @@ class Config:
             raise Refused(f"flow.toml: [hand] names an owner {COMMON!r}, the word that names the common deck in the commands "
                           "(`flow pass ID --to common`, `flow find --deck common`): name the hand otherwise")
         self.owners = tuple(self.hand.keys()) or ("agent",)
-        self.sizes = tuple(raw.get("question", {}).get("sizes", ("small", "medium", "large")))
+        sizes = raw.get("question", {}).get("sizes", ["small", "medium", "large"])
+        self.sizes = tuple([sizes] if isinstance(sizes, str) and sizes else sizes)  # one string is one size
         # [card]: how long a card's title and its summary may be, in characters, and the levels of its value in rising order;
         # those where the section or a key is unset
         card = raw.get("card", {})
@@ -1567,7 +1637,7 @@ def write_record(cfg, rec, reflow=True):
 MDLINT_FIXES = {"MD032": "MD032: a list needs a blank line before it and after it, also under a sentence line.",
                 "MD024": "MD024: another heading of the file reads the same, perhaps in a dated note above or below: name yours otherwise.",
                 "MD033": "MD033: angle brackets in prose are read as HTML: put the text between backticks, as `<id>`.",
-                "MD034": "MD034: a bare address in prose: write it as `<https://example.org>`, with its scheme, or between backticks."}
+                "MD034": "MD034: a bare address in prose: write `<https://example.org>` (a URL with its scheme) or `<name@example.org>`, or put it between backticks."}
 
 
 def lint_files(cfg, paths):
@@ -8037,7 +8107,33 @@ def cmd_log_add(cfg, a, today):
         end = log_entries(lines)[0][1]
         lines = entry_lines(lines, 0, end) + ["", f"**Freeze.** {today}."] + ([""] + lines[end:] if lines[end:] else [])
     insert_entry(cfg, log, lines, m.group(1))
+    if note := stale_session_line(cfg, lines):  # a note alone: the entry is in the log, and nothing is refused
+        print(f"flow: note — {note}", file=sys.stderr)
     return [log], f"added {lines[0][3:]} at the top of {rel(cfg, log)}"
+
+
+def stale_session_line(cfg, lines):
+    """What `log add` says of an entry whose line for this session is not what `flow run line` prints now, else None: where
+    no record of runs is kept, or the harness stated nothing for the session, there is nothing to compare with."""
+    session = session_id() if cfg.runs else None
+    spool = read_spool(session)
+    if spool is None:
+        return None
+    opens = f"Session {session[:8]}: "  # the line's own form: a sentence that only names the session is none
+    fence, held = None, []
+    for line in blank_comments(cfg.reflow("\n".join(lines))).split("\n"):  # as the log takes it
+        was, fence = fence, fence_after(fence, line)
+        if not was and not fence and line.startswith(opens):
+            held.append(line.rstrip())
+    if not held:
+        return None
+    try:
+        now = session_line(cfg, session, spool)
+    except OSError:  # a record of runs that does not read: `run line` says so, and the entry is written already
+        return None
+    if all(x == now for x in held):
+        return None
+    return f"the entry's session line is not what `flow run line` prints now, which is: {now}"
 
 
 def insert_entry(cfg, log, lines, day):
@@ -8349,10 +8445,61 @@ def reflow_write(cfg, targets):
     return written, same, problems, left
 
 
+def blank_comments(text):
+    """`text` with what its HTML comments hold taken out, line for line; a `<!--` in a code fence or a code span opens none."""
+    out, fence, inside = [], None, False
+    for line in text.split("\n"):
+        if not inside:
+            was, fence = fence, fence_after(fence, line)
+            if was or fence:
+                out.append(line)
+                continue
+        kept, at = "", 0
+        while at < len(line):
+            if inside:
+                end = line.find("-->", at)
+                if end < 0:
+                    break
+                inside, at = False, end + 3
+            else:
+                start = line.find("<!--", at)
+                while start >= 0 and in_code_span(line, start):
+                    start = line.find("<!--", start + 4)
+                if start < 0:
+                    kept += line[at:]
+                    break
+                kept, inside, at = kept + line[at:start], True, start + 2  # `<!-->` closes itself
+        out.append(kept)
+    return "\n".join(out)
+
+
+def under_heading(dest, named, given):
+    """`--under HEADING`: DEST cut at the end of the section of that heading, just before the next heading of its level or a
+    higher one, as (what stands above the cut, what follows it without its blank lines at the ends, the number of that
+    part's first line in DEST)."""
+    want = given.strip()
+    if re.match(r"#{1,6}(?:[ \t]|$)", want):
+        raise NotRun(f"--under takes the heading's words without its `#` marks, not {given!r}")
+    text = dest.read_text(encoding="utf-8", errors="replace") if dest.is_file() else ""
+    places = heading_places(blank_comments(text))  # a heading commented out is none
+    found = [(at, level) for _, at, level, title in places if title == want]
+    if not found:
+        raise NotRun(f"{named} has no heading {want!r}")
+    if len(found) > 1:
+        raise NotRun(f"{named} has the heading {want!r} {len(found)} times, at lines {', '.join(str(at + 1) for at, _ in found)}: "
+                     "--under takes a heading that stands once")
+    at, level = found[0]
+    lines = text.split("\n")
+    end = next((n for _, n, lv, _ in places if n > at and lv <= level), len(lines))
+    first = next((i for i in range(end, len(lines)) if lines[i].strip()), len(lines))
+    return "\n".join(lines[:end]).rstrip("\n"), "\n".join(lines[first:]).rstrip("\n"), first + 1
+
+
 def cmd_reflow(cfg, a):
     """`--check PATH…`: the lines of each file (a directory's Markdown files) the reflow changes.  `--as DEST
     DRAFT`: the draft's lines the reflow changes, and the markdownlint violations the draft adds appended to
-    DEST, under the configuration a record's write runs with; nothing is written.  Returns (problems, coverage)."""
+    DEST, or with `--under` at the end of one section of it, under the configuration a record's write runs with;
+    nothing is written.  Returns (problems, coverage)."""
     problems = []
     if a.check:
         files = []
@@ -8388,8 +8535,13 @@ def cmd_reflow(cfg, a):
         if twin is not None:
             raise Refused(f"{dest} does not exist; {twin.id} is {rel(cfg, twin.path)}: name the record by its id, `--as {twin.id}`")
     text = read_body(draft).strip("\n")
-    bound = bound_entries(cfg)  # the draft is read as appended to DEST: an entry for a DEST that ends in its references is one
-    above = dest.read_text(encoding="utf-8", errors="replace").rstrip("\n") + "\n\n" if bound and dest.is_file() else ""
+    head, tail, tail_at = None, "", 0  # --under: DEST to the end of the named section, what follows it, and that part's first line
+    if a.under is not None:
+        head, tail, tail_at = under_heading(dest, a.as_[0], a.under)
+    bound = bound_entries(cfg)  # the draft is read where it will stand: an entry for a DEST or a section of references is one
+    above = ""
+    if bound and dest.is_file():
+        above = (dest.read_text(encoding="utf-8", errors="replace").rstrip("\n") if head is None else head) + "\n\n"
     past = above.count("\n")
     problems += reflow_problems(cfg, text, lambda n: f"{draft}:{n}", {n - past for n in library_entries(bound, dest, above + text) if n > past})
     # a record not minted yet: its body will stand under front matter whose `title:` is the document's title, as for any record;
@@ -8405,23 +8557,31 @@ def cmd_reflow(cfg, a):
     try:
         tmp.write_text(had + "\n" if had else "", encoding="utf-8")
         before = mdlint(cfg, tmp)
-        tmp.write_text(had + "\n\n" + text + "\n" if had else text + "\n", encoding="utf-8")
+        lead = had if head is None else head  # what stands above the draft
+        tmp.write_text((lead + "\n\n" if lead else "") + text + ("\n\n" + tail if tail else "") + "\n", encoding="utf-8")
         after = mdlint(cfg, tmp)
     finally:
         tmp.unlink(missing_ok=True)
     if after is None:
         return problems, f"reflow via {cfg.reflow_source}; markdownlint ABSENT, so the draft is not linted"
-    # DEST's own lines keep their numbers with the draft appended, so a violation reported in both runs, at its
+    # DEST's own lines above the draft keep their numbers, and those below it are numbered back to DEST's, so a violation reported in both runs, at its
     # line and with its words, is DEST's and not the draft's
     had_already = set(before[1].splitlines())
-    off = len(had.split("\n")) + 1 if had else 0  # the draft's first line is the file's line off + 1
+    off = len(lead.split("\n")) + 1 if lead else 0  # the draft's first line is the file's line off + 1
+    end = off + len(text.split("\n")) + 1  # the blank line after the draft, where DEST goes on below it
     for ln in after[1].splitlines():
         m = re.search(r":(\d+)(?::\d+)?\s+(?:[a-z]+\s+)?(MD\d{3})", ln)  # `file:line[:column] [severity] MDnnn/name …`
-        if m and ln not in had_already:
-            n = int(m.group(1))
-            where = f"{draft}:{n - off}" if n > off else f"{dest}:{n}"
-            problems.append({"code": "MARKDOWNLINT", "id": None, "path": where, "msg": ln[m.start(2):]})
-    return problems, f"reflow via {cfg.reflow_source}; markdownlint as at {dest}, the draft appended to it"
+        if not m:
+            continue
+        n, msg, mine = int(m.group(1)), ln[m.start(2):], True
+        if tail and n > end:  # a line of DEST below the draft: back to the number it has there
+            n, mine = n - end - 1 + tail_at, False
+            ln = f"{ln[:m.start(1)]}{n}{ln[m.end(1):]}"
+        if ln not in had_already:
+            where = f"{draft}:{n - off}" if mine and n > off else f"{dest}:{n}"
+            problems.append({"code": "MARKDOWNLINT", "id": None, "path": where, "msg": msg})
+    stands = "appended to it" if head is None else f"at the end of its section {a.under.strip()!r}"
+    return problems, f"reflow via {cfg.reflow_source}; markdownlint as at {dest}, the draft {stands}"
 
 
 # --- the dashboard's page manifest ------------------------------------------------
@@ -8550,6 +8710,12 @@ def doctor(cfg, today):
     reads now, and for a mechanical class the function that writes the edit."""
     out = []
     raw, task, fnd, ev = cfg.raw, cfg.raw.get("task", {}), cfg.raw.get("finding", {}), cfg.raw.get("evidence", {})
+    for name, table in (("task", task), ("finding", fnd)):  # an older model's tables, which the doctor alone reads
+        if not isinstance(table, dict):
+            raise NotRun(f"flow.toml: `{name}` is {json.dumps(table, default=str, ensure_ascii=False)}, where a table belongs: "
+                         f"`[{name}]` is an older model's, so delete the line")
+    if not isinstance(fnd.get("statuses", []), (list, str, dict)):  # read as a list below: what cannot be one is refused
+        raise NotRun(misplaced("[finding] statuses", fnd["statuses"], "a list of strings"))
     for k in ("decision_kinds", "decision_owners"):
         if k in task:
             out.append(_item("flow.toml", f"[task] {k}", "goes: a decision is no card and no owner's work; delete the line"))
@@ -9486,6 +9652,8 @@ def do_init(root, a):
     for o in owners:
         if not re.fullmatch(r"[A-Za-z0-9_-]+", o):
             raise Refused(f"--owner {o!r}: an owner is one word of letters, digits, `_` and `-` (it is a key of flow.toml)")
+    if why := directory_log(root, a.log):  # before anything is written: the bindings would be refused after
+        raise Refused(why)
     text = init_text(a.records, a.log, owners, release)
     written = []
     toml.write_text(text, encoding="utf-8")
@@ -9754,7 +9922,9 @@ def build_parser():
     lp.add_parser("archive", help="--before DATE: the older entries moved, one file per month").add_argument("--before", required=True)
     p = sp.add_parser("reflow"); g = p.add_mutually_exclusive_group(required=True)
     g.add_argument("--check", nargs="+", metavar="PATH", help="exit 1 on a line the reflow changes, each printed with the lines it would become")
-    g.add_argument("--as", nargs=2, metavar=("DEST", "DRAFT"), dest="as_", help="the draft checked as if appended to DEST, a file or a record's id: the reflow and markdownlint")
+    g.add_argument("--as", nargs=2, metavar=("DEST", "DRAFT"), dest="as_", help="the draft checked as if appended to DEST, a file or a record's id, or standing where --under says: the reflow and markdownlint")
+    p.add_argument("--under", metavar="HEADING", help="with --as: the draft checked as standing at the end of DEST's section of this heading, its words without the `#` marks")
+    p.set_defaults(reflow_parser=p)
     g.add_argument("--write", nargs="+", metavar="TARGET", help="rewrite each target's body, a file or a record's id, one sentence per line, then run markdownlint; a file that fails is put back")
     p = sp.add_parser("doctor", help="the records and bindings an older model wrote, and what each reads now")
     p.add_argument("--fix", action="store_true", help="write every edit whose line states it, in place; what needs judgment stays for the hand; "
@@ -10411,6 +10581,8 @@ def misshaped(a):
                                        "or --move-from FILE")
     if a.cmd == "split" and (a.plan is None) == (a.from_file is None):  # the plan written, or the plan applied: one of the two
         return a.split_parser, "split takes ID --plan FILE, which writes the plan, or ID --from FILE, which applies it, one of the two"
+    if a.cmd == "reflow" and a.under is not None and a.as_ is None:
+        return a.reflow_parser, "--under HEADING goes with --as DEST DRAFT"
     return None
 
 

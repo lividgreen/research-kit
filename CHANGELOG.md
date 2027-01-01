@@ -25,6 +25,11 @@ The `research` plugin:
 - `library citecheck` answers a list of names before `et al.` or `and others`, as `Kapoor, Bloom et al. (2017)`, by the first of them where no entry answers the last.
 - `library citecheck` reads a possessive with up to three lower-case words before the year, as `Kneser's theorem (1953)`, where an entry answers the name and the year, and fails nothing for it otherwise.
 - `/research:checkup` is a new skill: it reads the records against what they are for, reports with counts and a plan before it writes anything, and applies on your word the parts you take.
+- `flow reflow --as DEST DRAFT --under HEADING` checks a draft as standing at the end of DEST's section of that heading, so a reference entry is kept whole where something follows the references.
+- A value in `flow.toml` of the wrong type, a NUL in a path and a log that is a directory are each refused with their key, where a command read the value as unset or ended in a traceback.
+- A `[question] sizes` written as one string is one size, where it was read as its letters.
+- The refusal of a bare address in prose (MD034) names the form for an e-mail address too.
+- `flow log add` notes, and refuses nothing, where the entry's line for this session is not what `flow run line` prints at that moment.
 
 The `formal` plugin:
 
