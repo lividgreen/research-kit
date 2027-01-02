@@ -6696,7 +6696,7 @@ def section_30():
         msg18 = lambda pl: "\n".join(x["msg"] for x in pl["problems"])
         files18 = lambda: sorted(x.name for x in (r18 / "records").rglob("*.md"))
         expect("flow init writes [read] budget = 14000 with its comment, Config reads it, and it is 14000 where the section is absent",
-               "\n[read]\nbudget = 14000      # the characters a read prints before it cuts: `flow state`, `flow show`, `flow about`; `flow balance` lists a card whose "
+               "\n[read]\nbudget = 14000      # the characters a read prints before it cuts: `flow state`, `flow show`, `flow about`, `flow find` in pages; `flow balance` lists a card whose "
                "statement is over it\n" in toml18 and c18.read_budget == 14000
                and Config(r18).read_budget == 14000 and all(Config(r18).read_budget == 14000 for _ in [(r18 / "flow.toml").write_text(
                    toml18.replace("[read]\nbudget = 14000", "# [read]\n# budget = 14000"), encoding="utf-8")]))
@@ -9264,7 +9264,171 @@ def note_cases(root):
             os.environ.pop(k, None) if v is None else os.environ.update({k: v})
 
 
-SECTIONS = [section_01, section_02, section_03, section_04, section_05, section_06, section_07, section_08, section_09, section_10, section_11, section_12, section_13, section_14, section_15, section_16, section_17, section_18, section_19, section_20, section_21, section_22, section_23, section_24, section_25, section_26, section_27, section_28, section_29, section_30, section_31, section_32, section_33, section_34, section_35, section_36, section_37, section_38, section_39, lambda: staged_selftest(expect), latex_selftest]
+def section_40():
+    # `flow find` in pages, by evidence file and with summaries; `flow run list --reads`
+    with tempfile.TemporaryDirectory() as tmp:
+        for name, cases in (("pages", pages_cases), ("groups", groups_cases), ("reads", reads_cases)):
+            root = Path(tmp) / name
+            root.mkdir()
+            do_init(root, build_parser().parse_args(["init"]))
+            cases(root)
+
+
+def pages_cases(root):
+    today = "2026-09-25"
+    cfg = Config(root)
+    (root / "doc").mkdir()
+    for name in ("a", "b", "c", "d"):
+        (root / "doc" / f"{name}.md").write_text(f"# {name}\n\n## One\n\nText.\n", encoding="utf-8")
+    js = lambda argv: dispatched(cfg, argv, today=today, as_json=True, quiet=True)
+    tx = lambda argv: text_of(cfg, argv, day=today).splitlines()
+    mk = lambda title, *items: js(["finding", title, "--summary", f"Summary of {title}.", "--evidence", *items])[1]["created"][0]
+    probe = mk("Probe", "reference:doc/a.md#one", "reference:doc/b.md")
+    again = mk("Again", "reference:doc/a.md")
+    tie = mk("Tie", "reference:doc/d.md", "reference:doc/c.md#one")
+    told = mk("Told", "stated")
+    ids = lambda argv: [x["id"] for x in js(argv)[1]["records"]]
+    row = lambda i, title, tail="": f"{i} | {'stated' if title == 'Told' else 'reference'} | {title}{tail}"  # the forms, a finding's standing
+    base = ["find", "--type", "finding"]
+    plain = tx(base)
+    expect("with none of the four flags the rows and the closing line are as they were",
+           plain == [row(probe, "Probe"), row(again, "Again"), row(tie, "Tie"), row(told, "Told"), "4 record(s)"]
+           and all("group" not in x for x in js(base)[1]["records"]) and not {"from", "next", "total"} & set(js(base)[1]))
+    grouped = tx([*base, "--by-evidence"])
+    expect("--by-evidence: a heading a file, the largest group first then by name, `#` parts cut, each finding once under the largest of its "
+           "groups, by name where they are equal, `(also: …)` naming the rest, and the bare item a group of its own",
+           grouped == ["doc/a.md — 2 finding(s)", row(probe, "Probe", " (also: doc/b.md)"), row(again, "Again"),
+                       "doc/c.md — 1 finding(s)", row(tie, "Tie", " (also: doc/d.md)"),
+                       "stated, with no reference — 1 finding(s)", row(told, "Told"), "4 record(s)"])
+    got = js([*base, "--by-evidence"])[1]
+    expect("--by-evidence under --json: the records in the order printed, each with `group` and `summary`, and no paging key",
+           [(x["id"], x["group"], x["summary"]) for x in got["records"]][:2] == [(probe, "doc/a.md", "Summary of Probe."), (again, "doc/a.md", "Summary of Again.")]
+           and got["records"][-1]["group"] == "stated, with no reference" and "total" not in got)
+    expect("--summaries: the summary under each row, indented by two spaces",
+           tx([*base, "--summaries"])[:4] == [row(probe, "Probe"), "  Summary of Probe.", row(again, "Again"), "  Summary of Again."])
+    goal = js(["goal", "A goal"])[1]["created"][0]
+    bare = tx(["find", "--id", goal, "--summaries"])
+    expect("--summaries: a record with none prints no line, and `summary` is null under --json",
+           len(bare) == 2 and bare[1] == "1 record(s)" and js(["find", "--id", goal, "--summaries"])[1]["records"][0]["summary"] is None)
+    expect("--budget under a row's length prints one row", tx([*base, "--budget", "1"]) == [row(probe, "Probe"), "rows 1 to 1 of 4; the next page: --from 2"])
+    two = len(row(probe, "Probe")) + len(row(again, "Again")) + 2
+    expect("a page ends before the row that would pass the budget",
+           tx([*base, "--budget", str(two)])[-1] == "rows 1 to 2 of 4; the next page: --from 3"
+           and tx([*base, "--budget", str(two - 1)])[-1] == "rows 1 to 1 of 4; the next page: --from 2")
+    expect("the last page says no next one", tx([*base, "--from", "3"]) == [row(tie, "Tie"), row(told, "Told"), "rows 3 to 4 of 4"])
+    expect("a page that starts inside a group opens with its heading",
+           tx([*base, "--by-evidence", "--from", "2", "--budget", "1"]) == ["doc/a.md — 2 finding(s)", row(again, "Again"), "rows 2 to 2 of 4; the next page: --from 3"])
+    first, last = js([*base, "--budget", "1"])[1], js([*base, "--from", "4"])[1]
+    expect("under --json a page carries `from`, `next`, null on the last, and `total`, its records alone, each with `summary`",
+           (first["from"], first["next"], first["total"]) == (1, 2, 4) and (last["from"], last["next"], last["total"]) == (4, None, 4)
+           and [x["id"] for x in last["records"]] == [told] and last["records"][0]["summary"] == "Summary of Told.")
+    expect("a search that finds none in pages says so", tx([*base, "--grep", "zzzz", "--budget", "9"]) == ["0 record(s)"]
+           and js([*base, "--grep", "zzzz", "--from", "1"])[1]["next"] is None)
+    words = tx([*base, "--words", "summary", "--from", "2", "--budget", "1"])
+    expect("--words in pages: its counts, then the page's line", words[-2].startswith("4 record(s) hold the words") and words[-1] == "rows 2 to 2 of 4; the next page: --from 3")
+    refused = lambda argv: (lambda rc, p: p["problems"][0]["msg"] if rc else None)(*js(argv))
+    for argv, why in (([*base, "--from", "5"], "--from 5: past the last of 4 row(s)"), ([*base, "--from", "0"], "--from 0"),
+                      ([*base, "--budget", "0"], "--budget 0"), (["find", "--by-evidence"], "--by-evidence is read of the findings"),
+                      ([*base, "--by-evidence", "--by-value"], "--by-value by their value"), ([*base, "--by-evidence", "--words", "x"], "--words by how")):
+        expect(f"planted: {' '.join(argv)} is refused", why in str(refused(argv)))
+    for n in range(12):
+        js(["finding", f"Long {n}", "--summary", "A long summary. " * 20, "--evidence", "stated"])
+    total = 16
+    expect("--budget not given is `[read] budget`, 14000 where unset", tx([*base, "--from", "1"])[-1] == f"rows 1 to {total} of {total}")
+    toml = root / "flow.toml"
+    toml.write_text(re.sub(r"(?m)^budget = 14000", "budget = 2000", toml.read_text(encoding="utf-8")), encoding="utf-8")
+    cfg = Config(root)
+    paged = tx([*base, "--summaries", "--from", "1"])
+    expect("--budget not given follows `[read] budget`", cfg.read_budget == 2000 and "the next page" in paged[-1]
+           and paged == tx([*base, "--summaries", "--budget", "2000"]) and paged != tx([*base, "--summaries", "--budget", "14000"]))
+    expect("and without a paging flag nothing is cut", len(ids(base)) == total and tx(base)[-1] == f"{total} record(s)")
+
+
+def groups_cases(root):
+    cfg = Config(root)
+    (root / "doc").mkdir()
+    for name in ("a", "b", "z"):
+        (root / "doc" / f"{name}.md").write_text(f"# {name}\n\n## One\n\nText.\n", encoding="utf-8")
+    js = lambda argv: dispatched(cfg, argv, today="2026-09-25", as_json=True, quiet=True)
+    mk = lambda title, *items: js(["finding", title, "--summary", "S.", "--evidence", *items])[1]["created"][0]
+    two = mk("Two", "reference:doc/b.md", "reference:doc/z.md")
+    z1, z2 = mk("Z1", "reference:doc/z.md"), mk("Z2", "reference:doc/z.md#one")
+    low = mk("Low", "reference:doc/a.md")
+    p1, p2 = mk("P1", "peer-reviewed:smith2020#a"), mk("P2", "peer-reviewed:smith2020#b")
+    got = text_of(cfg, ["find", "--type", "finding", "--by-evidence"], day="2026-09-25").splitlines()
+    expect("--by-evidence: the largest group before a name that sorts first, a finding under its file most findings name and not the first by "
+           "name, a library key cut at its `#`, and one heading a group",
+           [x if not x.startswith("finding-") else x.split(" | ")[0] for x in got]
+           == ["doc/z.md — 3 finding(s)", two, z1, z2, "smith2020 — 2 finding(s)", p1, p2, "doc/a.md — 1 finding(s)", low, "6 record(s)"]
+           and got[1].endswith(" (also: doc/b.md)"))
+    words = text_of(cfg, ["find", "--words", "z1 z2 low", "--top", "2", "--from", "2"], day="2026-09-25").splitlines()
+    expect("--words in pages counts the rows of --top, and says what --top left out",
+           words[-2:] == ["3 record(s) hold the words: 0 in the title, 0 in the summary, 0 in the body, 3 hold some; the first 2 shown: --top 3",
+                          "rows 2 to 2 of 2"])
+
+
+def reads_cases(root):
+    cfg = Config(root)
+    (root / "doc.md").write_text("# D\n", encoding="utf-8")
+    go = lambda argv, day: dispatched(cfg, argv, today=day, as_json=True, quiet=True)
+    tx = lambda argv: text_of(cfg, argv, day="2026-09-25").splitlines()
+    mk = lambda title: go(["finding", title, "--summary", "S.", "--evidence", "reference:doc.md"], "2026-09-01")[1]["created"][0]
+    old, unflagged = mk("Old"), mk("Unflagged")
+    for path in cfg.runs.iterdir():
+        path.unlink()  # these two were minted before the record was kept: no writer line
+    new = mk("New")
+    closing = lambda n, once, more: f"{n} finding(s) read, {once} flagged once, {more} flagged twice or more"
+    expect("no read: the closing line alone", tx(["run", "list", "--reads"]) == [closing(0, 0, 0)])
+    read = lambda day, model, effort, *v: go(["run", "add", "--role", "second-reader", "--model", model, "--effort", effort, "--verdict", *v], day)
+    read("2026-09-02", "sonnet", "medium", f"{old}:overstated:changed", f"{new}:overstated", f"{unflagged}:supported")
+    read("2026-09-03", "opus", "high", f"{new}:not-supported")
+    read("2026-09-04", "haiku", "low", f"{new}:supported", f"{unflagged}:could-not-check")
+    go(["run", "add", "--role", "writer", "--for", new, "--model", "opus", "--effort", "high"], "2026-09-03")
+    go(["run", "add", "--role", "writer", "--for", old], "2026-09-05")
+    got = tx(["run", "list", "--reads"])
+    expect("--reads: a line a finding, the most flagged first, its reads in the record's order with their model and effort, the mint's writer and "
+           "the later lines; could-not-check is no flag",
+           got == [f"{new}: 3 read(s), 2 flagged: overstated (sonnet at medium), not-supported (opus at high), supported (haiku at low); written by an unstated model, 1 rewriting(s)",
+                   f"{old}: 1 read(s), 1 flagged: overstated (sonnet at medium); 1 rewriting(s)",
+                   f"{unflagged}: 2 read(s), 0 flagged: supported (sonnet at medium), could-not-check (haiku at low); no writer line",
+                   closing(3, 1, 1)])
+    p = go(["run", "list", "--reads"], "2026-09-25")[1]
+    one = p["reads"][0]
+    expect("--reads under --json: the key `reads`, each read and each writer's line with its keys",
+           set(one) == {"id", "flagged", "reads", "writers"} and (one["id"], one["flagged"]) == (new, 2) and "runs" not in p
+           and set(one["reads"][0]) == {"date", "verdict", "changed", "model", "effort", "session", "agent"}
+           and set(one["writers"][0]) == {"date", "model", "effort", "session", "agent"} and one["writers"][1]["agent"] is None
+           and p["reads"][1]["reads"][0]["changed"] is True)
+    go(["run", "add", "--role", "writer", "--produced", old, "--model", "sonnet", "--effort", "low"], "2026-09-05")
+    expect("--reads: a writer's line that produced the finding is its mint's, wherever it stands",
+           tx(["run", "list", "--reads"])[1].endswith("; written by sonnet at low, 1 rewriting(s)"))
+    expect("--since narrows the reads and the writers' lines",
+           tx(["run", "list", "--reads", "--since", "2026-09-04"])
+           == [f"{unflagged}: 1 read(s), 0 flagged: could-not-check (haiku at low); no writer line since 2026-09-04",
+               f"{new}: 1 read(s), 0 flagged: supported (haiku at low); no writer line since 2026-09-04", closing(2, 0, 0)])
+    later = tx(["run", "list", "--reads", "--since", "2026-09-02"])
+    expect("--since: a finding with an earlier writer's line is not said to have none, and the rewritings are those since that day",
+           later[0].endswith("supported (haiku at low); 1 rewriting(s) since 2026-09-02")
+           and later[1].endswith("; written by sonnet at low, 1 rewriting(s) since 2026-09-02"))
+    read("2026-09-06", "opus", "low", f"{new}:supported", "--session", "other-session")
+    expect("--session: what is said of the writer's lines names the session they were narrowed to",
+           tx(["run", "list", "--reads", "--session", "other-session"])[0]
+           == f"{new}: 1 read(s), 0 flagged: supported (opus at low); no writer line of session other-session")
+    for flag in ("--sum", "--count"):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+            try:
+                rc = dispatch(cfg, ["run", "list", "--reads", flag], today="2026-09-25", as_json=False, quiet=True)[0]
+            except SystemExit as e:
+                rc = e.code
+        expect(f"planted: --reads with {flag} is refused", rc == 2 and "not allowed with argument" in err.getvalue())
+    expect("planted: --reads takes no --role", go(["run", "list", "--reads", "--role", "writer"], "2026-09-25")[0] == 1)
+    cfg.runs = None
+    expect("--reads where no record of runs is kept: one line, exit 0",
+           tx(["run", "list", "--reads"]) == [unbound_runs(cfg)] and go(["run", "list", "--reads"], "2026-09-25")[0] == 0)
+
+
+SECTIONS = [section_01, section_02, section_03, section_04, section_05, section_06, section_07, section_08, section_09, section_10, section_11, section_12, section_13, section_14, section_15, section_16, section_17, section_18, section_19, section_20, section_21, section_22, section_23, section_24, section_25, section_26, section_27, section_28, section_29, section_30, section_31, section_32, section_33, section_34, section_35, section_36, section_37, section_38, section_39, section_40, lambda: staged_selftest(expect), latex_selftest]
 
 
 # the seconds of the sections that take two or more, as measured on 2026-12-23; they only deal the sections out evenly
