@@ -46,9 +46,12 @@ The session loads the `flow` skill before the migration's first flow command oth
 3. Moves the pins.
    Where that moves a plugin or the marketplace, the session stops there: it names the files it edited and tells you to restart and to call `/research:migrate` again, so that the rest is done by the new release's text and scripts.
 4. Reads the **Upgrading** paragraph of each release since `[kit] release` and takes what applies on your word, then `flow doctor --fix` and the list for the hand, `flow index` where the index is stale, and the evidence forms.
+   Where a paragraph changes what a word of the skills means, your `## Records and method` section is searched for that word, and a sentence that defines it the old way is named with the edit.
 5. Re-reads the instructions section against what `flow init` and `library init` print now, and adds or corrects on your word.
 6. Re-checks the hooks' block.
 7. Runs `flow check`, `library check` and `flow state`, then moves `[kit] release`, once every step the probe listed is taken.
+   A removal of findings that an **Upgrading** paragraph asks for and you leave to the checkup is no step left pending: the marker moves, and the report names the checkup.
+   `[kit] release` is never moved to an earlier release: where it names a later one than the installed, it is left and the report says so.
 8. Reports what was written, installed and declined, the steps left pending, and `/formal:migrate` where the formal plugin is set up and its probe proposes something.
 9. Writes the log entry, or takes as its own the one `flow doctor --fix` added, and proposes one commit, `research-kit vA to vB`, or `research-kit upgrade to vB` where `[kit] release` did not move.
 10. Asks whether to run [`/research:checkup`](checkup.md) now, in every run that moved the project and in no other.

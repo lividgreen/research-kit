@@ -37,6 +37,7 @@ The session loads the `flow` skill before the migration's first flow command oth
    Where it ends with "read the pins again", the hooks' `rev` or the local hooks alone having moved, run the probe again and go on.
 4. Bring the records and the bindings to the release.
    Fetch the changelog at the raw address the `setup` step prints, read the **Upgrading** paragraph of each release after the marker up to the installed one, and decide from the project's tree which of their steps apply; each is taken on the person's word.
+   Where a paragraph changes what a word of the skills means, the project's `## Records and method` is searched for that word, and a sentence that defines it the old way is named with the edit.
    Then the `records` step: `flow doctor --fix` writes the mechanical edits and refreshes the index, and each thing for the hand that `flow doctor` lists is settled from its line (the `flow` skill's `references/project.md`); the optional keys the step notes that a newer `init` writes are named, and written on the person's word.
    A proposal of the probe that edits a bindings file is taken as `references/first-setup.md` of the `init` skill says, "The bindings".
    Then `flow index` where the `index` step is still pending, and the `forms` step, by `references/forms.md` of the `init` skill; where the person takes `formal` there and `formal.toml` is absent, what follows is as `references/first-setup.md` of the `init` skill says, "The bindings".
@@ -49,6 +50,8 @@ The session loads the `flow` skill before the migration's first flow command oth
    Then, once the steps the probe listed are taken, move `[kit] release` in `flow.toml` to the probe's installed release (the `kit:` line's tag), on the person's word as every bindings edit is, or add the line where `flow.toml` lacks it; run the probe once more, whose `setup` step reads ok.
    Where the comment `flow init` wrote over that line names a command the installed release no longer has, it is corrected in the same edit.
    A step left pending leaves the marker where it is, so the next run names the paragraphs again.
+   A removal of findings that an **Upgrading** paragraph asks for and the person leaves to the checkup is no step left pending: the marker moves, and the report names the checkup.
+   `[kit] release` is never moved to an earlier release: where it names a later one than the installed, it is left and the report says so.
 8. Report.
    What was written, file by file; what was installed; what was declined, with the command to do it later; the upgrade steps left pending, with their commands; the release `[kit] release` now names; the task minted for the formal plugin, where step 4 minted one; and, where the probe's upgrade section ends with the line on `formal.toml`, `formal probe` and `/formal:migrate` as the next step, as that line says.
 9. Propose one commit.

@@ -15,6 +15,7 @@ Required, each for the reason it gives:
 - `library.toml` and the cards directory, written by `library init`, since a research project cites works and the flow's check asks the library for every cited key ([The library](library.md));
 - the paragraphs both inits print, in the project's instructions file (`CLAUDE.md`, `AGENTS.md` or the agent's own), since they are what makes the next session read the records through the tool;
 - where the project has documents, what its reviews hold them to, under a `### Reviews` heading at the end of the `## Records and method` section, since [the audit](audit.md), [scrutiny](scrutinize.md) and [the attribution check](attribution.md) read it there and no script does;
+  `### Reviews` holds the rules or names the page of the project's that holds them, and a skill that reads the part reads that page.
 - `[kit] release` in `flow.toml`, the release the project's setup was last brought to, written by `flow init` and moved by the migration's verify step ([The flow](flow.md#the-release-a-project-was-brought-to)).
 - the hooks `flow-check` and `library-check`, through `prek` or `pre-commit`, since a check that runs only when remembered is not a gate.
 

@@ -29,6 +29,7 @@ What someone said is another matter: their words, recorded as said, may be a fin
 A fact that cannot be validated is accepted as stated, its form `stated`: it needs no reference, and who said it, when and why are no condition of it and usually help.
 A decision of the person's is no kind of record, and the kit keeps no card for one, on purpose: a decision may change often and a finding is stable, which is the line between the two.
 Where a decision goes is the project's to say: a standing rule into its instructions file (`CLAUDE.md`, `AGENTS.md`), a decision with its reasons into a document of the project's own, one that holds for a while and that no session on another machine needs into the agent's memory, or another place the project's instructions name.
+A one-off approval, the person's yes to a plan, is a line of the log entry of the work it approved.
 A goal and a direction alone hold the person's word, on where the research goes, and nothing else of theirs is put there.
 A card still carries what was decided about that card, as its history and never as its claim: the person's answer in a dated note on the card it moves, a choice that holds for one case in the task's resolution, the reason of a park, a block or a removal, an exception's note, the tag `do-not-reopen`.
 A decision still to be made is work, the person's, and is a task in their deck; once it is made, its resolution says what was chosen, and a decision that outlives the task is written where the project keeps its decisions.
@@ -51,7 +52,13 @@ Is it a thing you want to know rather than a thing to do? then it is a question.
 Can you say what would count as an answer? then it is a question, not an idea.
 Can its evidence be named in a form the project accepts and resolved by a machine where the form allows? then it may be a finding, by the next test; otherwise it is a claim inside a task's resolution until it earns evidence.
 And can it live without the project, read as true by someone who has only the findings, its title and summary naming the conditions that bound it? then it is a finding; a demand on the project is a ruling and no record, what the project did, built, changed or decided is a line of its log, and a result that the project's next change makes untrue was written without its conditions: it is restated with them, the day, the machine or the parameters it was measured at.
-A detail that only the project explains, a commit of its own, a card's id, is taken out of a finding's words; where a version matters, a dataset's for one, it is a `reference` item of the evidence, the link to the repository and the commit, the project's own included.
+A proper measurement's result is a finding, whatever it was measured on.
+What was made for the finding alone, a probe, is part of it, and is described in the finding's text.
+What is general to the project describes itself, how it is arranged and what it consists of, and that description is no finding; where a finding measures what the project made, the project's state is one of its parameters, named in its words and held by a `reference` item of its evidence.
+What went wrong on the way to a measurement, a run that gave no usable figure, is a line of the log.
+A record's id stands in no title, a finding's or a card's.
+A finding's summary is written from its body, and may name a record by its id as the body may; every record that a summary or a body names is among the record's references too.
+A version that says what was measured, a dataset's or the project's own commit, may stand in a finding's words, and is a `reference` item of its evidence too; a commit that only says when the project did something is taken out.
 Whether another record names a finding is no part of the test, in either direction: a sound finding may be used nowhere yet, and one wrongly created may be named by many.
 A finding that contradicts a standing one is not minted beside it: the two are settled first, the earlier one removed where it is overtaken or shown not to hold, or, where both are facts accepted as stated, each written with who said it and when, so that both stand.
 Name the form, among `[evidence] forms`, that the answering finding's evidence would take: where none could, it is no question in this project.
@@ -74,6 +81,7 @@ Five fields connect the records, one general and four with a rule.
 | `consumed_by` | idea | a list of record ids | the cards that name the idea in `references`, written with the reference |
 
 `references` is a connection with no obligation in the flow, a clue that persists: a record names what it came from, rests on or is about.
+A record that a summary or a body names is among the record's references as well.
 Its target is a record of any kind in any state, a closed or a removed one included, since nothing is deleted.
 It is written at any mint with `--ref ID`, repeatable, and changed afterwards with `flow ref ID +X -Y`; an entry is an id that exists, never the record's own and never one it holds already, and nothing else is refused, warned of or failed because one exists.
 Where the entry is an idea, the script writes the card into the idea's `consumed_by` in the same command, whatever the idea's state, and `flow ref ID -X` takes it out again: `consumed_by` is exactly the records that name the idea in `references`, and the command reports the idea as changed beside the record.
@@ -201,6 +209,7 @@ It refuses an entry that does not open with its `## YYYY-MM-DD — headline` and
 An entry and a note are dated the day they are written: a session that crosses midnight dates its entry by the day of its freeze, and where the work was the day before, the State paragraph or the note's first sentence says so.
 A session that lands one thing after another adds an entry at each landing, several on one day, and rewrites none: the newest entry's State paragraph and headline are the present ones, and the checks read the records' names from every line the log gained.
 A session's entry says in one sentence what its own approach to a card was, formed before it read what earlier work left, and which approach it took, as the `method` skill's "The problem before the plan" has it.
+An entry of a session that worked no card, as a migration or a checkup may, says none.
 Every entry carries a paragraph labelled `**Decided alone.**` of what the agent decided without the person, `nothing` where it decided nothing, so that a reversal costs the person one word.
 Every entry names, in one line, the model and the plugin's version the session ran on, the version being at the end of `flow state`'s first line; where the project keeps the record of runs (`[paths] runs`), that line is the one `flow run line` prints, carried as printed.
 `flow log add` notes on standard error, and refuses nothing, where the entry's line for this session is not what `flow run line` prints at that moment.

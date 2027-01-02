@@ -40,8 +40,8 @@ Where the `flow` skill is not loaded, load it before the steps: no record is min
    The reader is given the findings the session minted, and the standing ones whose title or summary the session changed or whose evidence gained or swapped an item; a change that only retires an item or sets an exception owes no read.
    The session lists them from the finding rows of `flow report freeze` (`--all` where it groups them), the new ones and those whose change reads title, summary, or evidence added or replaced, a row that reads only a retire owing none, and from `flow find --crosscheck owed`, which says which of them lack a read.
    The findings `flow find --crosscheck owed` lists from before the session are a backlog, read when the person asks and not at a freeze.
-   A finding a landing had read and that has not changed since is not read again: a change of its title, summary or evidence clears the read, and `flow find --crosscheck none` lists the findings with none.
-   Where there are such findings, one fresh subagent reads all of them at once, never a fork of the session.
+   A finding that a landing had read, or whose words were read before they were applied, and that has not changed since is not read again: a change of its title, summary or evidence clears the read, and `flow find --crosscheck none` lists the findings with none.
+   Where there are such findings, a fresh subagent reads them, never a fork of the session.
    It is dispatched with what `flow role second-reader` prints of a model and an effort, passed in the dispatch tool's own parameters, and with neither where the role is not bound.
    It is given each finding's id, title, summary and evidence items and nothing of the producer's reasoning, with these rules:
    - open each evidence item at its place and read it whole; read no record, log or design note of the project;
@@ -51,11 +51,19 @@ Where the `flow` skill is not loaded, load it before the steps: no record is min
    - say where the sentence claims more than the evidence, in range or in kind;
    - give one verdict a finding: supported, overstated with the exact words, not supported, or could not check with the reason; an uncertain case is marked uncertain and no defect is invented;
    - say what was not checked.
-   The session corrects what is flagged at its own size, the summary reworded to the evidence's range or the assertion added to the probe, then records each read with `flow crosscheck F --by "WHO" --body FILE`, or `flow crosscheck --from FILE` for the findings of one read, the note saying what the reader opened and what it did not check.
-   Where the project keeps the record of runs, `flow run add AGENT --role second-reader --verdict F:VERDICT…` then records the reader's run, a verdict a finding, `supported`, `overstated`, `not-supported` or `could-not-check`, with `:changed` after it where the title or the summary was changed on it.
+   A read is recorded for the words the reader read: a finding it supports takes its crosscheck, one it could not check takes it with the reason in the note, and one it flags takes none.
+   A crosscheck is written with `flow crosscheck F --by "WHO" --body FILE`, or `flow crosscheck --from FILE` for the findings of one read, the note saying what the reader opened and what it did not check.
+   The session corrects what is flagged at its own size, and the corrected text goes to a fresh reader, in the same freeze where the session can; a finding whose corrected words nobody read stays without a crosscheck, which `flow find --crosscheck none` lists and the report's checklist names.
+   Where the words were read before they were applied, the `set` rows and the `crosscheck` row are rows of one `flow batch` file, in that order.
+   Where the project keeps the record of runs, each read is recorded with its verdicts (`flow run add AGENT --role second-reader --verdict …`), and each rewriting with who wrote it (`flow run add AGENT --role writer --for F…`, with no agent for the session's own), so that the record says at which model and effort the words were written and read.
+   A verdict is `F:VERDICT`, one of `supported`, `overstated`, `not-supported` and `could-not-check` a finding, with `:changed` after it where the title or the summary was changed on it.
+   A finding flagged a second time is not reworded a third time the same way: `flow run list --reads` gives its attempts where the project keeps the record of runs, the session says in the log entry what the cause was, and acts on the cause towards a finding that says what its evidence says, the claim cut to what the reader found asserted, the finding split, the assertion added to the probe, or the clause removed.
+   Where it cannot tell the cause, the finding goes to the person, as a task in their deck.
+   The log entry gives the run's counts by round, the texts read and those flagged, with the models and efforts `flow run list --reads` prints where the record is kept.
+   Where the findings are more than about thirty, a reader takes a part of them, grouped by evidence file, and the readers run at once.
    A disagreement it cannot settle goes to the person as a decision does, a task in their deck (step 2).
    An agent with no subagent says in the freeze's report that the step was not taken, and the findings stay owed.
-   The read costs by the size of the evidence and not the length of the claim, some tens of thousands of tokens for a finding resting on a script and several times that for one resting on cited works, which is why one reader takes the session's findings together.
+   The read costs by the size of the evidence and not the length of the claim, some tens of thousands of tokens for a finding resting on a script and several times that for one resting on cited works.
 5. **The checks and the gates, by exit code.**
    `flow state --check` decides what a machine can see: the log's top entry dated today where the tree changed since the newest committed entry, that entry holding the Freeze paragraph where it is dated today, and every record changed since the newest committed entry named by a line the log gained since that commit, in an entry added or the committed one extended, a range of ids read and a ranking, which changes no record, naming no card; it prints each held card with its drawn date and its age in days, for the State paragraph, and fails on none.
    It exits 1 on a failure, 2 where a part could not be decided, never read as clean; `flow check` and the project's other checks run beside it.
