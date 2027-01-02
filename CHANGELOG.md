@@ -4,6 +4,15 @@ Each release is a tag; the version is read from the tag and the version fields `
 
 ## Unreleased
 
+**Upgrading**: move the plugins and the hooks' `rev` together, as [Install](docs/install.md#following-the-releases) says, and restart; no record changes and no check newly fails.
+A proper measurement's result is a finding whatever it was measured on, the project's own state one of its parameters; a rule of a project's own that says otherwise stays the project's, and `/research:checkup` says in its report which it applied.
+A finding that a second reader flagged takes no crosscheck until a fresh reader has read its corrected words, and `flow find --crosscheck none` lists the findings with none.
+A finding's summary may name a record by its id, which v0.20.0's text took out; its title may not, and a record that a summary or a body names is among the record's references (`flow ref ID +X`).
+`flow evidence --move` and `--move-from` now swap the item in removed findings too.
+`formal handback` lists fewer document sites: a word in backticks that `formal cite` reads as no citation is in a block of its own after them.
+The hook `library-citecheck` is one a project adds by its own choice, and the move adds none.
+Another agent's install by the `skills` CLI is made again as [Install](docs/install.md#agent-skills-only) says, the four setup skills having gained a file under `references/`.
+
 The `research` plugin:
 
 - A proper measurement's result is a finding, whatever it was measured on; what was made for the finding alone is described in its text, and a description of the project itself is no finding.
@@ -20,6 +29,14 @@ The `research` plugin:
 - A hook `library-citecheck` runs `library citecheck` over the bound documents at a commit; a project whose documents pass it adds it by its own choice.
 - The setup probe's step that replaces local hooks names `library-citecheck` where one of them runs `library citecheck`, so that the check is not lost.
 - `/research:init` and `/research:migrate` keep the probe's step in `SKILL.md` and their later steps in a reference file, `references/procedure.md` and `references/steps.md`, so a migration that finds nothing to move reads no step; no sentence of either changed.
+- `flow report freeze` reads a removed finding's row as `standing → removed`, names a change of a finding's references or tags and a new note, gives a closed card whose state did not change its newest note or what of its links changed, folds more than ten of them into one row a kind, and lists every file under `--all`.
+- `flow batch` prints a line that several rows print in the same words once, under their numbers.
+- `flow evidence --move` and `--move-from` swap an item in removed findings too.
+- A text given where a command takes a file is refused by its length and opening, never printed whole.
+- `flow run add --help` ends with the roles and what each takes, and the refusal of a name that is no role says how one is bound.
+- `flow block --replace` replaces the items and the reason of a block that holds, in one command.
+- `flow set --from`'s refusal of a row that lacks a key says the row's form.
+- `flow show` without `--all` says an earlier statement that a restatement keeps by its length.
 
 The `formal` plugin:
 

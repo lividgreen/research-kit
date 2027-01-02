@@ -68,7 +68,7 @@ no --summary, and an idea, a question and a task with no --body (`-` for the sta
   flow evidence --from FILE | --replace-from FILE | --retire-from FILE  many findings in one run, FILE or `-` for the standard
                                  input holding one JSON object a line: {"id", "evidence"} adds items, {"id", "old", "new"}
                                  swaps one, {"id", "old", "reason"} retires one; every row checked first, one bad row writes nothing
-  flow evidence --move OLD NEW | --move-from FILE  in every standing finding, each item under the path OLD, form:path,
+  flow evidence --move OLD NEW | --move-from FILE  in every finding, a removed one too, each item under the path OLD, form:path,
                                  swapped for the same item under NEW (--move repeatable; FILE's rows {"old", "new"}):
                                  whole path components, the longest OLD winning, the pairs applied at once, all or none
   flow crosscheck F --by WHO --body FILE  |  flow crosscheck --from FILE    who read a standing finding beyond the session
@@ -76,7 +76,7 @@ no --summary, and an idea, a question and a task with no --body (`-` for the sta
                                  not checked; --from takes one JSON object a line, {"id", "by", "body"}, all or none.  A change of
                                  its title, summary or evidence clears it (a path's move keeps it), the clearing said and noted
   flow park ID --reason R --revival V [--tag T]  |  flow unpark ID [--note N]     an open question or an open task
-  flow block ID --on X... --reason R     |  flow unblock ID [--on X] [--note N]
+  flow block ID [--add|--replace] --on X... --reason R     |  flow unblock ID [--on X] [--note N]
                                  X a task's or a question's id, a date alone (YYYY-MM-DD) or words
   flow rank ID N [--insert]  |  rank --set ID...  |  rank ID --clear     an open idea, question or task;
                                  the ranked list is the file `[paths] ranks` binds, which no record holds a place on
@@ -1841,15 +1841,28 @@ def move_to_archive(cfg, rec):
 
 BODY_HELP = "a file whose text is the body; `-` reads it from the standard input"
 RESOLUTION_HELP = "a file whose text is appended under the date as the resolution; `-` reads it from the standard input"
+TEXT_OPENING = 30  # the characters quoted of a text given where a file is asked
 
 
-def read_body(path):
+def reads_as_text(flag, value):
+    """The refusal for a value given where a file is asked that names no file and holds a space or a line break, so it is the text
+    itself; None for any other.  The value is never printed whole."""
+    if value == "-" or os.path.exists(value) or not re.search(r"[ \r\n]", value):  # `os.path.exists`: a name too long is no file
+        return None
+    opening = " ".join(value.split())[:min(TEXT_OPENING, len(value) // 2)].rstrip()
+    return (f"{flag} takes a file's path, and what was given reads as text ({len(value)} characters, opening \"{opening}…\"): write it to a file"
+            + (", or use a row of flow batch, which takes the text" if flag in ("--body", "--resolution") else ""))
+
+
+def read_body(path, flag="--body"):
     """A body's text from the file named, or from the standard input for `-`, so a one-off body needs no scratch file; in a
     batch, the text the row gives."""
     if _BATCH[0] and path in _BATCH[0]["texts"]:
         return _BATCH[0]["texts"][path]
     if not path:
         return ""
+    if why := reads_as_text(flag, path):
+        raise Refused(why)
     p = Path(path)
     if path != "-" and p.is_dir():
         raise Refused(f"body file is a directory: {path}")
@@ -3278,10 +3291,12 @@ def cmd_evidence(cfg, recs, a, today):
     return [], [f]
 
 
-def read_rows(source, what="rows"):
+def read_rows(source, what="rows", flag="--from"):
     """The text of a rows file, `-` the standard input; refused where it is no file or cannot be read."""
     if source == "-":
         return sys.stdin.read()
+    if why := reads_as_text(flag, source):
+        raise Refused(why)
     p = Path(source)
     if not p.exists() or p.is_dir():  # a pipe is no regular file, and `--from <(...)` reads it
         raise Refused(f"{what} file not found: {source}")
@@ -3341,11 +3356,11 @@ def move_row(line):
     return string_row(line, ("old", "new"), "{\"old\": \"form:path\", \"new\": \"form:path\"}")
 
 
-def file_rows(source, read):
+def file_rows(source, read, flag="--from"):
     """The rows of FILE (`-`, the standard input), each read by `read`: [(number, what it read)] for those that read, and
     [(number, the line, why)] for those refused.  A row's number is its line's in the file; a blank line is no row."""
     good, bad = [], []
-    for n, line in enumerate(read_rows(source).splitlines(), 1):
+    for n, line in enumerate(read_rows(source, flag=flag).splitlines(), 1):
         if line.strip():
             try:
                 good.append((n, read(line)))
@@ -3379,7 +3394,8 @@ def write_swapped(cfg, recs, held, swaps, today, moved=False):
         append_note(recs[i], today, swap_note(done))
         if not moved:
             clear_crosscheck(recs[i], today, "evidence replaced", fold=True)
-        lift_exception(cfg, recs[i], today)
+        if recs[i]["state"] != "removed":
+            lift_exception(cfg, recs[i], today)
         changed.append(recs[i])
     write_together(cfg, changed)
     return changed
@@ -3424,7 +3440,7 @@ def batch_replace(cfg, recs, source, today):
     """`flow evidence --replace-from FILE`: the rows of FILE (`-`, the standard input) checked first, each as `flow evidence
     ID --replace OLD NEW` checks its own, over the items as the earlier rows left them; then, no row refused, every finding
     written with one note naming its swaps.  Returns the answer's fields, `written` the rows and `replaced` the items."""
-    good, bad = file_rows(source, replace_row)
+    good, bad = file_rows(source, replace_row, "--replace-from")
     refused = [{"row": n, "id": row_said(line, "id"), "msg": msg} for n, line, msg in bad]
     asked = ask_rows(cfg, recs, [(ident, new) for _, (ident, _, new) in good])
     held, swaps = {}, {}
@@ -3469,7 +3485,7 @@ def batch_retire(cfg, recs, source, today):
     ID --retire OLD --reason R` checks its own, over the items as the earlier rows left them, a row that would leave a
     finding none refused; then, no row refused, every finding written with one note naming its retired items.  Returns the
     answer's fields, `written` the rows and `retired` the items."""
-    good, bad = file_rows(source, retire_row)
+    good, bad = file_rows(source, retire_row, "--retire-from")
     refused = [{"row": n, "id": row_said(line, "id"), "msg": msg} for n, line, msg in bad]
     held, gone = {}, {}
     for n, (ident, old, reason) in good:
@@ -3528,8 +3544,8 @@ def moved_item(item, pairs):
 
 
 def batch_move(cfg, recs, given, source, today):
-    """`flow evidence --move OLD NEW` (`given`, the command's pairs) or `--move-from FILE` (`source`): every item of a standing
-    finding under an OLD path swapped for the same item under its NEW, the pairs applied at once and so never chained.  Every
+    """`flow evidence --move OLD NEW` (`given`, the command's pairs) or `--move-from FILE` (`source`): every item of a
+    finding, a removed one too (its new item unresolved), under an OLD path swapped for the same item under its NEW, the pairs applied at once and so never chained.  Every
     pair is checked, every new item resolved as an added one is and no finding left holding one twice; then, nothing
     refused, the findings are written, each with one note.  Returns the answer's fields: `replaced` the items, `unchecked`
     the new items no resolver answered for (`why`, the first one's reason), `unmatched` the pairs that moved nothing."""
@@ -3539,7 +3555,7 @@ def batch_move(cfg, recs, given, source, today):
         return {**({} if n is None else {"row": n}), "old": old, "new": new, "msg": msg}
 
     if source is not None:
-        rows, bad = file_rows(source, move_row)
+        rows, bad = file_rows(source, move_row, "--move-from")
         refused = [bad_pair(n, row_said(line, "old"), row_said(line, "new"), msg) for n, line, msg in bad]
     pairs = {}  # (form, old path) -> (new path, the row, OLD and NEW as written)
     for n, (old, new) in rows:
@@ -3555,7 +3571,7 @@ def batch_move(cfg, recs, given, source, today):
         raise Refused(f"{'the standard input' if source == '-' else source} holds no row, so no pair matches an item: nothing was written")
     moves, matched = {}, set()  # a finding's id -> its items, and (place, new item) for each that moves
     for i, f in sorted(recs.items()):
-        if f.type != "finding" or f["state"] != "standing":
+        if f.type != "finding":
             continue
         items = list(f["evidence"] or [])
         hits = [(at, *m) for at, e in enumerate(items) if (m := moved_item(e, pairs))]
@@ -3564,16 +3580,17 @@ def batch_move(cfg, recs, given, source, today):
             matched.update(key for _, _, key in hits)
     unmatched = [{"old": old, "new": new} for key, (_, _, old, new) in pairs.items() if key not in matched]
     if not matched and not refused:
-        refused = [bad_pair(n, old, new, "no item of a standing finding is under OLD, and no other pair of the run matches one")
+        refused = [bad_pair(n, old, new, "no item of a finding is under OLD, and no other pair of the run matches one")
                    for _, n, old, new in pairs.values()]
-    asked = ask_rows(cfg, recs, [(i, new) for i, (_, hits) in moves.items() for _, new in hits])
+    gone = {i for i in moves if recs[i]["state"] == "removed"}  # its evidence is history, which no resolver is asked about
+    asked = ask_rows(cfg, recs, [(i, new) for i, (_, hits) in moves.items() if i not in gone for _, new in hits])
     held, swaps, unchecked = {}, {}, []
     for i, (items, hits) in moves.items():
         after = list(items)
         for at, new in hits:
             after[at] = new
         times = Counter(map(str, after))
-        for at, new in hits:
+        for at, new in [] if i in gone else hits:
             why = "the finding would hold it twice" if times[new] > 1 else resolve_evidence(cfg, new, *asked, exception=recs[i]["exception"] is not None)
             if why and why.startswith("unchecked"):
                 unchecked.append(why)
@@ -3797,7 +3814,7 @@ def cmd_make(cfg, recs, a, today):
     minted after it (`flow task … --ref T`).  Any open task is closed, held or not: a task never drawn keeps the `drawn` and
     `started` it had, which are null."""
     t = get(recs, a.task, "task", ("open",))
-    text = read_body(a.resolution)
+    text = read_body(a.resolution, "--resolution")
     if not text.strip():
         raise Refused(f"the resolution {'from the standard input' if a.resolution == '-' else a.resolution} is empty: "
                       "a done task says what was done")
@@ -3811,7 +3828,7 @@ def cmd_abort(cfg, recs, a, today):
     if t["started"] is None:
         raise Refused(f"{t.id} was never started: abort takes a task whose work began; `flow remove {t.id} --reason R` drops one that never did")
     if a.resolution:
-        append_note(t, today, "resolution:", read_body(a.resolution))
+        append_note(t, today, "resolution:", read_body(a.resolution, "--resolution"))
     close_task(cfg, recs, t, "aborted", today, a.reason)
     return [], [t]
 
@@ -4060,12 +4077,16 @@ def cmd_block(cfg, recs, a, today):
     """A block: what the record waits on, each item a task's or a question's id, a date alone or words.  It holds while
     one item does; a block that no longer holds is replaced, and one that never would is refused.  A block that holds is
     left as it is unless --add is given: the new items join those that hold, its date kept, its reason replaced, and one
-    dated note says what it read."""
+    dated note says what it read.  With --replace the items and the reason replace those of a block that holds, its date
+    kept, one dated note saying what it read; on a card that is not blocked it is a plain block."""
     r = waitable(recs, a.id)
     holds = blocked_now(cfg, recs, r, today)
-    if holds and not a.add:
+    if a.add and a.replace:
+        raise Refused("block takes --add or --replace, not both")
+    if holds and not (a.add or a.replace):
         raise Refused(f"{r.id} is blocked already, on {', '.join(holds)}: `flow block {r.id} --add --on X --reason \"{REASON_PLACEHOLDER}\"` "
-                      f"adds an item and replaces the reason, `flow unblock {r.id}` takes the block off")
+                      f"adds an item and replaces the reason, `flow block {r.id} --replace --on X --reason \"{REASON_PLACEHOLDER}\"` replaces both, "
+                      f"`flow unblock {r.id}` takes the block off")
     if a.add and not holds:
         raise Refused(f"{r.id} is not blocked: `flow block {r.id} --on X --reason \"{REASON_PLACEHOLDER}\"`, without --add, blocks it")
     ons = [o.strip() for o in a.on]
@@ -4094,6 +4115,12 @@ def cmd_block(cfg, recs, a, today):
         was = r["blocked_by"]
         append_note(r, today, f"block restated; the reason read: {was.get('reason') or 'none'}; the items read: {', '.join(blocked_on(was))}")
         date, ons = was.get("date") or today, holds + ons
+    elif a.replace and holds:
+        was = r["blocked_by"]
+        if (sorted(ons), a.reason) == (sorted(blocked_on(was)), was.get("reason")):  # the items' order says nothing
+            raise Refused(f"{r.id} is blocked on those already, with that reason: nothing to change")
+        append_note(r, today, f"block replaced; the reason read: {was.get('reason') or 'none'}; the items read: {', '.join(blocked_on(was))}")
+        date = was.get("date") or today
     r.fm["blocked_by"] = {"date": date, "on": ons, "reason": a.reason}
     wait_return(r, "blocked")
     if r.type == "question":
@@ -4331,7 +4358,7 @@ def set_row(line):
         ident = [row.get("id") if isinstance(row.get("id"), str) else None, row.get("field") if isinstance(row.get("field"), str) else None]
         for k in ("id", "field", "value"):
             if k not in row:
-                raise Refused(f"the row has no \"{k}\"")
+                raise Refused(f"the row has no \"{k}\": a row is {{\"id\", \"field\", \"value\"}}, a field a row")
         unknown = [k for k in row if k not in SET_ROW_KEYS]
         if unknown:
             raise Refused(f"the row has no key {', '.join(map(json.dumps, unknown))}; its keys are {', '.join(SET_ROW_KEYS)}")
@@ -6151,9 +6178,28 @@ def show_tail(cfg, recs, r, today, count=False, incoming=None, where=None):
     return lines
 
 
-def show_whole(cfg, recs, r, today, incoming=None, where=None):
-    """`flow show --all`: the path, the whole file, the standing and the links, every back-reference one by one."""
-    return "\n".join([rel(cfg, r.path), render(with_rank(r), r.body).rstrip("\n"), "",
+RESTATED_NOTE = re.compile(r"^\d{4}-\d{2}-\d{2} — restated(?:;.*)?; it read:$")  # the first line of the note `flow restate` writes
+
+
+def short_note(id_, note):
+    """A restatement's dated note as `flow show` prints it without --all: the earlier statement it holds said by its length."""
+    head, _, held = note.partition("\n")
+    if not (RESTATED_NOTE.match(head) and held.strip()):
+        return note
+    return (f"{head} (the earlier statement, {len(held.strip())} characters: flow show {id_} --all)"
+            + note[len(note.rstrip("\n")):])
+
+
+def short_body(id_, body):
+    """A body with each restatement's note shortened, the statement and the other notes as they are."""
+    lines = body.split("\n")
+    return "\n".join(lines[:statement_of(body)[1]] + [short_note(id_, n) for n in dated_notes(body)])
+
+
+def show_whole(cfg, recs, r, today, incoming=None, where=None, short=True):
+    """The path, the file, the standing and the links, every back-reference one by one: `flow show --all` with `short` False,
+    and else with the earlier statements of restatements said by their length."""
+    return "\n".join([rel(cfg, r.path), render(with_rank(r), short_body(r.id, r.body) if short else r.body).rstrip("\n"), "",
                       *show_tail(cfg, recs, r, today, incoming=incoming, where=where)])
 
 
@@ -6162,7 +6208,7 @@ def show_parts(cfg, recs, r, today, incoming=None, where=None):
     counted a field where they are many), which are always printed; the statement; and the dated notes, the oldest first."""
     statement, _ = statement_of(r.body)
     return {"id": r.id, "path": rel(cfg, r.path), "front": render(with_rank(r), "").rstrip("\n"), "statement": statement,
-            "notes": [n.strip("\n") for n in dated_notes(r.body)], "tail": show_tail(cfg, recs, r, today, count=True, incoming=incoming, where=where)}
+            "notes": [short_note(r.id, n).strip("\n") for n in dated_notes(r.body)], "tail": show_tail(cfg, recs, r, today, count=True, incoming=incoming, where=where)}
 
 
 def show_build(p, upto=None, shown=0):
@@ -6195,7 +6241,7 @@ def show_text(cfg, recs, r, today, budget=None):
     field where they are many, then the statement, whole where it fits with them and else cut at a line's end, then the dated
     notes, newest first, as many as the room left holds, and one line that counts the others.  The one case the print stands over
     the budget is where those always printed, with the first line of the statement, are over it alone."""
-    whole = show_whole(cfg, recs, r, today)
+    whole = show_whole(cfg, recs, r, today, short=budget is not None)
     if budget is None or len(whole) <= budget:
         return whole
     p = show_parts(cfg, recs, r, today)
@@ -6563,8 +6609,27 @@ def cmd_role(cfg, a):
     return [role_said(x, x["role"] in cfg.role_bindings) for x in rows], {"roles": rows} if a.name is None else rows[0]
 
 
-def no_role(role):
-    return f"{role!r} is no role of the kit's ({', '.join(RUN_ROLES)}) and none bound under [roles]"
+# whose run each of the kit's roles is: `flow run add --help` prints it, and the selftest holds `references/runs.md`'s table to it
+ROLE_WHOSE = {"writer": "the session, or the subagent, that minted a finding or rewrote one's words", "prover": "a prover's run on a handoff",
+              "cold-reader": "the landing's reader of the packet", "second-reader": "a fresh reader of findings' titles and summaries",
+              "other": "any other run"}
+
+
+def role_help(roles):
+    """The roles and what each takes, as the table of `runs.md`: the end of `flow run add --help`.  `roles` is the project's
+    `cfg.roles`, the kit's alone where none was read."""
+    lines = ["the roles, whose run each is and the outcomes it takes:"]
+    for name, words in roles.items():
+        takes = (f"none; a verdict a finding, {', '.join(VERDICTS)}" if name == VERDICT_ROLE else
+                 "any one lowercase word, or none" if words is None else ", ".join(words) or "none")
+        whose = ROLE_WHOSE.get(name, "a role of [roles], the project's own")
+        lines.append(f"  {name}: {whose}; outcomes: {takes}")
+    return "\n".join(lines)
+
+
+def no_role(role, how=True):
+    return (f"{role!r} is no role of the kit's ({', '.join(RUN_ROLES)}) and none bound under [roles]"
+            + (": `[roles.NAME]` in flow.toml binds one" if how else ""))
 
 
 def bad_harness(word):
@@ -6856,7 +6921,7 @@ def run_problems(cfg, recs, today, unread_ids=()):
             elif x["date"][:7] != path.stem:
                 why = f"`date` {x['date']} is of another month than its file"
             elif role not in cfg.roles:
-                why = f"{no_role(role)}: bind `[roles.{role}]` in flow.toml again, a line of the record not being edited"
+                why = f"{no_role(role, False)}: bind `[roles.{role}]` in flow.toml again, a line of the record not being edited"
             elif gone:
                 why = f"no record carries the id {gone[0]!r}"
             elif outcome is not None and not outcome_fits(cfg, role, outcome):
@@ -7712,16 +7777,16 @@ def files_outside(cfg, base):
 FILES_LISTED = 20  # the files `flow report freeze` lists outside the records, then a count
 
 
-def files_lines(files, base):
+def files_lines(files, base, every=False):
     """The section `## Files changed outside the records` as lines, or "Not compared." where `files` is None."""
     L = ["## Files changed outside the records", ""]
     if files is None:
         return L + ["Not compared.", ""]
     if not files:
         return L + [f"No file outside the records changed since `{base[:7]}`.", ""]
-    L += [f"- `{x['path']}` (binary)" if x["added"] is None else f"- `{x['path']}` (+{x['added']} −{x['removed']})" for x in files[:FILES_LISTED]]
-    if len(files) > FILES_LISTED:
-        L += [f"- and {len(files) - FILES_LISTED} more"]
+    L += [f"- `{x['path']}` (binary)" if x["added"] is None else f"- `{x['path']}` (+{x['added']} −{x['removed']})" for x in (files if every else files[:FILES_LISTED])]
+    if not every and len(files) > FILES_LISTED:
+        L += [f"- and {len(files) - FILES_LISTED} more: flow report freeze --all lists each"]
     return L + [""]
 
 
@@ -7882,7 +7947,32 @@ def report_whatsnext(cfg, recs, a, today):
 FINDINGS_ROWS = 10
 # The kinds of change of a finding the freeze's report groups by, in its order.
 FINDING_CHANGES = ("evidence added or swapped", "evidence retired", "exception set", "exception removed", "crosscheck written", "crosscheck cleared",
-                   "title or summary changed", "value changed", "removed", "other")
+                   "title or summary changed", "value changed", "removed", "references changed", "tags changed", "a note added", "other")
+# The kinds of change of a closed card whose state did not change, which the freeze's report groups by where they are many.
+CLOSED_CHANGES = ("a note added", "references changed", "tags changed", "other")
+
+
+def new_notes(was, now):
+    """The dated notes of `now`'s body that `was`'s lacked, in the body's order."""
+    old = set(dated_notes(was.body))
+    return [n for n in dated_notes(now.body) if n not in old]
+
+
+def linked_changes(was, now):
+    """`references changed` and `tags changed`, each where the record holds another set of them."""
+    return [f"{field} changed" for field in ("references", "tags") if set(map(str, was[field] or [])) != set(map(str, now[field] or []))]
+
+
+def closed_changes(was, now):
+    """The kinds of CLOSED_CHANGES of a card closed at the base and now in the same state, and its clause: the first sentence of the
+    newest note it gained, else what of its links changed; None where neither."""
+    fresh, linked = new_notes(was, now), linked_changes(was, now)
+    if fresh:
+        text = re.sub(r"^\d{4}-\d{2}-\d{2} — (?:returned: |passed from \S+ to \S+: |resolution:\s*|note:\s*)?", "", fresh[-1])
+        clause = first_sentence(text).rstrip(".") or None
+    else:
+        clause = "; ".join(linked) or None
+    return (["a note added"] if fresh else []) + linked or ["other"], clause
 
 
 def finding_changes(was, now):
@@ -7907,6 +7997,11 @@ def finding_changes(was, now):
         got.append("value changed")
     if now["state"] == "removed":
         got.append("removed")
+    # a change of evidence, exception, crosscheck, title, summary or value may write a dated note of its own: a note beside none of them is the person's
+    explained = set(got) & set(FINDING_CHANGES[:FINDING_CHANGES.index("removed")])
+    if new_notes(was, now) and not explained:
+        got.append("a note added")
+    got += linked_changes(was, now)
     got.sort(key=FINDING_CHANGES.index)
     return got or ["other"]
 
@@ -7914,7 +8009,7 @@ def finding_changes(was, now):
 def report_freeze(cfg, recs, a, today):
     data, base, was = report_data(cfg, recs, a, today, True)
     compared = data["compared"]
-    rows = []
+    rows, same = [], {}  # `same`: the kinds of change of each closed card whose state did not change
     if compared:
         for i in sorted(set(recs) | set(was)):
             r, w = recs.get(i), was.get(i)
@@ -7933,7 +8028,10 @@ def report_freeze(cfg, recs, a, today):
                                   (", rank " + str(r["rank"]) if isinstance(r["rank"], int) else ", unranked") if r.type in CARDS else "")
             else:
                 change = f"{was_w} → {now_w}"
-            clause = "minted" if new else clause_of(r, w)
+            if closed and not new and w.type == r.type and w["state"] == r["state"]:
+                same[i], clause = closed_changes(w, r)
+            else:
+                clause = "minted" if new else clause_of(r, w)
             if not new and w.type == "finding" and w["state"] == "standing":  # an addition writes no note: the report names the items no new note names
                 old_notes = set(dated_notes(w.body))
                 gained = [n for n in dated_notes(r.body) if n not in old_notes]
@@ -7958,7 +8056,8 @@ def report_freeze(cfg, recs, a, today):
             kinds[k].append(i)
     data["finding_groups"] = [{"kind": k, "count": len(ids), "ids": ids} for k, ids in kinds.items() if ids]
     grouped = len(stood) > FINDINGS_ROWS and not a.all
-    shown = [x for x in rows if not (grouped and x["id"] in set(stood))]
+    folded = len(same) > FINDINGS_ROWS and not a.all
+    shown = [x for x in rows if not (grouped and x["id"] in set(stood) or folded and x["id"] in same)]
     data["groups"] = ["closed", "held", "returned", "new", "other"]
     data["checklist"] = list(SESSION_STEPS)
     items = inbox_items(cfg)
@@ -7978,15 +8077,20 @@ def report_freeze(cfg, recs, a, today):
         L += [f"Not compared: {data['not_compared']}; the cards held now are listed, and no change is computed.", ""]
     if rows:
         cells = [[tick(x["id"]), x["title"], x["change"], x["clause"] or f"{REPORT_MARK} what happened"] for x in shown]
+        if folded:  # one row a kind of change in place of the rows of the closed cards whose state did not change
+            cells += [[count_of(n, "closed card"), k, "unchanged", ""] for k in CLOSED_CHANGES if (n := sum(k in v for v in same.values()))]
         if grouped:  # one row a kind of change in place of the rows of the findings that stood at the base
-            cells += [[count_of(g["count"], "finding"), g["kind"], "→ removed" if g["kind"] == "removed" else "standing → standing", ""] for g in data["finding_groups"]]
+            cells += [[count_of(g["count"], "finding"), g["kind"], "standing → removed" if g["kind"] == "removed" else "standing → standing", ""] for g in data["finding_groups"]]
         L += report_table(["Card", "Title", "Was → now", "What happened"], cells) + [""]
+        if folded:
+            L += [f"The closed cards whose state did not change, {len(same)} of them, are one row a kind of change, a card under each kind that applies; "
+                  "`flow report freeze --all` lists each.", ""]
         if grouped:
             L += [f"The findings that stood at the base and changed, {len(stood)} of them, are one row a kind of change, a finding under each kind that applies; "
                   "`flow report freeze --all` lists each.", ""]
     else:
         L += [f"No card changed since `{base[:7]}`." if compared else "No card is held.", ""]
-    L += files_lines(data["files"] if compared else None, base or "")
+    L += files_lines(data["files"] if compared else None, base or "", a.all)
     L += ["## Needs you", "", f"{REPORT_MARK} what needs the person, one item a line, or nothing", "", "## Also done", "",
           f"{REPORT_MARK} what is no card, one item a line: what the sweep corrected, a memory note, an archive, a message sent, or nothing", "",
           "## Checklist", ""]
@@ -8176,7 +8280,7 @@ def cmd_log_add(cfg, a, today):
     """The entry FILE holds, reflowed, at the top of the log: refused when it does not open with its dated
     heading and its State paragraph, or is older than the top entry.  Returns (files written, what was done)."""
     log = bound_log(cfg)
-    lines = read_body(a.file).strip("\n").split("\n")
+    lines = read_body(a.file, "FILE").strip("\n").split("\n")
     m = LOG_ENTRY.match(lines[0])
     if not m or not is_date(m.group(1)):
         raise Refused(f"{a.file}: an entry opens with its heading, `## YYYY-MM-DD — headline`, not {lines[0]!r}")
@@ -8600,6 +8704,8 @@ def cmd_reflow(cfg, a):
                 raise Refused(f"{f}: not UTF-8 ({e.reason} at byte {e.start})")
             problems += reflow_problems(cfg, text, lambda n, f=f: f"{rel(cfg, f)}:{n}", library_entries(bound, f, text))
         return problems, f"{len(files)} file(s) read; reflow via {cfg.reflow_source}" + (f"; {left}" if left else "")
+    if why := reads_as_text("DRAFT", a.as_[1]):
+        raise NotRun(why)
     dest, draft = map(Path, a.as_)
     if not draft.exists() or draft.is_dir():  # a pipe is no regular file, and read_body reads it
         raise NotRun(f"{draft}: no such file")
@@ -9796,7 +9902,7 @@ class SubParser(argparse.ArgumentParser):
 
 
 @functools.cache  # built once a process: a selftest runs thousands of commands, and a build asks gettext for every option
-def build_parser():
+def build_parser(roles=None):
     ap = argparse.ArgumentParser(prog="flow", description=__doc__.splitlines()[0])
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--root")
@@ -9867,7 +9973,7 @@ def build_parser():
                         "{\"id\": \"finding-0012\", \"old\": \"form:target\", \"reason\": \"why\"}, each checked as --retire --reason checks it, "
                         "a row that would leave a finding no evidence refused; one bad row refuses the run")
     p.add_argument("--move", nargs=2, action="append", metavar=("OLD", "NEW"),
-                   help="a path's move, alone, OLD and NEW each form:path with no `#`: in every standing finding, each item under OLD, by whole "
+                   help="a path's move, alone, OLD and NEW each form:path with no `#`: in every finding, a removed one too, each item under OLD, by whole "
                         "path components, is swapped for the same item under NEW; repeatable, the longest OLD winning and the pairs applied at once; "
                         "all or none")
     p.add_argument("--move-from", dest="move_from", metavar="FILE",
@@ -9890,6 +9996,8 @@ def build_parser():
     p = sp.add_parser("unpark", help="a parked card back to waiting no more; the tag revival-owner, if it carries it, is removed"); p.add_argument("id"); p.add_argument("--note")
     p = sp.add_parser("block"); p.add_argument("id")
     p.add_argument("--add", action="store_true", help="the items join the block that holds: its date kept, its reason replaced, a dated note saying what it read")
+    p.add_argument("--replace", action="store_true", help="the items and the reason replace those of the block that holds: its date kept, a dated note saying what it read; "
+                   "on a card not blocked, a plain block")
     p.add_argument("--on", required=True, action="extend", nargs="+", metavar="X",
                    help="one item or more, each a task's or a question's id, a date alone (YYYY-MM-DD) or words; repeatable")
     p.add_argument("--reason", required=True)
@@ -9981,7 +10089,8 @@ def build_parser():
     of_session = "the session's id; CLAUDE_CODE_SESSION_ID where not given"
     q = rp.add_parser("pending", help="the subagents that stopped and have no line in the record"); q.add_argument("--session", metavar="ID", help=of_session)
     q.add_argument("--all", action="store_true", help="the project's other sessions on this machine too, and the recorded runs with no outcome yet")
-    q = rp.add_parser("add", help="a line a run: the subagents named, --rest every pending one, with neither the session itself")
+    q = rp.add_parser("add", help="a line a run: the subagents named, --rest every pending one, with neither the session itself",
+                      formatter_class=argparse.RawDescriptionHelpFormatter, epilog=role_help(dict(roles or RUN_ROLES.items())))
     q.add_argument("agent", nargs="*", metavar="AGENT", help="an agent's id, or a prefix of exactly one: of the session's spool, else of the project's other sessions or of the record")
     q.add_argument("--role", required=True, help="writer, prover, cold-reader, second-reader, other or a role of the project's `[roles]`")
     q.add_argument("--for", dest="for_", nargs="+", action="extend", metavar="ID", help="the records the run worked on or read")
@@ -10031,8 +10140,9 @@ def build_parser():
     p = sp.add_parser("report", help="the frame of the report of `whatsnext` or `freeze`: the tables and statuses the script computes, a marked place for each line that is the agent's")
     p.add_argument("which", choices=("whatsnext", "freeze"), help="the report")
     p.add_argument("--since", metavar="REV", help="the base revision to compare the records with: HEAD for whatsnext, the previous freeze for the freeze (the commit in which the newest committed Freeze paragraph first appeared; where none is committed, the log's newest committed entry, said in a line after `Compared with`, and in `base_note` under --json)")
-    p.add_argument("--all", action="store_true", help="freeze: a row of its own for every finding that stood at the base and changed, where there are more than "
-                   f"{FINDINGS_ROWS} and they are otherwise one row a kind of change; under --json the rows are always all there")
+    p.add_argument("--all", action="store_true", help="freeze: a row of its own for every finding that stood at the base and changed and for every closed card whose state did not "
+                   f"change, where either are more than {FINDINGS_ROWS} and otherwise one row a kind of change, and every file changed outside the "
+                   "records; under --json the rows and the files are always all there")
     p.add_argument("--top", type=int, default=REPORT_TOP, help="whatsnext: the cards `Next by rank` lists (five where not given)")
     p = sp.add_parser("artifacts", help="every repository path a record refers to, with the records naming it")
     p.add_argument("--uncited", metavar="PATH", help="instead, the places of one Markdown document (headings, numbered statements, table rows) that no finding's evidence anchors to")
@@ -10543,6 +10653,24 @@ def batch_lint(cfg, wrote):
     return found
 
 
+def shared_lines(rows):
+    """The lines of a batch's rows as [(a line with its indented lines, the rows that print it)], in the order first printed: a
+    line several rows print in the same words is said once."""
+    said = {}
+    for r in rows:
+        blocks = []
+        for ln in r["lines"]:
+            if ln[:1].isspace() and blocks:
+                blocks[-1].append(ln)
+            else:
+                blocks.append([ln])
+        for block in blocks:
+            at = said.setdefault(tuple(block), [])
+            if r["row"] not in at:
+                at.append(r["row"])
+    return list(said.items())
+
+
 def run_batch(cfg, a, rows, today, as_json, quiet):
     """`flow batch FILE`: each row one transition, in the file's order, a later row reading what an earlier one wrote; written
     whole or not at all, every refused row named, markdownlint and the index once."""
@@ -10638,9 +10766,10 @@ def run_batch(cfg, a, rows, today, as_json, quiet):
     if as_json and not quiet:
         print(json.dumps(out, ensure_ascii=False, indent=1))
     elif not quiet:
-        for r in out["rows"]:
-            for ln in r["lines"]:
-                print(f"row {r['row']}: {ln}")
+        for block, at in shared_lines(out["rows"]):
+            head = f"row {at[0]}" if len(at) == 1 else f"rows {', '.join(map(str, at))}"
+            for ln in block:
+                print(f"{head}: {ln}")
         for r in out["refused"]:
             print(f"row {r['row']}{', ' + r['do'] if r['do'] else ''}: {r['msg']}", file=sys.stderr)
         for x in out.get("naming_removed", []):
@@ -10682,7 +10811,7 @@ def dispatch(cfg, argv, today=None, as_json=False, quiet=False):
     if a.cmd == "batch":
         today, as_json = today or a.today or dt.date.today().isoformat(), as_json or a.json
         try:
-            rows = batch_rows(read_rows(a.file))  # read before the lock: a slow pipe holds up no other writer
+            rows = batch_rows(read_rows(a.file, flag="FILE"))  # read before the lock: a slow pipe holds up no other writer
             if not rows:
                 raise Refused(f"{'the standard input' if a.file == '-' else a.file} holds no row: nothing was written")
             _SAID[0] = NOTHING
@@ -10779,7 +10908,9 @@ def _dispatch(cfg, a, today, as_json, quiet):
                              f"{x['old']} → {x['new']}" if x.get("old") is not None and x.get("new") is not None else None)
                     emit(f"  {', '.join(w for w in where if w)}: {x['msg']}")
             elif moving:
-                emit(f"flow evidence {run}: {res['replaced']} item(s) swapped in {len(res['changed'])} finding(s){refreshed}")
+                removed = sum(r["state"] == "removed" for r in res["changed"])
+                emit(f"flow evidence {run}: {res['replaced']} item(s) swapped in {len(res['changed'])} finding(s)"
+                     + (f", {removed} of them removed" if removed else "") + refreshed)
             else:
                 done = f"{res['added']} item(s) added to" if a.from_file is not None else f"{res['retired']} item(s) retired from" \
                     if a.retire_from is not None else f"{res['replaced']} item(s) replaced in"
@@ -11434,7 +11565,11 @@ def _main():
         refused(rest[0], msg, known.json)
         return 2
     if "-h" in rest or "--help" in rest:  # a subcommand's flags need none either
-        build_parser().parse_args(rest)
+        roles = None
+        if rest[:2] == ["run", "add"]:  # its help lists the project's own roles, where its bindings read
+            with contextlib.suppress(Refused, OSError):
+                roles = tuple(Config(Path(known.root).resolve() if known.root else find_root(os.getcwd())).roles.items())  # the parser is cached
+        build_parser(roles).parse_args(rest)
         return 0
     if rest and rest[0] == "init":
         a = build_parser().parse_args(["init"] + rest[1:])
