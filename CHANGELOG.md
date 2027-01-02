@@ -4,6 +4,16 @@ Each release is a tag; the version is read from the tag and the version fields `
 
 ## Unreleased
 
+**Upgrading**: move the plugins and the hooks' `rev` together, as [Install](docs/install.md#following-the-releases) says, and restart; no record changes and no check newly fails.
+`flow report freeze` prints a fifth item under its checklist, `the second read`, which the script answers where a base was compared: the findings new or reworded since the base that carry no read.
+A script of a project's own that reads the report meets the key `unread` under `--json`, a finding read again under `crosscheck written` where it was under `a note added`, and a finding's row that says its kinds of change where it read `AGENT: what happened`.
+
+The `research` plugin:
+
+- The freeze's report has a fifth checklist item, the second read, naming the findings new or reworded since the base that carry no read; under `--json`, `unread`.
+- A single row of a finding in the freeze's report says its kinds of change where no note gives a clause and a named kind covers the change, such as `title or summary changed`.
+- A finding read again is counted under `crosscheck written` in the freeze's report, not `a note added`.
+
 ## v0.20.1 — 2027-01-02
 
 **Upgrading**: move the plugins and the hooks' `rev` together, as [Install](docs/install.md#following-the-releases) says, and restart; no record changes and no check newly fails.

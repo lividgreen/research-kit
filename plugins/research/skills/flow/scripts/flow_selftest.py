@@ -5790,6 +5790,10 @@ def section_24():
                    and kind(summary="S2", value="high") == ["title or summary changed", "value changed"]
                    and kind(evidence=["b"], crosscheck={"by": "w"}, state="removed") == ["evidence added or swapped", "crosscheck written", "removed"]
                    and kind(tags=["x"]) == ["tags changed"] and kind() == ["other"] and finding_changes(base_f, None) == ["removed"])
+            read_f = Fields({**base_f, "crosscheck": {"by": "w", "date": "d1"}})
+            expect("a crosscheck whose reader or day differs from the base's is written again, an equal one with no note of its own not",
+                   all(finding_changes(read_f, Fields({**read_f, "crosscheck": c})) == ["crosscheck written"] for c in ({"by": "x", "date": "d1"}, {"by": "w", "date": "d2"}))
+                   and finding_changes(read_f, Fields(read_f)) == ["other"])
 
             # an impossible question and a removed finding read their own clause; a retire and an addition are named
             js13(["impossible", q4, "--by", fin])
@@ -9433,7 +9437,7 @@ def section_41():
     # the flow's small faults: the freeze report's rows, a batch's shared lines, a move in a removed finding, a text where a
     # file is asked, the roles in `run add --help`, `block --replace`, `set --from`'s row, a restated card's show
     with tempfile.TemporaryDirectory() as tmp:
-        for name, cases in (("faults", fault_cases), ("report", report_row_cases)):
+        for name, cases in (("faults", fault_cases), ("report", report_row_cases), ("second-read", second_read_cases)):
             root = Path(tmp) / name
             root.mkdir()
             do_init(root, build_parser().parse_args(["init", "--log", "LOG.md"]))
@@ -9574,6 +9578,75 @@ def fault_cases(root):
            broken.returncode == 0 and "\n  other: " in broken.stdout and "auditor" not in broken.stdout)
     (root / "flow.toml").write_text(toml, encoding="utf-8")
     expect("the refusal of a name that is no role says how one is bound", "`[roles.NAME]` in flow.toml" in refusal_of(cfg, ["role", "judge"]))
+
+
+def second_read_cases(root):
+    if not shutil.which("git"):
+        print("  --  the freeze report's second read not tested: git is not on PATH")
+        return
+    cfg = Config(root)
+    (root / "doc.md").write_text("# D\n", encoding="utf-8")
+    js = lambda argv, day="2026-09-01": dispatched(cfg, argv, today=day, as_json=True, quiet=True)[1]
+    g = lambda *argv: subprocess.run(["git", "-c", "user.name=flow", "-c", "user.email=flow@selftest", "-c", "commit.gpgsign=false",
+                                      "-c", "core.hooksPath=/dev/null", *argv], cwd=root, capture_output=True, text=True)
+    report = lambda *more: text_of(cfg, ["report", "freeze", *more], day="2026-09-02").splitlines()
+    data = lambda: js(["report", "freeze"], "2026-09-02")
+    item = lambda lines: [l for l in lines if l.startswith("- the second read")]
+    mint = lambda n, ev="reference:doc.md": js(["finding", f"Finding {n}", "--summary", "S.", "--evidence", ev])["created"][0]
+    (root / "note.md").write_text("Opened the page.\n", encoding="utf-8")
+    read = lambda f, by, day="2026-09-01": js(["crosscheck", f, "--by", by, "--body", str(root / "note.md")], day)
+    reworded = lambda f: js(["set", f, "summary", "Said in other words."], "2026-09-02")
+    a, b, d, e, noted = (mint(n) for n in ("a", "b", "d", "e", "noted"))
+    machine = mint("machine", "stated")
+    by_hand = mint("by hand")
+    read(d, "one reader")
+    read(e, "one reader")
+    (root / "LOG.md").write_text("## 2026-09-01 — seeded\n\n**State.** Seeded.\n", encoding="utf-8")
+    expect("with no base the second read is the agent's, and `unread` null",
+           item(report()) == ["- the second read: AGENT: the answer"] and data()["unread"] is None)
+    g("init", "-q")
+    g("add", "-A")
+    g("commit", "-q", "-m", "base")
+    lines = report()
+    expect("where no finding lacks a read the item says so with no mark, after the session's four, and `unread` is empty",
+           item(lines) == ["- the second read: no finding new or reworded since the base lacks one"] and data()["unread"] == []
+           and lines.index(item(lines)[0]) == lines.index(f"- {SESSION_STEPS[-1]}: AGENT: the answer") + 1 and data()["checklist"] == list(SESSION_STEPS))
+    for f in (a, b, machine, noted):
+        reworded(f)
+    path = next(root.rglob(f"{by_hand}*.md"))
+    path.write_text(path.read_text(encoding="utf-8").rstrip("\n") + "\nA line written by hand.\n", encoding="utf-8")
+    (root / "note.md").write_text("A remark of the person's.\n", encoding="utf-8")
+    js(["note", noted, "--body", str(root / "note.md")], "2026-09-02")
+    (root / "note.md").write_text("Read again.\n", encoding="utf-8")
+    read(b, "another reader", "2026-09-02")
+    read(d, "another reader")
+    (root / "note.md").write_text("Read once more.\n", encoding="utf-8")
+    read(e, "one reader")
+    cfg.resolvers["stated"] = (["x"], "the case's own")  # a form a command resolves: machine-checked
+    fresh = mint("fresh")
+    cells = {l.split("|")[1].strip(" `"): l.split("|")[4].strip() for l in report() if l.startswith("| `finding")}
+    got = data()
+    want = sorted([a, noted, fresh])
+    expect("the item names the new and reworded findings with no read, a machine-checked one and one read after its words left out",
+           item(report()) == [f"- the second read: 3 finding(s) new or reworded since the base carry no read, {', '.join(want)}: "
+                              "AGENT: read in this freeze, or why each was not"] and got["unread"] == want)
+    expect("a single row of a reworded summary reads its kind of change, and a row with a note's clause keeps it",
+           cells[a] == "title or summary changed" and cells[noted] == "A remark of the person's")
+    expect("a single row whose change no named kind covers leaves its clause the agent's",
+           cells[by_hand] == "AGENT: what happened" and {"kind": "other", "count": 1, "ids": [by_hand]} in got["finding_groups"])
+    kinds = {x["kind"]: x["ids"] for x in got["finding_groups"]}
+    expect("a finding read again, by another reader or by the same on the same day, is `crosscheck written` and no `a note added`",
+           kinds["crosscheck written"] == sorted([b, d, e]) and not {b, d, e} & set(kinds.get("a note added", [])))
+    del cfg.resolvers["stated"]
+    expect("a finding of no machine-checked form is counted", data()["unread"] == sorted([a, noted, fresh, machine]))
+    more = [mint(f"more {n}") for n in range(8)]
+    ids = sorted([a, noted, fresh, machine, *more])
+    expect("more than ten ids are cut, with a count and the flag that lists each",
+           item(report()) == [f"- the second read: 12 finding(s) new or reworded since the base carry no read, {', '.join(ids[:10])} and 2 more (`flow report freeze --all` lists each): "
+                              "AGENT: read in this freeze, or why each was not"])
+    expect("--all prints every id, and `unread` holds all of them",
+           item(report("--all")) == [f"- the second read: 12 finding(s) new or reworded since the base carry no read, {', '.join(ids)}: "
+                                     "AGENT: read in this freeze, or why each was not"] and data()["unread"] == ids)
 
 
 def report_row_cases(root):

@@ -1958,6 +1958,16 @@ def forms_of(r):
     return sorted({f for f in (evidence_form(e) for e in r["evidence"] or []) if f})
 
 
+def lacks_crosscheck(r):
+    """A standing finding that carries no crosscheck: what `flow find --crosscheck none` lists."""
+    return r.type == "finding" and r["state"] == "standing" and r["crosscheck"] is None
+
+
+def owes_crosscheck(cfg, r):
+    """A finding that lacks a crosscheck and carries no machine-checked form: what `flow find --crosscheck owed` lists."""
+    return lacks_crosscheck(r) and not set(forms_of(r)) & set(cfg.machine_checked)
+
+
 def known_forms(cfg):
     """The forms the flow knows, which a finding under an exception may carry beside [evidence] forms: the five it ships, any
     form bound under [evidence.resolvers], and the project's own."""
@@ -5244,8 +5254,7 @@ def cmd_find(cfg, recs, a, today):
             continue
         if a.exception and (r.type != "finding" or r["exception"] is None):
             continue
-        if a.crosscheck and (r.type != "finding" or r["state"] != "standing" or r["crosscheck"] is not None
-                             or (a.crosscheck == "owed" and set(forms_of(r)) & set(cfg.machine_checked))):
+        if a.crosscheck and not (owes_crosscheck(cfg, r) if a.crosscheck == "owed" else lacks_crosscheck(r)):
             continue
         if a.tag and a.tag not in (r["tags"] or []):
             continue
@@ -7975,6 +7984,21 @@ def closed_changes(was, now):
     return (["a note added"] if fresh else []) + linked or ["other"], clause
 
 
+def read_again(was, now):
+    """Whether a crosscheck set at the base was written again: its `by` or its `date` differs, or, the two equal, the finding
+    gained a note of the form `set_crosscheck` writes for them, its first line alone."""
+    old, new = was["crosscheck"], now["crosscheck"]
+    if old is None or new is None:
+        return False
+    if old != new:
+        return True
+    if not isinstance(new, dict):
+        return False
+    head = f"{new.get('date')} — crosscheck by {new.get('by')}:"
+    count = lambda r: sum(n.split("\n")[0] == head for n in dated_notes(r.body))
+    return count(now) > count(was)
+
+
 def finding_changes(was, now):
     """The kinds of FINDING_CHANGES a finding's fields at the base (`was`) and now (`now`, None where its file is gone) show, each
     that applies; `other` where it differs and none of the rest names it."""
@@ -7991,6 +8015,8 @@ def finding_changes(was, now):
             got.append(f"{word} {'set' if field == 'exception' else 'written'}")
         elif was[field] is not None and now[field] is None:
             got.append(f"{word} {'removed' if field == 'exception' else 'cleared'}")
+    if read_again(was, now):
+        got.append("crosscheck written")
     if was["title"] != now["title"] or was["summary"] != now["summary"]:
         got.append("title or summary changed")
     if was["value"] != now["value"]:
@@ -8004,6 +8030,26 @@ def finding_changes(was, now):
     got += linked_changes(was, now)
     got.sort(key=FINDING_CHANGES.index)
     return got or ["other"]
+
+
+def unread_since(cfg, recs, was):
+    """The findings that owe a crosscheck and are new since the base's records `was`, or whose evidence gained an item or whose
+    title or summary changed since, by id."""
+    words = {"evidence added or swapped", "title or summary changed"}
+    return [i for i, r in sorted(recs.items()) if owes_crosscheck(cfg, r) and (i not in was or words & set(finding_changes(was[i], r)))]
+
+
+def second_read_line(unread, every=False):
+    """The checklist's item the script answers: the findings of `unread`, None where no base was compared."""
+    if unread is None:
+        return f"- the second read: {REPORT_MARK} the answer"
+    if not unread:
+        return "- the second read: no finding new or reworded since the base lacks one"
+    ids = ", ".join(unread if every else unread[:FINDINGS_ROWS])
+    if not every and len(unread) > FINDINGS_ROWS:
+        ids += f" and {len(unread) - FINDINGS_ROWS} more (`flow report freeze --all` lists each)"
+    return (f"- the second read: {len(unread)} finding(s) new or reworded since the base carry no read, {ids}: "
+            f"{REPORT_MARK} read in this freeze, or why each was not")
 
 
 def report_freeze(cfg, recs, a, today):
@@ -8033,9 +8079,12 @@ def report_freeze(cfg, recs, a, today):
             else:
                 clause = "minted" if new else clause_of(r, w)
             if not new and w.type == "finding" and w["state"] == "standing":  # an addition writes no note: the report names the items no new note names
+                noted = clause is not None
                 old_notes = set(dated_notes(w.body))
                 gained = [n for n in dated_notes(r.body) if n not in old_notes]
                 added = [x for x in dict.fromkeys(r["evidence"] or []) if x not in set(w["evidence"] or []) and not any(f"`{x}`" in n for n in gained)]
+                if not noted:  # no note gives a clause: the kinds of change that name one do, the addition left to the words that name its items
+                    clause = ", ".join(k for k in finding_changes(w, r) if k != "other" and not (added and k == "evidence added or swapped")) or None
                 if added:
                     said = "evidence " + ", ".join(tick(x) for x in added) + " added"
                     clause = f"{clause}; {said}" if clause else said
@@ -8060,6 +8109,7 @@ def report_freeze(cfg, recs, a, today):
     shown = [x for x in rows if not (grouped and x["id"] in set(stood) or folded and x["id"] in same)]
     data["groups"] = ["closed", "held", "returned", "new", "other"]
     data["checklist"] = list(SESSION_STEPS)
+    data["unread"] = unread_since(cfg, recs, was) if compared else None
     items = inbox_items(cfg)
     data["inbox"] = {"items": None if items is None else len(items), "line": report_inbox_line(cfg)}
     data["files"] = files_outside(cfg, base) if compared else []
@@ -8095,6 +8145,7 @@ def report_freeze(cfg, recs, a, today):
           f"{REPORT_MARK} what is no card, one item a line: what the sweep corrected, a memory note, an archive, a message sent, or nothing", "",
           "## Checklist", ""]
     L += [f"- {s}: {REPORT_MARK} the answer" for s in SESSION_STEPS]
+    L += [second_read_line(data["unread"], a.all)]
     L += ["", f"{REPORT_MARK} the clean items may share one line", "", "## Next session starts with", "",
           f"{REPORT_MARK} one line, the inbox's directive or the State paragraph's next action (the inbox: {data['inbox']['line']})"]
     return data, L
@@ -10141,8 +10192,8 @@ def build_parser(roles=None):
     p.add_argument("which", choices=("whatsnext", "freeze"), help="the report")
     p.add_argument("--since", metavar="REV", help="the base revision to compare the records with: HEAD for whatsnext, the previous freeze for the freeze (the commit in which the newest committed Freeze paragraph first appeared; where none is committed, the log's newest committed entry, said in a line after `Compared with`, and in `base_note` under --json)")
     p.add_argument("--all", action="store_true", help="freeze: a row of its own for every finding that stood at the base and changed and for every closed card whose state did not "
-                   f"change, where either are more than {FINDINGS_ROWS} and otherwise one row a kind of change, and every file changed outside the "
-                   "records; under --json the rows and the files are always all there")
+                   f"change, where either are more than {FINDINGS_ROWS} and otherwise one row a kind of change, every file changed outside the "
+                   "records and every id of the checklist's second read; under --json the rows and the files are always all there")
     p.add_argument("--top", type=int, default=REPORT_TOP, help="whatsnext: the cards `Next by rank` lists (five where not given)")
     p = sp.add_parser("artifacts", help="every repository path a record refers to, with the records naming it")
     p.add_argument("--uncited", metavar="PATH", help="instead, the places of one Markdown document (headings, numbered statements, table rows) that no finding's evidence anchors to")
