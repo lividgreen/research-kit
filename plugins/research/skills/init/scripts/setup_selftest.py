@@ -811,6 +811,14 @@ def selftest_run():
                local_kit_hooks((bare / ".pre-commit-config.yaml").read_text(encoding="utf-8")) == ["kit-flow", "kit-lib"]
                and "`kit-flow`, `kit-lib`" in " ".join(pins(bare, v)["commands"]) and "`lint`" not in " ".join(pins(bare, v)["commands"]))
         (bare / ".pre-commit-config.yaml").write_text(f"repos:\n- repo: https://github.com/lividgreen/research-kit\n  rev: v{v}\n- repo: local\n  hooks:\n  - id: x\n    entry: scripts/kit.py flow check\n", encoding="utf-8")
+        plain_steps = [c for c in lp["commands"] if c.startswith("replace the local hooks")]
+        kept = (bare / ".pre-commit-config.yaml").read_text(encoding="utf-8")
+        (bare / ".pre-commit-config.yaml").write_text(
+            "repos:\n  - repo: local\n    hooks:\n      - id: cites\n        entry: python3 kit/library.py citecheck\n        language: system\n", encoding="utf-8")
+        cites = [c for c in pins(bare, v)["commands"] if c.startswith("replace the local hooks `cites`")]
+        expect("a local hook that runs citecheck is replaced with `library-citecheck` named, which is else no part of the proposal",
+               len(cites) == 1 and "`library-citecheck`" in cites[0] and not any("citecheck" in c for c in plain_steps), str(cites))
+        (bare / ".pre-commit-config.yaml").write_text(kept, encoding="utf-8")
         expect("the kit's hooks pinned by rev beside a local hook leave no step to replace local hooks", pins(bare, v)["ok"] and not any("local hooks" in c for c in pins(bare, v)["commands"]))
         (bare / ".pre-commit-config.yaml").write_text("# research-kit\nrepos: []\n", encoding="utf-8")
         expect("a config naming the kit only in a comment pins nothing, and claims no local hooks",

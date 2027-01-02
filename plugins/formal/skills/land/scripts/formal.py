@@ -1313,7 +1313,8 @@ def do_handback(cfg, base, handoff):
     to_private, to_public = sorted(b_pub & h_priv), sorted(b_priv & h_pub)
     fld_add, fld_rm = sorted(h_fld - b_fld), sorted(b_fld - h_fld)
     mod_delta = {m: (b_mod.get(m), h_mod.get(m)) for m in set(b_mod) | set(h_mod) if b_mod.get(m) != h_mod.get(m)}
-    inst = instantiations(new_pub + new_priv, b_pub)
+    inst = instantiations(new_pub, b_pub)
+    helpers = sorted(n for ns in instantiations(new_priv, b_pub).values() for n in ns)  # counted, not listed
     # an axiom is new where it is among the new declarations or, the base manifest having the section, where the
     # base listed none of that name: against a base of an older generator every axiom it had would read new
     b_axioms = {r.name for r in base_rows if r.kind == "axiom"}
@@ -1351,13 +1352,16 @@ def do_handback(cfg, base, handoff):
     if fld_add or fld_rm:
         block("FIELDS added", fld_add)
         block("FIELDS removed", fld_rm)
-    if inst:
-        print(f"\nINSTANTIATIONS of an existing generic ({sum(len(v) for v in inst.values())}) — a document boundary "
+    if inst or helpers:
+        print(f"\nINSTANTIATIONS of an existing generic ({sum(len(v) for v in inst.values()) or '0 public'}) — a document boundary "
               "that says 'at X alone' is what these falsify:")
         for g, ns in sorted(inst.items()):
             print(f"  {g}")
             for n in ns:
                 print(f"    <- {n}")
+        if helpers:
+            print(f"  and {len(helpers)} private name(s) of that shape, more likely helpers: {', '.join(helpers[:3])}"
+                  + (", …" if len(helpers) > 3 else ""))
     if mod_delta:
         print(f"\nMODULE COUNTS changed ({len(mod_delta)}):")
         for m, (a, b) in sorted(mod_delta.items()):
@@ -1402,7 +1406,7 @@ def do_handback(cfg, base, handoff):
     lost = set(to_private) | set(removed) | set(fld_rm)
     touched_names = {n for n in h_all | b_all | h_fld | b_fld if (h_module_of.get(n) or b_module_of.get(n)) in touched}
     print(f"\nTOUCHED MODULES ({len(touched)}): {', '.join(sorted(touched)) or '-'}")
-    sites, private_hits, moved, loose = [], [], [], defaultdict(list)
+    sites, private_hits, moved, loose, words = [], [], [], defaultdict(list), defaultdict(list)
     all_modules = set(h_mod) | set(b_mod)
     reads, named = cite_reader(cfg, h_all | h_fld | b_all | b_fld, all_modules, h_all | h_fld), file_reader(cfg, all_modules)
     was_public, touched_endings = b_pub | b_fld, by_ending(touched_names)
@@ -1418,21 +1422,30 @@ def do_handback(cfg, base, handoff):
                 read = bool(hits) and (reads(tok) or (lineno, tok) in named_whole)
                 if not hits or not read and not hits & (citable | was_public):  # a private name's last word: no document could cite it
                     continue
-                cited = True
-                cls = "row" if line.lstrip().startswith("|") else "BOUNDARY" if BOUNDARY.match(line) else "prose"
-                sites.append((str(rel), lineno, tok, cls))
+                # a word `formal cite` takes for no citation is a site only where its line names its module's file
+                site = read or bool({h_module_of.get(n) or b_module_of.get(n) for n in hits}
+                                    & {m for fm in CITE_FILE.finditer(line) for m in named(fm.group(1))})
+                aside = False  # whether this place goes into NOT READ AS CITATIONS
                 # judged over the touched readings alone, so an unrelated public name elsewhere sharing the
                 # last component does not cover a cited declaration that went private or was removed
                 gone = not (hits & (h_all | h_fld))
                 if private_only(tok, h_all, h_priv) or (hits & lost and not hits & citable):
                     if gone and tok in cfg.upstream:  # left the manifests and is on `formal cite`'s allowlist: moved upstream
                         moved.append((str(rel), lineno, tok))
+                        site = True  # the project lists it: a site with its boundary paragraph, whatever its shape
                     elif not read and not hits & lost:  # no citation, and nothing of it was lost here: a new private name beside a public field
                         pass
                     elif not read and not {h_module_of.get(n) or b_module_of.get(n) for n in hits & lost} & {m for fm in CITE_FILE.finditer(line) for m in named(fm.group(1))}:
                         loose[tok].append((str(rel), lineno, sorted(hits & lost)))
+                        aside = True
                     else:
                         private_hits.append((str(rel), lineno, tok + (" (REMOVED)" if gone else "")))
+                if site:
+                    cited = True
+                    cls = "row" if line.lstrip().startswith("|") else "BOUNDARY" if BOUNDARY.match(line) else "prose"
+                    sites.append((str(rel), lineno, tok, cls))
+                elif not aside:
+                    words[tok].append((str(rel), lineno))
             st = STATEMENT.match(line)
             if cited and st:
                 for k in range(lineno, min(lineno + BOUNDARY_REACH, len(lines))):
@@ -1449,6 +1462,11 @@ def do_handback(cfg, base, handoff):
     for (rel, cls), items in sorted(by.items(), key=lambda kv: (kv[0][0], kv[0][1] != "BOUNDARY")):
         toks = ", ".join(f"{t}@{ln}" for ln, t in items[:12]) + (" …" if len(items) > 12 else "")
         print(f"  {rel} [{cls}] {len(items)}: {toks}")
+    if words:
+        print(f"\nWORDS THAT END A TOUCHED NAME ({len(words)}) — in backticks, read as no citation by formal cite; "
+              "worth a look where the document means the declaration:")
+        for tok, at in sorted(words.items()):
+            print(f"  `{tok}` at {len(at)} place(s), the first {at[0][0]}:{at[0][1]}")
     if handoff_text is not None:
         names, source = commission(handoff_text)
         landed, existing, absent = sort_commission(names, b_pub | b_fld, citable)
@@ -3533,9 +3551,12 @@ def kit_pins(root, version, record=None, latest=None, dirty=None, main_tree=None
         if tags.get("the hooks' rev", T) != T:
             steps.append(f"set the hooks' `rev` to {T} in .pre-commit-config.yaml, on the kit's entry by hand (`prek autoupdate` or `pre-commit autoupdate` moves every repository's `rev` in the file, the others' too)")
         if local:
+            # `library-citecheck` is no part of the block: it is named where a local hook runs the command, which is else lost
+            cited = any(repo == "local" and any(re.search(r"entry:.*\bcitecheck\b", x) for x in item) for repo, item in hook_repos(pc))
+            optional = ", and `library-citecheck` in place of the one that runs `library citecheck`" if cited else ""
             steps.append(f"replace the local hooks {', '.join(f'`{h}`' for h in local)} in .pre-commit-config.yaml with the kit's, pinned by `rev`: "
                          f"`repo: https://github.com/{KIT_REPO}`, `rev: {T}`, the kit's hooks (`flow-check`, `library-check`, `formal-check`, "
-                         "`formal-cite`, `formal-anchors`, `formal-register`, as the project has them)")
+                         f"`formal-cite`, `formal-anchors`, `formal-register`, as the project has them){optional}")
         if tags.get("the plugin this runs from", T) != T:
             steps.append(f"move the plugin this runs from to {T}: its agent's marketplace pin, or by hand for a clone or a copy")
             moves = True

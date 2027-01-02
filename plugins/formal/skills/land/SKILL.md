@@ -22,7 +22,7 @@ The tool is `scripts/formal.py` beside this file, run by its path from the proje
 Against HEAD (or `--base REV`) it prints:
 
 - the new public and new private declarations, the removals, the visibility flips, the field changes and the per-module count deltas;
-- the INSTANTIATIONS of an existing generic (`mul_comm_int` under `mul_comm`) — the shape a report compresses into one clause and a document boundary turns on;
+- the INSTANTIATIONS of an existing generic (`mul_comm_int` under `mul_comm`) — the shape a report compresses into one clause and a document boundary turns on; the new public ones are listed, and the private ones of that shape are counted in one line after them;
 - the joint-satisfiability witnesses owed: new public theorems with two or more named conditions and no `_nonvacuous` sibling — named conditions only, so count the binders yourself for the rest;
 - the guards, `+N -M` in the workspace diff, untracked files included, and the live total after the change, the figure a project that states a guard total writes;
 - every document site citing a declaration of a touched module, classed as a row, a boundary paragraph or prose (of a LaTeX document, a `\lean{…}` or code site, no boundary paragraph being read);
@@ -32,6 +32,8 @@ Everything the report names must be there; everything the diff shows that the re
 It exits 1 on a document citing a name that is now private or removed, a citation being what `formal cite` reads as one, or such a name on a line that names its module's file.
 A word in backticks that only ends such a name, a variable's letter for one, is printed in a block of its own, `NOT READ AS CITATIONS`, one line a word with the count of its places, and the exit code does not count it.
 A word `formal cite` does not read, and that ends no name public now or at the base, is neither a failure nor listed.
+A word in backticks that ends any other touched name, one public now or at the base, and that `formal cite` reads as no citation, no `\lean{}` naming it, is no document site: it is printed in a block of its own after the sites, `WORDS THAT END A TOUCHED NAME`, one line a word with the count of its places.
+Such a word is a site all the same where its line names its module's file, with its boundary paragraph, or where it moved upstream, and that place is not in the block.
 A cited name that left the manifests and is in `[documents] upstream` is not a failure: it is printed in a block of its own, `MOVED UPSTREAM`, one line a site (document, line, token), and the exit code does not count it; a name gone private is not moved upstream.
 It reads no proof: a `sorry`, an `admit` or a `native_decide` is the build's warnings and the project's `#print axioms` guards to catch, so quote both in the landing.
 A new `axiom` is in the diff, since a declared `axiom` raises no build warning and the guards live in the workspace the prover may edit: the generator writes an `axiom` row, beside its own row, for each counted declaration that is an axiom in the compiled environment, and `formal handback` marks each new one among the new declarations and prints the new ones in a block of their own, `NEW AXIOMS`, the exit code unchanged; name each in the log entry.

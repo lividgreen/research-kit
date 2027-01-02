@@ -205,6 +205,8 @@ A possessive with one to three lower-case words before the year (`Kneser's theor
 
 Under `--json` each is a problem of code `CITE` and the notes are under `notes`; the last line counts the documents, the citations and the entries read.
 It ties no entry to a card, which is `library check`'s L12, and it does not read a LaTeX document, whose citations `library check` holds to the `.bib`.
+A project whose documents pass it may add the optional hook `library-citecheck` to its [hooks](../install.md#3-the-hooks), which the setup does not propose.
+The hook reads the bound documents from the working tree, which under a hook runner holds what is staged and the untracked files.
 
 ## What goes online
 
