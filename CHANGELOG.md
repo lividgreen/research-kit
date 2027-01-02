@@ -2,7 +2,7 @@
 
 Each release is a tag; the version is read from the tag and the version fields `docs/development.md` names, and each release's section is headed by its tag and date; a change not yet released goes under an `## Unreleased` heading above them, which becomes the tag and the date at the release.
 
-## Unreleased
+## v0.20.2 — 2027-01-02
 
 **Upgrading**: move the plugins and the hooks' `rev` together, as [Install](docs/install.md#following-the-releases) says, and restart; no record changes and no check newly fails.
 `flow report freeze` prints a fifth item under its checklist, `the second read`, which the script answers where a base was compared: the findings new or reworded since the base that carry no read.
