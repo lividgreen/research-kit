@@ -4,7 +4,7 @@ description: Moves a project whose prover side is set up to the installed releas
 license: Apache-2.0
 compatibility: Python 3.11 or later for `scripts/formal.py` of the `land` skill; git; `lake` and the workspace's build, for the manifests a changed generator rewrites.
 metadata:
-  version: "0.20.0"
+  version: "0.20.1"
   requires: land
 ---
 

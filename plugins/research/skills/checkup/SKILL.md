@@ -4,7 +4,7 @@ description: A checkup of the project's records — whether they hold what the f
 license: Apache-2.0
 compatibility: No script of its own; runs the `flow` skill's script (`flow state`, `flow balance`, `flow check`, `flow find`, `flow show`, `flow batch`, `flow set --from`, `flow log add`).
 metadata:
-  version: "0.20.0"
+  version: "0.20.1"
   requires: flow
 ---
 

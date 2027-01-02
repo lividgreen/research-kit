@@ -2,7 +2,7 @@
 
 Each release is a tag; the version is read from the tag and the version fields `docs/development.md` names, and each release's section is headed by its tag and date; a change not yet released goes under an `## Unreleased` heading above them, which becomes the tag and the date at the release.
 
-## Unreleased
+## v0.20.1 — 2027-01-02
 
 **Upgrading**: move the plugins and the hooks' `rev` together, as [Install](docs/install.md#following-the-releases) says, and restart; no record changes and no check newly fails.
 A proper measurement's result is a finding whatever it was measured on, the project's own state one of its parameters; a rule of a project's own that says otherwise stays the project's, and `/research:checkup` says in its report which it applied.
