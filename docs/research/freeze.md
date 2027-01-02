@@ -39,6 +39,7 @@ Its one rule is to save what is important for the work; its test is the clone: c
 
 The script prints the tables it can compute exactly, from the records now against the records at the previous freeze, the commit in which the newest committed Freeze paragraph first appeared (or `--since REV`), and leaves a line opening with `AGENT:` for each part that is the agent's, which the agent replaces with its words.
 A title is the record's, whole, a card backticked, and a change is `was → now` in the fixed words (`held`, `answered`, `done`, `returned`, `passed`, `blocked`, `parked`, `new`, or a closing state's own word); the clause is the first sentence of the note the transition wrote, which the agent may reword.
+A finding that stood at the base and has no such note has for its clause its kinds of change, joined by commas (`title or summary changed`), a crosscheck written again being `crosscheck written`; where none of the named kinds covers the change, the clause stays the agent's.
 The rows are the closed cards first, then those still held, then returned, then newly minted, a new finding a row of its own; the clause of a record new since the base is `minted`, which the agent may reword.
 Where more than ten findings that stood at the base changed, the table has one row a kind of change in their place, and `flow report freeze --all` lists each.
 A card closed at the base and closed now in the same state has for its clause the first sentence of the newest note it gained, else `references changed` or `tags changed`; where more than ten such cards changed, they are one row a kind, and `--all` lists each.
@@ -48,6 +49,7 @@ Where no committed entry holds a Freeze paragraph yet, the base is the commit of
 The line under the heading names the commit compared with and which it is, `the freeze of 2026-03-02` or `the commit of the log's entry of 2026-03-02, no freeze being marked yet`: run after the freeze's commit, the report compares with that commit and lists no card, which is why it is run before it.
 Where no Freeze paragraph is committed yet, a line follows saying that the base is the log's newest committed entry until one is, which the next freeze writes; under `--json` it is `base_note`.
 Every section is printed, an empty one as one short line; the checklist lists every item `flow state --check` lists for the session, answered by the agent, the clean ones on one line, an item that needs its own words keeping its line.
+After them the script answers an item of its own, `the second read`: the findings new or reworded since the base that carry no read, ten at most and `--all` for each, under `--json` the key `unread`, all of them, null where no base was compared.
 Without git, or with no committed log entry, the report prints the present state and says which comparison it did not make.
 One report, its titles invented:
 
@@ -77,6 +79,7 @@ Compared with `f3a9c21`, the freeze of 2026-03-02.
 
 - The conversation's inventory: the owner's seven answers are on the question and the finding in their words.
 - The sweep, the agent's memory, the gates by exit code: clean.
+- the second read: no finding new or reworded since the base lacks one
 
 ## Next session starts with
 
