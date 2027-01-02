@@ -35,6 +35,7 @@ default = "sonnet"
 ```
 
 A role names a tier, a word of `[tiers.HARNESS]`, and an effort, the word the harness's dispatch takes, passed as written; `[tiers]` is the only place a model is named.
+`flow run add --help` ends with this table, the project's own roles among its rows, and the refusal of a name that is no role says how one is bound.
 A role bound beside the kit's five is a role `flow run add` takes; `outcomes` lists what its lines may carry, `[]` for none, and on a kit's role replaces the kit's list, `second-reader` taking none.
 A role's, a tier's and a harness's name is one lowercase word (letters, digits, hyphens).
 

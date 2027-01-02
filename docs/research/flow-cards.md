@@ -148,7 +148,7 @@ The closed records carry a map of `date` and `reason` in `closed`: a removed ide
 | `owner`, `drawn`, `started` | as an idea's | as an idea's; cleared by every closing and by `reopen`, `started` kept |
 | `checked` | the ISO date the question was last looked at | minted; `rank ID N`, `park`, `unpark`, `block`, `unblock`, `reopen`, `checked` |
 | `parked` | `null`, or a map of `date`, `reason` and `revival` while set aside by decision; every new park names its revival, and a card parked before that rule may carry none | `park`, `unpark`; cleared by every closing; `park` returns a held card to its owner's deck |
-| `blocked_by` | `null`, or a map of `date`, `on` (a list, one item for each thing it waits on) and `reason` | `block`, `block --add`, `unblock`; cleared by every closing; `block` returns a held card to its owner's deck, and `draw` clears a block none of whose items holds |
+| `blocked_by` | `null`, or a map of `date`, `on` (a list, one item for each thing it waits on) and `reason` | `block`, `block --add`, `block --replace`, `unblock`; cleared by every closing; `block` returns a held card to its owner's deck, and `draw` clears a block none of whose items holds |
 | `serves` | the open goals and directions it serves, a list; a closed question keeps its as history, and nothing clears an entry when its goal or direction closes | minted (`--serves`); `flow serves` |
 | `answered_by` | the one finding that settles it, answered or impossible, as one value, not a list; `null` otherwise, and on a legacy question that names none | `finding --answers`, `answer --by`, `impossible --by`; cleared by `reopen` and `remove` |
 | `closed` | `date` and `reason` once wrong or removed; a removal's replaces the closing a closed question carried, which a dated note keeps | `wrong`, `remove`; cleared by `reopen` |
@@ -266,6 +266,7 @@ A split idea stays open, its parts naming it in `references`, so its `consumed_b
 | `open`, parked | `open` | `unpark` | `parked` cleared, the tag `revival-owner` removed where the card carries it, `checked` set to today, an `unparked:` note |
 | `open` | `open`, blocked | `block --on X` | `blocked_by` with its date, what it waits on and the reason, `checked` set to today; its place on the ranked list stays; a held question is returned to its owner's deck |
 | `open`, blocked | `open`, blocked | `block --add --on X` | the items that no longer hold gone and X joined to the rest, the date kept, the reason replaced, `checked` set to today, a `block restated; the reason read: OLD; the items read: OLD` note; refused for an item it waits on already |
+| `open`, blocked | `open`, blocked | `block --replace --on X` | the items and the reason in the place of the block's, its date and a park kept, `checked` set to today, a `block replaced; the reason read: OLD; the items read: OLD` note; refused where nothing changes |
 | `open`, blocked | `open` | `unblock`, or `unblock --on X` for one item | `blocked_by` cleared, or the item taken out of it, `checked` set to today, an `unblocked:` note |
 | `open` | `answered` | `finding … --answers Q`, which mints the finding that settles it, or `answer --by F`, F a standing finding | `answered_by`, that finding |
 | `open` | `wrong` | `wrong --reason` | `closed` with its date and reason |
@@ -293,6 +294,7 @@ Where the parts are closed it is closed by its own act, answered by a finding th
 | `open`, parked | `open` | `unpark` | `parked` cleared, the tag `revival-owner` removed where the card carries it, an `unparked:` note |
 | `open` | `open`, blocked | `block --on X` | `blocked_by` with its date, what it waits on and the reason; its place on the ranked list stays; a held task is returned to its owner's deck |
 | `open`, blocked | `open`, blocked | `block --add --on X` | the items that no longer hold gone and X joined to the rest, the date kept, the reason replaced, a `block restated; the reason read: OLD; the items read: OLD` note; refused for an item it waits on already |
+| `open`, blocked | `open`, blocked | `block --replace --on X` | the items and the reason in the place of the block's, its date and a park kept, a `block replaced; the reason read: OLD; the items read: OLD` note; refused where nothing changes |
 | `open`, blocked | `open` | `unblock`, or `unblock --on X` for one item | `blocked_by` cleared, or the item taken out of it, an `unblocked:` note |
 | `open` | `open`, in a hand | `draw --owner`, refused while it is parked, its block holds, the owner's hand is full or it is in another owner's deck | `owner`, `drawn` and, the first time, `started`; a block none of whose items holds cleared |
 | `open`, in a hand | `open`, in its owner's deck | `return --note`, the note required | `drawn` cleared, `owner` kept, a `returned:` note |

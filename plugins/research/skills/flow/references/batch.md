@@ -17,6 +17,7 @@ This file holds `flow batch`, and a session opens it when three writes or more a
 - `body` and `resolution` hold the text itself and no file's path.
 - `"as": "NAME"` names what the row makes, and `"@NAME"` stands for its id in a later row, `"+@NAME"` in the `changes` of `ref` and `serves`; inside a text it is not replaced.
 - The rows run in their order, each reading what the ones above wrote.
+- A line that several rows print in the same words, its indented lines with it, is printed once, under their numbers, `rows 1, 2, 3: changed finding-0008 …`; `--json` keeps every row's lines.
 - One refused row refuses the run: nothing is written, every refused row is printed with its number and its reason, and the file is corrected and run again.
 - markdownlint and the index run once, after the last row, so a violation is reported then, with the rows that wrote the file.
 

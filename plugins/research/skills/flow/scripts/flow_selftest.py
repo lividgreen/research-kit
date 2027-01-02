@@ -4329,7 +4329,7 @@ def section_15():
         expect("planted: a line that is not JSON, a row missing a key or of the wrong type, or naming an unknown id or field is a refused row like any other, and the run goes on to the row after",
                rc == 1 and p["written"] == 1 and [x["row"] for x in p["refused"]] == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
                and "not valid JSON" in p["refused"][0]["msg"] and p["refused"][0]["id"] is None and "JSON object" in p["refused"][1]["msg"]
-               and p["refused"][2]["msg"] == 'the row has no "field"' and p["refused"][2]["id"] == i2
+               and p["refused"][2]["msg"].startswith('the row has no "field": a row is') and p["refused"][2]["id"] == i2
                and p["refused"][6]["msg"] == "idea-0099 does not exist" and p["refused"][6]["id"] == "idea-0099"
                and "set takes one of" in p["refused"][7]["msg"] and "value takes one of" in p["refused"][8]["msg"] and "a title is never empty" in p["refused"][9]["msg"]
                and load_all(c8)[i2]["value"] == "low")
@@ -4549,7 +4549,7 @@ def section_16():
                rc == 1 and [(x["id"], x["new"]) for x in p["refused"]] == [(f5, "reference:y/e.csv")] and "twice" in p["refused"][0]["msg"] and tree10() == before10)
         rc, p = say10(mv((formal("Zed"), formal("Yed")), (formal("A/On"), formal("C"))))
         expect("planted: a run in which no pair matches an item is refused",
-               rc == 1 and p["replaced"] == 0 and len(p["refused"]) == 2 == len(p["unmatched"]) and "no item of a standing finding" in p["refused"][0]["msg"]
+               rc == 1 and p["replaced"] == 0 and len(p["refused"]) == 2 == len(p["unmatched"]) and "no item of a finding" in p["refused"][0]["msg"]
                and tree10() == before10)
         txt = text_of(c10, mv((formal("Zed"), formal("Yed"))))
         expect("its text names each such pair once", "0 item(s) swapped, 1 refused, nothing written" in txt and txt.count(formal("Zed")) == 1)
@@ -4557,11 +4557,11 @@ def section_16():
         expect("planted: a --move-from file with no row is refused", rc == 1 and "no row" in p["problems"][0]["msg"] and p["replaced"] == 0)
         rc, p, runs, keys = asked10(mv((formal("A/"), formal("C/")), (formal("A/Sub"), formal("D")), (formal("Zed"), formal("Yed"))))
         expect("--move swaps the items under OLD by whole components, so Lib/A moves neither Lib/AB.lean nor Lib/A.lean, the longest OLD winning; "
-               "a removed finding is left, a pair that matches nothing listed, and the resolver asked once",
-               rc == 0 and p["replaced"] == 2 and p["changed"] == [f1] and p["refused"] == [] and p["unchecked"] == 0
+               "a removed finding's items swapped too, a pair that matches nothing listed, and the resolver asked once, about the standing ones",
+               rc == 0 and p["replaced"] == 3 and p["changed"] == [f1, f4] and p["refused"] == [] and p["unchecked"] == 0
                and p["unmatched"] == [{"old": formal("Zed"), "new": formal("Yed")}]
                and held(f1) == [formal("C/One.lean#one"), formal("D/Two.lean#two"), csv("a")] and held(f2) == [formal("A.lean"), formal("AB.lean#ab")]
-               and held(f4) == [formal("A/One.lean#one")] and runs == [["Lib/C/One.lean#one", "Lib/D/Two.lean#two"]])
+               and held(f4) == [formal("C/One.lean#one")] and runs == [["Lib/C/One.lean#one", "Lib/D/Two.lean#two"]])
         expect("a move writes one note a finding, naming its swaps",
                noted(f1) == [f"evidence `{formal('A/One.lean#one')}` replaced by `{formal('C/One.lean#one')}`; "
                              f"`{formal('A/Sub/Two.lean#two')}` replaced by `{formal('D/Two.lean#two')}`"])
@@ -5714,7 +5714,7 @@ def section_24():
             bulk_n = len(js13(["report", "freeze"])[1]["files"])
             btxt = txt13(["report", "freeze"]).split("## Files changed outside the records\n\n")[1].split("\n\n")[0].split("\n")
             expect("more than twenty files print twenty and `and N more`, while --json holds every file",
-                   len(btxt) == 21 and btxt[-1] == f"- and {bulk_n - 20} more" and bulk_n >= 22
+                   len(btxt) == 21 and btxt[-1] == f"- and {bulk_n - 20} more: flow report freeze --all lists each" and bulk_n >= 22
                    and sum(1 for x in js13(["report", "freeze"])[1]["files"] if x["path"].startswith("bulk/")) == 22)
             for f in (r13 / "bulk").iterdir():
                 f.unlink()
@@ -5764,7 +5764,7 @@ def section_24():
             ftxt = txt13(["report", "freeze"])
             expect("more than ten of them are one row a kind of change, the card's cell `N findings`, the clause empty, a line saying --all lists each",
                    "| 11 findings | value changed | standing → standing |  |" in ftxt and "| 3 findings | title or summary changed | standing → standing |  |" in ftxt
-                   and "| 1 finding | removed | → removed |  |" in ftxt and "`flow report freeze --all` lists each." in ftxt
+                   and "| 1 finding | removed | standing → removed |  |" in ftxt and "`flow report freeze --all` lists each." in ftxt
                    and not any(f"| `{i}` |" in ftxt for i in stood13) and f"| `{fin}` |" in ftxt and f"| `{fin2}` |" in ftxt)
             expect("under --json the rows are all there and finding_groups carries the kinds with counts and ids",
                    set(stood13) <= {x["id"] for x in fz["cards"]}
@@ -5776,6 +5776,7 @@ def section_24():
 
             class Fields(dict):
                 __getitem__ = dict.get
+                body = ""
             base_f = Fields(evidence=["a"], exception=None, crosscheck=None, title="T", summary="S", value=None, state="standing")
             kind = lambda **kw: finding_changes(base_f, Fields({**base_f, **kw}))
             expect("each kind of change of a finding is computed from its fields at the base and now, one finding under each that applies, `other` for none named",
@@ -5788,7 +5789,7 @@ def section_24():
                    and finding_changes(Fields({**base_f, "crosscheck": {"by": "w"}}), base_f) == ["crosscheck cleared"]
                    and kind(summary="S2", value="high") == ["title or summary changed", "value changed"]
                    and kind(evidence=["b"], crosscheck={"by": "w"}, state="removed") == ["evidence added or swapped", "crosscheck written", "removed"]
-                   and kind(tags=["x"]) == ["other"] and finding_changes(base_f, None) == ["removed"])
+                   and kind(tags=["x"]) == ["tags changed"] and kind() == ["other"] and finding_changes(base_f, None) == ["removed"])
 
             # an impossible question and a removed finding read their own clause; a retire and an addition are named
             js13(["impossible", q4, "--by", fin])
@@ -6753,7 +6754,7 @@ def section_30():
         expect("--body - reads the body from the standard input, and a blank one is refused", piped18 is not None and ld18()[piped18].body == "A thought piped in.\n"
                and rc2 == 1 and "is minted with its body" in msg18(pl2))
         rc, pl = raw18(["idea", "Inline", "--summary", "Words", "--body", "words given inline"])
-        expect("planted: inline words are still refused as a file not found", rc == 1 and "body file not found" in msg18(pl))
+        expect("planted: inline words are still refused, as a text where a file is asked", rc == 1 and "reads as text" in msg18(pl))
         for argv in (["finding", "A finding", "--summary", "What it states", "--evidence", "reference:https://example.org/rate"], ["goal", "A goal"], ["direction", "A direction"]):
             rc, pl = raw18(argv)
             expect(f"a {argv[0]} is minted with no body, as it was", rc == 0 and ld18()[pl["created"][0]].body == "")
@@ -9428,7 +9429,218 @@ def reads_cases(root):
            tx(["run", "list", "--reads"]) == [unbound_runs(cfg)] and go(["run", "list", "--reads"], "2026-09-25")[0] == 0)
 
 
-SECTIONS = [section_01, section_02, section_03, section_04, section_05, section_06, section_07, section_08, section_09, section_10, section_11, section_12, section_13, section_14, section_15, section_16, section_17, section_18, section_19, section_20, section_21, section_22, section_23, section_24, section_25, section_26, section_27, section_28, section_29, section_30, section_31, section_32, section_33, section_34, section_35, section_36, section_37, section_38, section_39, section_40, lambda: staged_selftest(expect), latex_selftest]
+def section_41():
+    # the flow's small faults: the freeze report's rows, a batch's shared lines, a move in a removed finding, a text where a
+    # file is asked, the roles in `run add --help`, `block --replace`, `set --from`'s row, a restated card's show
+    with tempfile.TemporaryDirectory() as tmp:
+        for name, cases in (("faults", fault_cases), ("report", report_row_cases)):
+            root = Path(tmp) / name
+            root.mkdir()
+            do_init(root, build_parser().parse_args(["init", "--log", "LOG.md"]))
+            cases(root)
+
+
+def refusal_of(cfg, argv):
+    """The words of the refusal of a command, "" where it was not refused."""
+    err = io.StringIO()
+    with contextlib.redirect_stderr(err):
+        _, p = dispatched(cfg, argv, today="2026-09-25", as_json=True, quiet=True)
+    return "" if p["ok"] else p["problems"][0]["msg"] if p.get("problems") else p["refused"][0]["msg"]
+
+
+def fault_cases(root):
+    cfg = Config(root)
+    (root / "doc").mkdir()
+    (root / "doc" / "old.md").write_text("# Old\n\n## One\n\nText.\n", encoding="utf-8")
+    (root / "doc" / "new.md").write_text("# Old\n\n## One\n\nText.\n", encoding="utf-8")
+    js = lambda argv: dispatched(cfg, argv, today="2026-09-25", as_json=True, quiet=True)[1]
+    tx = lambda argv: text_of(cfg, argv, day="2026-09-25")
+    mk = lambda title: js(["finding", title, "--summary", "S.", "--evidence", "reference:doc/old.md#one"])["created"][0]
+    standing_, removed = mk("Standing"), mk("Removed")
+    js(["set", removed, "exception", "the owner, 2026-09-25: accepted as it is"])
+    task = js(["task", "A card", "--summary", "S."])["created"][0]
+    other = js(["task", "Another", "--summary", "S."])["created"][0]
+    third = js(["task", "A third", "--summary", "S."])["created"][0]
+
+    # a batch's lines
+    rows = root / "batch.jsonl"
+    rows.write_text("".join(json.dumps(x) + "\n" for x in (
+        {"do": "set", "id": standing_, "field": "title", "value": "Renamed"}, {"do": "tag", "id": task, "changes": ["+a"]},
+        {"do": "set", "id": standing_, "field": "summary", "value": "Said again."})), encoding="utf-8")
+    got = tx(["batch", str(rows)]).splitlines()
+    expect("a line several rows of a batch print in the same words is printed once, under their numbers",
+           [l.split(":")[0] for l in got if f"changed {standing_} " in l] == ["rows 1, 3"] and sum(l.startswith("row 2: ") for l in got) >= 1)
+    expect("a line with its indented lines is one block: blocks whose indented lines differ are each printed",
+           shared_lines([{"row": 1, "lines": ["changed a", "  refers", "    x"]}, {"row": 2, "lines": ["changed a", "  refers", "    y"]},
+                         {"row": 3, "lines": ["changed a", "  refers", "    x"]}])
+           == [(("changed a", "  refers", "    x"), [1, 3]), (("changed a", "  refers", "    y"), [2])])
+
+    # a move in a removed finding
+    js(["remove", removed, "--reason", "a copy"])
+    out = tx(["evidence", "--move", "reference:doc/old.md", "reference:doc/new.md"]).splitlines()
+    recs = load_all(cfg)
+    expect("--move swaps the item in a removed finding too, and the closing line counts it",
+           out[0].startswith("flow evidence --move: 2 item(s) swapped in 2 finding(s), 1 of them removed")
+           and recs[removed]["evidence"] == ["reference:doc/new.md#one"] == recs[standing_]["evidence"])
+    expect("a removed finding keeps its exception, where a standing one loses it to items of accepted forms alone",
+           recs[removed]["exception"] is not None)
+    (root / "doc" / "new.md").unlink()
+    rows.write_text('{"old": "reference:doc/new.md", "new": "reference:doc/gone.md"}\n', encoding="utf-8")
+    p = js(["evidence", "--move-from", str(rows)])
+    expect("planted: a standing finding's new item must resolve, and nothing is written",
+           not p["ok"] and [x["id"] for x in p["refused"]] == [standing_] and load_all(cfg)[removed]["evidence"] == ["reference:doc/new.md#one"])
+    js(["remove", standing_, "--reason", "gone"])
+    p = js(["evidence", "--move-from", str(rows)])
+    expect("a removed finding's new item is not resolved: its evidence is history",
+           p["ok"] and load_all(cfg)[removed]["evidence"] == ["reference:doc/gone.md#one"])
+    (root / "doc" / "old.md").write_text("# Old\n", encoding="utf-8")
+
+    # a text where a file is asked
+    text = "The probe runs on the other machine now, and its output is the same as before."
+    for argv, flag, batch in ((["make", task, "--resolution", text], "--resolution", True), (["note", task, "--body", text], "--body", True),
+                              (["note", task, "--body", "two\nlines"], "--body", True), (["batch", text], "FILE", False),
+                              (["set", "--from", text], "--from", False), (["evidence", "--from", text], "--from", False),
+                              (["evidence", "--replace-from", text], "--replace-from", False), (["evidence", "--retire-from", text], "--retire-from", False),
+                              (["evidence", "--move-from", text], "--move-from", False), (["crosscheck", "--from", text], "--from", False),
+                              (["log", "add", text], "FILE", False), (["reflow", "--as", "LOG.md", text], "DRAFT", False),
+                              (["note", task, "--body", "word " * 200], "--body", True)):
+        why = refusal_of(cfg, argv)
+        given = argv[-1]
+        expect(f"a text where {argv[0]} {flag} asks a file: the refusal, and the value not printed whole ({len(given)} characters)",
+               why.startswith(f"{flag} takes a file's path, and what was given reads as text ({len(given)} characters, opening \"") and given not in why
+               and why.endswith("write it to a file" + (", or use a row of flow batch, which takes the text" if batch else "")))
+    expect("the opening quoted is the first characters on one line",
+           'opening "The probe runs on the other ma…")' in refusal_of(cfg, ["note", task, "--body", text.replace("on the", "on\nthe")]))
+    (root / "a body.md").write_text("Words.\n", encoding="utf-8")
+    expect("a file whose name holds a space is a file",
+           refusal_of(cfg, ["note", task, "--body", str(root / "a body.md")]) == "")
+    expect("a value with no space that names no file is the refusal of a file not found, as before",
+           refusal_of(cfg, ["note", task, "--body", "missing.md"]) == "body file not found: missing.md")
+
+    # a row of set --from
+    rows.write_text(json.dumps({"id": task, "title": "t"}) + "\n", encoding="utf-8")
+    expect("set --from's refusal says the row's form",
+           js(["set", "--from", str(rows)])["refused"][0]["msg"] == 'the row has no "field": a row is {"id", "field", "value"}, a field a row')
+
+    # block --replace
+    block = lambda *more: ["block", third, *more]
+    expect("--replace on a card not blocked is a plain block, with no note",
+           js(block("--replace", "--on", task, "--reason", "one"))["ok"] and "block " not in load_all(cfg)[third].body)
+    why = refusal_of(cfg, block("--on", other, "--reason", "two"))
+    expect("the refusal of a block on a blocked card names --replace", f'`flow block {third} --replace --on X --reason "REASON"`' in why)
+    expect("planted: --replace with --add is refused", refusal_of(cfg, block("--add", "--replace", "--on", other, "--reason", "two")) == "block takes --add or --replace, not both")
+    expect("planted: --replace that changes nothing is refused", "nothing to change" in refusal_of(cfg, block("--replace", "--on", task, "--reason", "one")))
+    js(["block", third, "--add", "--on", other, "--reason", "one"])
+    expect("planted: the same items in another order are no change",
+           "nothing to change" in refusal_of(cfg, block("--replace", "--on", other, task, "--reason", "one")))
+    js(["unblock", third, "--on", other])
+    js(["park", third, "--reason", "set down", "--revival", "a day"])
+    p = dispatched(cfg, block("--replace", "--on", other, "--reason", "two"), today="2026-09-27", as_json=True, quiet=True)[1]
+    r = load_all(cfg)[third]
+    expect("--replace: the items and the reason replaced, the block's date and the park kept, a dated note saying what it read",
+           p["ok"] and r["blocked_by"] == {"date": "2026-09-25", "on": [other], "reason": "two"} and r["parked"]["reason"] == "set down"
+           and f"2026-09-27 — block replaced; the reason read: one; the items read: {task}" in r.body)
+
+    # a restated card
+    first = "A card, as it was first said: a long sentence of it."
+    (root / "s.md").write_text(first + "\n", encoding="utf-8")
+    js(["restate", other, "--body", str(root / "s.md")])
+    (root / "s.md").write_text("Shorter.\n", encoding="utf-8")
+    js(["restate", other, "--body", str(root / "s.md"), "--note", "cut"])
+    said = f"restated; cut; it read: (the earlier statement, {len(first)} characters: flow show {other} --all)"
+    shown, whole = tx(["show", other]), tx(["show", other, "--all"])
+    expect("flow show says an earlier statement by its length, and --all prints it", said in shown and first not in shown and first in whole)
+    expect("flow show --json holds it whole", first in js(["show", other])["body"])
+    js(["note", other, "--body", mint_body])
+    expect("the note after a shortened one stays set apart by a blank line", said + "\n\n2026-09-25 — note:" in tx(["show", other]))
+    cfg.read_budget = 300
+    cut = tx(["show", other, "--budget", "5000"])
+    expect("flow show under --budget says it by its length too", said in cut and first not in cut)
+    # the roles in `run add --help`
+    (root / "flow.toml").write_text((root / "flow.toml").read_text(encoding="utf-8") + '\n[roles.auditor]\noutcomes = ["clean"]\n', encoding="utf-8")
+    help_ = subprocess.run([sys.executable, str(Path(__file__).with_name("flow.py")), "--root", str(root), "run", "add", "--help"],
+                           capture_output=True, text=True, encoding="utf-8").stdout
+    table = (Path(__file__).parent.parent / "references" / "runs.md").read_text(encoding="utf-8")
+    cells = {c[1]: c[2:4] for c in ([x.strip().replace("`", "") for x in l.split("|")] for l in table.split("\n") if l.startswith("| `"))
+             if c[1] in RUN_ROLES}
+    expect("run add --help ends with the roles, the kit's as runs.md's table says them and the project's own",
+           set(cells) == set(RUN_ROLES) and help_.rstrip("\n").endswith(
+               "\n".join(f"  {n}: {cells[n][0]}; outcomes: {cells[n][1]}" for n in RUN_ROLES) + "\n  auditor: a role of [roles], the project's own; outcomes: clean"))
+    toml = (root / "flow.toml").read_text(encoding="utf-8")
+    (root / "flow.toml").write_text(toml.replace('["clean"]', '"clean"'), encoding="utf-8")
+    broken = subprocess.run([sys.executable, str(Path(__file__).with_name("flow.py")), "--root", str(root), "run", "add", "--help"],
+                            capture_output=True, text=True, encoding="utf-8")
+    expect("where flow.toml does not read, the help lists the kit's roles and fails nothing",
+           broken.returncode == 0 and "\n  other: " in broken.stdout and "auditor" not in broken.stdout)
+    (root / "flow.toml").write_text(toml, encoding="utf-8")
+    expect("the refusal of a name that is no role says how one is bound", "`[roles.NAME]` in flow.toml" in refusal_of(cfg, ["role", "judge"]))
+
+
+def report_row_cases(root):
+    if not shutil.which("git"):
+        print("  --  the freeze report's rows not tested: git is not on PATH")
+        return
+    cfg = Config(root)
+    (root / "doc.md").write_text("# D\n", encoding="utf-8")
+    js = lambda argv, day="2026-09-01": dispatched(cfg, argv, today=day, as_json=True, quiet=True)[1]
+    g = lambda *argv: subprocess.run(["git", "-c", "user.name=flow", "-c", "user.email=flow@selftest", "-c", "commit.gpgsign=false",
+                                      "-c", "core.hooksPath=/dev/null", *argv], cwd=root, capture_output=True, text=True)
+    tasks = [js(["task", f"Task {n}", "--summary", "S."])["created"][0] for n in range(12)]
+    findings = [js(["finding", f"Finding {n}", "--summary", "S.", "--evidence", "reference:doc.md"])["created"][0] for n in range(12)]
+    for t in tasks:
+        js(["draw", t, "--owner", "agent"])
+        dispatched(cfg, ["make", t, "--resolution", mint_body], today="2026-09-01", as_json=True, quiet=True)
+    (root / "LOG.md").write_text("## 2026-09-01 — seeded\n\n**State.** Seeded.\n", encoding="utf-8")
+    g("init", "-q")
+    g("add", "-A")
+    g("commit", "-q", "-m", "base")
+    (root / "note.md").write_text("Checked again. More words.\n", encoding="utf-8")
+    js(["note", tasks[0], "--body", str(root / "note.md")], "2026-09-02")
+    js(["tag", tasks[1], "+x"], "2026-09-02")
+    js(["ref", tasks[2], "+" + findings[0]], "2026-09-02")
+    js(["tag", findings[0], "+x"], "2026-09-02")
+    js(["ref", findings[1], "+" + tasks[0]], "2026-09-02")
+    js(["note", findings[2], "--body", str(root / "note.md")], "2026-09-02")
+    js(["remove", findings[3], "--reason", "a copy"], "2026-09-02")
+    js(["set", findings[4], "title", "Renamed"], "2026-09-02")  # its note is the change's own
+    (root / "note.md").write_text("Read once more. Nothing new.\n", encoding="utf-8")
+    js(["note", tasks[0], "--body", str(root / "note.md")], "2026-09-02")
+    (root / "note.md").unlink()
+    for n in range(23):
+        (root / f"f{n:02}.txt").write_text("x\n", encoding="utf-8")
+    report = lambda *more: text_of(cfg, ["report", "freeze", *more], day="2026-09-02").splitlines()
+    few = report()
+    cells = {l.split("|")[1].strip(): [x.strip() for x in l.split("|")[3:5]] for l in few if l.startswith("| `task")}
+    expect("a card closed at the base and closed now says the newest note it gained, else what of its links changed",
+           cells == {f"`{tasks[0]}`": ["done → done", "Read once more"], f"`{tasks[1]}`": ["done → done", "tags changed"],
+                     f"`{tasks[2]}`": ["done → done", "references changed"]})
+    p = js(["report", "freeze"], "2026-09-02")
+    kinds = {x["kind"]: x["ids"] for x in p["finding_groups"]}
+    expect("a finding's kinds name references, tags and a note; a change's own note is no `a note added`, and `other` is left for the rest",
+           kinds.get("tags changed") == [findings[0]] and kinds.get("references changed") == [findings[1]]
+           and kinds.get("a note added") == [findings[2]] and kinds.get("title or summary changed") == [findings[4]] and "other" not in kinds)
+    expect("the files' list is cut with the flag that lists each", "- and 3 more: flow report freeze --all lists each" in few)
+    every = report("--all")
+    expect("--all lists every file", sum(l.startswith("- `f") for l in every) == 23 and not any("more: flow report" in l for l in every))
+    for t in tasks[3:10]:
+        js(["note", t, "--body", mint_body], "2026-09-03")
+    ten = report()
+    expect("ten such cards have a row each", sum(l.startswith("| `task") for l in ten) == 10 and not any("closed card" in l for l in ten))
+    for t in [*tasks[:3], tasks[10]]:
+        js(["note", t, "--body", mint_body], "2026-09-03")
+    js(["tag", tasks[11], "+y"], "2026-09-03")
+    for f in findings[5:]:
+        js(["tag", f, "+x"], "2026-09-03")
+    js(["tag", findings[2], "+x"], "2026-09-03")
+    many = report()
+    expect("more than ten such cards are one row a kind, and no row of their own",
+           "| 11 closed cards | a note added | unchanged |  |" in many and "| 2 closed cards | tags changed | unchanged |  |" in many
+           and "| 1 closed card | references changed | unchanged |  |" in many and not any(l.startswith("| `task") for l in many))
+    expect("the row of removed findings reads standing → removed", "| 1 finding | removed | standing → removed |  |" in many)
+    expect("--all lists each closed card", sum(l.startswith("| `task") for l in report("--all")) == 12)
+
+
+SECTIONS = [section_01, section_02, section_03, section_04, section_05, section_06, section_07, section_08, section_09, section_10, section_11, section_12, section_13, section_14, section_15, section_16, section_17, section_18, section_19, section_20, section_21, section_22, section_23, section_24, section_25, section_26, section_27, section_28, section_29, section_30, section_31, section_32, section_33, section_34, section_35, section_36, section_37, section_38, section_39, section_40, section_41, lambda: staged_selftest(expect), latex_selftest]
 
 
 # the seconds of the sections that take two or more, as measured on 2026-12-23; they only deal the sections out evenly
