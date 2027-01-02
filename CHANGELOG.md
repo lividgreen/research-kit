@@ -14,6 +14,9 @@ The `research` plugin:
 - A session that worked no card says no approach in its log entry, and a one-off approval is a line of that entry.
 - `/research:migrate` moves `[kit] release` where a removal is left to the checkup, never moves it back, and searches the project's `## Records and method` for a word whose meaning changed.
 - `### Reviews` may name the page that holds the review rules.
+- `flow find` takes `--summaries`, the summary under each row, and `--type finding --by-evidence`, the findings under the files their evidence names.
+- `flow find --from N` and `--budget CHARS` print the rows in pages, the last line naming the next page.
+- `flow run list --reads` gives for each finding a second reader gave a verdict its reads, how often it was flagged, and who wrote and rewrote it.
 
 The `formal` plugin:
 

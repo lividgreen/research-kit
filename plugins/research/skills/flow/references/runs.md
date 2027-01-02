@@ -14,7 +14,7 @@ A `writer` line is of one finding, so it replaces none and none replaces it.
 
 | Role | Whose run | Outcomes |
 | --- | --- | --- |
-| `writer` | the session, or the subagent, that minted a finding | none |
+| `writer` | the session, or the subagent, that minted a finding or rewrote one's words | none |
 | `prover` | a prover's run on a handoff | `landed`, `walled`, `refuted`, `withdrawn` |
 | `cold-reader` | the landing's reader of the packet | `matched`, `mismatch` |
 | `second-reader` | a fresh reader of findings' titles and summaries | none; a verdict a finding, `supported`, `overstated`, `not-supported`, `could-not-check` |
@@ -57,6 +57,15 @@ A finding's mint, `flow finding` or a `finding` row of `flow batch`, writes the 
   A run outside this session, such as a prover the person ran in a session of their own, takes `--elsewhere`, with `--model` and `--effort` where they are known.
   A second reader takes `--verdict finding-0003:supported finding-0004:overstated:changed` and no `--outcome`.
 - `flow run list --count` prints a row for each role, model, effort and outcome or verdict; `flow run list` prints the runs, and `--json` the lines whole.
+- `flow run list --reads` prints a line for each finding that a `second-reader` line gives a verdict, the findings flagged most often first: `finding-0008: 3 read(s), 2 flagged: overstated (sonnet at medium), overstated (sonnet at medium), supported (sonnet at medium); written by opus at high, 2 rewriting(s)`.
+  The reads stand in the record's order, each with the model and effort of its line; `overstated` and `not-supported` flag a finding, and `could-not-check` does not.
+  The writer is read from the `writer` lines that name the finding: the one that produced it, the mint's, says who wrote it, and each other one is a rewriting; where no line produced it the row gives the rewritings alone, and `no writer line` where there is none.
+  The closing line is `N finding(s) read, M flagged once, K flagged twice or more`.
+  `--since` and `--session` narrow the lines read as they narrow the list, and what a row then says of the writer's lines names the narrowing, as in `no writer line since 2026-01-31` or `1 rewriting(s) since 2026-01-31`, since an earlier line may name the finding.
+  It reads the newest line of each run, as the list does, so a second reader recorded again counts with its later verdicts alone.
+  `--sum`, `--count` and `--role` are refused with it.
+  Under `--json` the key `reads` is `[{"id", "flagged", "reads": [{"date", "verdict", "changed", "model", "effort", "session", "agent"}], "writers": [{"date", "model", "effort", "session", "agent"}]}]`.
+  A rewriting of a finding's words is recorded with `flow run add AGENT --role writer --for F…`, with no AGENT for the session's own.
 - `flow run list --sum` prints what the subagents' runs cost, a row for each role and model and a total: the tokens, in four counts, and the minutes.
   `--since 2026-01-31T08:00Z` takes the runs that ended at that UTC time or after it, each counted whole, and `--since 2026-01-31` those that ended on that day or after it.
   The runs not recorded yet are in it, as `pending`; the session's own requests and an agent still at work are not.

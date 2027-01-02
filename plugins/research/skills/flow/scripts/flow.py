@@ -605,7 +605,7 @@ class Config:
             raise Refused(f"flow.toml: [card] values {values!r} is not a list of distinct words, in rising order, none of them `none` "
                           "(the word that clears a value)")
         self.values = tuple(values)
-        # [read]: the characters a read prints before it cuts (`flow state`, `flow show`, `flow about`); 14000 where unset
+        # [read]: the characters a read prints before it cuts (`flow state`, `flow show`, `flow about`, `flow find` in pages); 14000 where unset
         read = raw.get("read", {})
         if not isinstance(read, dict):
             raise Refused("flow.toml: [read] is a table of budget, a number of characters")
@@ -5184,6 +5184,15 @@ def cmd_find(cfg, recs, a, today):
                       "`flow find --ready` lists the cards a refill may draw, `--held` those in a hand, `--state open` every live card")
     if (a.signals or a.by_value) and a.type != "finding":
         raise Refused(f"{'--signals' if a.signals else '--by-value'} is read of the findings: flow find --type finding {'--signals' if a.signals else '--by-value'}")
+    if a.by_evidence and a.type != "finding":
+        raise Refused("--by-evidence is read of the findings: flow find --type finding --by-evidence")
+    if a.by_evidence and (a.by_value or a.words is not None):
+        other = "--by-value by their value" if a.by_value else "--words by how the records hold the words"
+        raise Refused(f"--by-evidence orders the findings by the files of their evidence and {other}: one of the two")
+    if a.frm is not None and a.frm < 1:
+        raise Refused(f"--from {a.frm}: the row the page starts at, 1 or more")
+    if a.budget is not None and a.budget < 1:
+        raise Refused(f"--budget {a.budget}: the characters printed, 1 or more")
     if a.pile and a.pile not in ("discard", "graveyard"):
         raise Refused(f"--pile {a.pile!r}: a pile is `discard` (a card closed with success) or `graveyard` (a removed or broken one)")
     if a.deck and a.deck != COMMON and a.deck not in cfg.owners:
@@ -5318,6 +5327,33 @@ def by_value(cfg, recs, findings):
     counts = referrer_counts(recs)
     level = lambda r: cfg.values.index(r["value"]) if r["value"] in cfg.values else -1
     return sorted(findings, key=lambda r: (level(r), counts[r.id], str(r["created"] or ""), r.id), reverse=True)
+
+
+STATED_GROUP = "stated, with no reference"  # the group of `flow find --by-evidence` for the bare item
+NO_EVIDENCE_GROUP = "no evidence"  # and for a finding that carries no item at all
+
+
+def evidence_files(cfg, r):
+    """What a finding's items name, each once, as `flow find --by-evidence` groups by it: an item's target before any `#` (a path
+    as the records compare it), STATED_GROUP for the bare item."""
+    out = []
+    for e in r["evidence"] or []:
+        s = split_evidence(e)
+        target = s[1] if s else str(e)
+        out.append(STATED_GROUP if s and not target else evidence_path(e, cfg.opaque_forms) or target.split("#", 1)[0] or str(e))
+    return list(dict.fromkeys(out)) or [NO_EVIDENCE_GROUP]
+
+
+def by_evidence(cfg, findings):
+    """The findings grouped by what their evidence names, each under one group alone, that of its names most of the listed findings
+    share (then by name): returns ([(name, findings)], the most findings first, then by name; {id: its other names, in that order})."""
+    files = {r.id: evidence_files(cfg, r) for r in findings}
+    size = Counter(f for names in files.values() for f in names)
+    under, also = defaultdict(list), {}
+    for r in findings:
+        first, *also[r.id] = sorted(files[r.id], key=lambda f: (-size[f], f))
+        under[first].append(r)
+    return sorted(under.items(), key=lambda g: (-len(g[1]), g[0])), also
 
 
 def signals_of(cfg, recs, findings):
@@ -6419,6 +6455,7 @@ RUN_ROLES = {"writer": (), "prover": ("landed", "walled", "refuted", "withdrawn"
 WRITER_ROLE = "writer"  # the role of the line a finding's mint appends, one a finding
 VERDICT_ROLE = "second-reader"  # the role whose line carries a verdict a finding, and no outcome
 VERDICTS = ("supported", "overstated", "not-supported", "could-not-check")
+FLAGGING = ("overstated", "not-supported")  # the verdicts that flag a finding's words, as `flow run list --reads` counts them
 RUN_KEYS = ("date", "session", "agent", "role", "harness", "harness_version", "model", "effort", "source", "named", "dispatcher",
             "tokens", "duration_ms", "ended", "for", "produced", "outcome", "verdicts")
 RUN_LATER = ("ended",)  # the keys a line written before v0.19.2 lacks
@@ -7060,11 +7097,17 @@ def cmd_run(cfg, recs, a, today):
         return [line], {"bound": True, "line": line}
     since = run_since(a.since)
     runs, unread = recorded_runs(cfg)
+    if a.reads and a.role is not None:
+        raise Refused(f"--reads takes the lines of the {VERDICT_ROLE} and of the {WRITER_ROLE} together: it takes no --role")
     if a.sum:
         runs = agent_costs(cfg, session, a, runs)
     runs = [x for x in runs if (a.role is None or x["role"] == a.role) and since(x) and (a.session is None or x["session"] == a.session)]
     keys = {"bound": True, "runs": runs, "unread": unread}
-    if a.sum:
+    if a.reads:
+        found = reads_of(runs)
+        narrowed = (f" of session {a.session}" if a.session is not None else "") + (f" since {a.since}" if a.since is not None else "")
+        lines, keys = reads_lines(found, narrowed), {"bound": True, "reads": found, "unread": unread}
+    elif a.sum:
         lines, sums = sum_runs(runs)
         keys = {"bound": True, **sums, "unread": unread}
     elif a.count:
@@ -7073,11 +7116,52 @@ def cmd_run(cfg, recs, a, today):
         lines = ["  ".join([x["date"], x["role"], x["agent"][:8] if x["agent"] else "session", ran_words(x["model"], x["effort"])]
                            + ([named_words(x["named"])] if x["agent"] else [])
                            + ([x["outcome"]] if x["outcome"] else [verdict_words(x["verdicts"])] if x["verdicts"] else [])) for x in runs]
-    if not runs:
+    if not runs and not a.reads:
         lines = ["no run is recorded"]
     if unread:
         lines = lines + [f"{unread} line(s) of the record do not read and are left out: `flow check` names them"]
     return lines, keys
+
+
+def reads_of(runs):
+    """`run list --reads`: a finding each that a second reader's line gives a verdict, with its reads and the writer's lines that name
+    it, both in the record's order; the most often flagged first, then by id.  A read that could not check is no flag."""
+    ran = lambda x: {k: x[k] for k in ("date", "model", "effort", "session", "agent")}
+    reads, writers = defaultdict(list), defaultdict(list)
+    for x in runs:
+        if x["role"] == VERDICT_ROLE:
+            for v in x["verdicts"]:
+                reads[v["id"]].append({**ran(x), "verdict": v["verdict"], "changed": v["changed"]})
+        elif x["role"] == WRITER_ROLE:
+            for i in dict.fromkeys([*x["produced"], *x["for"]]):
+                writers[i].append((i in x["produced"], ran(x)))
+    out = []
+    for i, held in reads.items():
+        mint = next((n for n, (made, _) in enumerate(writers[i]) if made), None)
+        out.append({"id": i, "flagged": sum(x["verdict"] in FLAGGING for x in held),
+                    "reads": [{k: x[k] for k in ("date", "verdict", "changed", "model", "effort", "session", "agent")} for x in held],
+                    "writers": [x for _, x in writers[i]], "mint": mint})
+    return sorted(out, key=lambda x: (-x["flagged"], x["id"]))
+
+
+def reads_lines(found, narrowed):
+    """The lines of `run list --reads`, a finding each and the closing count; `mint`, the place of the mint's line among the
+    writers, is read here and taken out of the keys of --json.  `narrowed`, what --session and --since left of the record, follows
+    what is said of the writers' lines, which holds of the lines read alone."""
+    lines = []
+    for x in found:
+        mint, writers = x.pop("mint"), x["writers"]
+        line = f"{x['id']}: {len(x['reads'])} read(s), {x['flagged']} flagged: " \
+            + ", ".join(f"{r['verdict']} ({ran_words(r['model'], r['effort'])})" for r in x["reads"])
+        if mint is not None:
+            w = writers[mint]
+            by = ran_words(w["model"], w["effort"]) if w["model"] or w["effort"] else "an unstated model"
+            line += f"; written by {by}, {len(writers) - 1} rewriting(s){narrowed}"
+        else:
+            line += (f"; {len(writers)} rewriting(s)" if writers else "; no writer line") + narrowed
+        lines.append(line)
+    once, more = (sum(map(test, (x["flagged"] for x in found))) for test in (lambda n: n == 1, lambda n: n >= 2))
+    return lines + [f"{len(found)} finding(s) read, {once} flagged once, {more} flagged twice or more"]
 
 
 def run_since(given):
@@ -9117,7 +9201,7 @@ BINDING_READERS = {
     "card.title_max": "`flow idea`, `flow question`, `flow task`, `flow finding`, `flow goal`, `flow direction` and `flow set … title`: the longest a title may be",
     "card.summary_max": "the same mints and `flow set … summary`: the longest a summary may be",
     "card.values": "`flow idea`, `flow question`, `flow task`, `flow set … value` and `flow find --value`: the levels of a card's value, in rising order",
-    "read.budget": "`flow state`, `flow show` and `flow about`: the characters a read prints before it cuts",
+    "read.budget": "`flow state`, `flow show` and `flow about`, and `flow find` in pages: the characters a read prints before it cuts",
     "question.sizes": "`flow question`, `flow task` and `flow set … size`: the sizes a question or a task takes",
     "evidence.offered": "`flow check` and `flow forms`: the forms put to the person where the setup asked which to accept; `flow check` fails one the flow does not know",
     "evidence.statement_words": "`flow check` and the evidence mints: the words a numbered statement's anchor takes",
@@ -9481,7 +9565,7 @@ summary_max = 500   # the longest a card's summary may be: one paragraph that ex
 values = ["low", "medium", "high"]   # the levels of an idea's, a question's and a task's value, in rising order; a word outside is refused
 
 [read]
-budget = 14000      # the characters a read prints before it cuts: `flow state`, `flow show`, `flow about`; `flow balance` lists a card whose statement is over it
+budget = 14000      # the characters a read prints before it cuts: `flow state`, `flow show`, `flow about`, `flow find` in pages; `flow balance` lists a card whose statement is over it
 
 # Roles: each names a tier and an effort, and `[tiers]` is the only place a model is named;
 # a role left unbound is dispatched as the harness has it.
@@ -9853,6 +9937,11 @@ def build_parser():
                    "whose label names it, and how many records name it in `references`; the inputs of a judgment, never its verdict")
     p.add_argument("--by-value", action="store_true", help="with --type finding: the findings in the order of their value, highest first, then the records naming each in `references`, "
                    "then newest first, the findings not judged last")
+    p.add_argument("--by-evidence", action="store_true", help="with --type finding: the findings under a heading for each file their evidence names, the largest first, each printed once")
+    p.add_argument("--summaries", action="store_true", help="under each row the record's summary, on one line")
+    p.add_argument("--from", dest="frm", type=int, metavar="N", help="a page of the rows, from row N (1 where only --budget is given); the closing line names the next page's")
+    p.add_argument("--budget", type=int, metavar="CHARS", help="a page of the rows, ending before the row that would pass CHARS characters, one row at least "
+                   "(`[read] budget` where only --from is given, 14000 where that is unset)")
     p.add_argument("--form", action="append", help="a finding's evidence form; repeatable, a finding listed when it carries every one given")
     p.add_argument("--exception", action="store_true", help="the findings that carry an exception, each with its note on the line after it")
     p.add_argument("--crosscheck", choices=("none", "owed"),
@@ -9911,6 +10000,8 @@ def build_parser():
     g = q.add_mutually_exclusive_group()
     g.add_argument("--sum", action="store_true", help="what the subagents' runs cost, the pending ones too: tokens and minutes for each role and model, and the total")
     g.add_argument("--count", action="store_true", help="a row for each role, model, effort and outcome or verdict, with its count")
+    g.add_argument("--reads", action="store_true", help="a line a finding a second reader gave a verdict: its reads with their verdicts, who wrote it and how often it was rewritten, "
+                   "the most often flagged first")
     q = rp.add_parser("line", help="the one line a log entry carries for the session"); q.add_argument("--session", metavar="ID", help=of_session)
     p = sp.add_parser("role", help="the model and the effort flow.toml binds for a role's dispatch; writes nothing")
     p.add_argument("name", nargs="?", metavar="NAME", help="a role of the kit's or of `[roles]`; every role where not given")
@@ -10864,28 +10955,66 @@ def _dispatch(cfg, a, today, as_json, quiet):
             if ranked is not None:
                 ranked = ranked[:FIND_TOP if a.top is None else a.top], ranked
                 hits, match = [r for r, _ in ranked[0]], dict((r.id, m) for r, m in ranked[0])
-            out["records"] = [summary_of(cfg, r, recs, today) for r in hits]
+            group, also = {}, {}  # under --by-evidence: each record's (group, the records under it), and its other names
+            if a.by_evidence:
+                groups, also = by_evidence(cfg, hits)
+                group = {r.id: (name, len(under)) for name, under in groups for r in under}
+                hits = [r for _, under in groups for r in under]
             sigs = signals_of(cfg, recs, hits) if a.signals else {}
-            for rec, r in zip(out["records"], hits):
+
+            def row(r):
+                m = match[r.id] if ranked is not None else None
+                lines = [f"{r.id} | {row_state(cfg, recs, r, today)} | {r['title']}"
+                         + (f" — in: {m['words']} of {m['of']} words" if m and m["in"] == "some" else f" — in: {m['in']}" if m else "")
+                         + (f" (also: {', '.join(also[r.id])})" if also.get(r.id) else "")]
+                if a.summaries and (summary := " ".join(str(r["summary"] or "").split())):
+                    lines.append(f"  {summary}")
+                if m and m["text"]:
+                    lines.append(f"  {rel(cfg, r.path)}:{m['line']}: {m['text']}")
+                if a.exception:
+                    lines.append(f"  exception: {r['exception']}")
+                return lines + (signal_lines(sigs[r.id]) if a.signals else [])
+
+            paging = a.frm is not None or a.budget is not None
+            start, total = 1 if a.frm is None else a.frm, len(hits)
+            if start > max(total, 1):
+                raise Refused(f"--from {start}: past the last of {total} row(s)")
+            budget = cfg.read_budget if a.budget is None else a.budget
+            page, printed, used, heading = [], [], 0, None  # the records of the page and their lines, each group's heading before its first
+            for r in hits[start - 1:]:
+                lines = row(r)
+                if r.id in group and group[r.id][0] != heading:
+                    lines = [f"{group[r.id][0]} — {group[r.id][1]} finding(s)", *lines]
+                used += sum(len(x) + 1 for x in lines)
+                if paging and page and used > budget:  # one row at least
+                    break
+                heading = group[r.id][0] if r.id in group else None
+                page.append(r)
+                printed += lines
+            out["records"] = [summary_of(cfg, r, recs, today) for r in page]
+            for rec, r in zip(out["records"], page):
                 rec.update(sigs.get(r.id, {}))
                 m = match[r.id] if ranked is not None else None
                 if m:
                     rec["match"] = {k: m[k] for k in ("in", "words", "line")}
-                emit(f"{r.id} | {row_state(cfg, recs, r, today)} | {r['title']}"
-                     + (f" — in: {m['words']} of {m['of']} words" if m and m["in"] == "some" else f" — in: {m['in']}" if m else ""))
-                if m and m["text"]:
-                    emit(f"  {rel(cfg, r.path)}:{m['line']}: {m['text']}")
-                if a.exception:
-                    emit(f"  exception: {r['exception']}")
-                for ln in signal_lines(sigs[r.id]) if a.signals else []:
-                    emit(ln)
+                if a.summaries or a.by_evidence or paging:
+                    rec.setdefault("summary", None)
+                if r.id in group:
+                    rec["group"] = group[r.id][0]
+            for ln in printed:
+                emit(ln)
             if ranked is not None:
                 counts = Counter(m["in"] for _, m in ranked[1])
-                out["found"] = {"records": len(ranked[1]), **{k: counts[k] for k in ("title", "summary", "body", "some")}, "left_out": len(ranked[1]) - len(hits)}
+                out["found"] = {"records": len(ranked[1]), **{k: counts[k] for k in ("title", "summary", "body", "some")}, "left_out": len(ranked[1]) - total}
                 emit(f"{len(ranked[1])} record(s) hold the words: {counts['title']} in the title, {counts['summary']} in the summary, "
-                     f"{counts['body']} in the body, {counts['some']} hold some" + (f"; the first {len(hits)} shown: --top {len(ranked[1])}" if out["found"]["left_out"] else ""))
-            else:
-                emit(f"{len(hits)} record(s)")
+                     f"{counts['body']} in the body, {counts['some']} hold some" + (f"; the first {total} shown: --top {len(ranked[1])}" if out["found"]["left_out"] else ""))
+            if paging:
+                end = start + len(page) - 1
+                out["from"], out["next"], out["total"] = start, end + 1 if end < total else None, total
+                if total:
+                    emit(f"rows {start} to {end} of {total}" + (f"; the next page: --from {end + 1}" if end < total else ""))
+            if ranked is None and not (paging and total):
+                emit(f"{total} record(s)")
         elif a.cmd == "table":
             if a.top < 1:
                 raise Refused(f"--top {a.top}: the number of cards a deck shows, 1 or more")
