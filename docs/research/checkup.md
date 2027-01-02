@@ -20,6 +20,10 @@ A demand on the project, a list of what was built and a decision are no findings
    No verdict comes from a measure; it says where to start reading.
 2. The findings, in groups: those resting on the files many findings rest on, those on `stated` alone, those of the tasks many records name, and those nothing names.
    Each one read gets a verdict, from the table below.
+   A proper measurement's result is a finding, whatever it was measured on; what was made for the finding alone, a probe, is part of it and described in its text; what is general to the project, how it is arranged and what it consists of, is no finding, and where a finding measures what the project made, the project's state is one of its parameters, named in its words and held by a `reference` item of its evidence; a run that gave no usable figure is a line of the log.
+   A record's id is taken out of a title and left in a summary, and a record that the title, the summary or the body names is among the finding's references; a commit or a dataset's version that says what was measured stays, held by a `reference` item of its evidence too, and a commit that only says when the project did something is taken out.
+   A restatement is written from the evidence and carries over no clause the evidence does not assert; of two copies the one that stays states every clause of the one removed; a finding whose kind is in doubt is reported as unsure.
+   Where the standing findings are more than about a hundred, they are read a page at a time by evidence file (`flow find --type finding --by-evidence --summaries --budget 12000`, the next page by `--from N`), each verdict goes to a verdicts file that a note on the run's task names, or, where the run is no task's, the report and the log entry, fresh readers mark what does not read without the project, and the restated texts are read by fresh readers before they are written, so that the [freeze](freeze.md) has nothing left to read for them.
 3. The questions that a decision answered, and the open ones that only a decision could settle.
 4. The cards: a block that no longer holds while what it waited for has not come, a wait written in a card's body that no block holds, and the ideas never drawn.
 5. The rules: the sentence of your instructions file that asks for such records, quoted, with the edit that would stop it.
@@ -29,9 +33,9 @@ A demand on the project, a list of what was built and a decision are no findings
 | Verdict on a finding | What it is | What is proposed |
 | --- | --- | --- |
 | a finding | a fact that reads without the project, a person's words recorded as said among them | nothing |
-| a finding to fix | a result that carries a detail only the project explains, or lacks the conditions it holds under | a restatement |
+| a finding to fix | a result with a record's id in its title, or a detail only the project explains in its words, a result inside a line of the log, or one that lacks the conditions it holds under | a restatement |
 | a ruling | a demand on the project | removal, once the rule is written where your project keeps its rules |
-| a line of the log | what the project did, built, changed or decided | removal, once the log or the task says it |
+| a line of the log | what the project did, built, changed or decided | removal, once the log or the task says it, the run's own log entry where no task holds it |
 | a copy | it repeats another finding | removal, its evidence going to the one that stays |
 | one of two that contradict | two standing findings that cannot both hold | one removed, or both restated with who said each and when |
 
@@ -39,6 +43,7 @@ A demand on the project, a list of what was built and a decision are no findings
 
 - The records, through `flow balance`, `flow find` and `flow show`, and the evidence where a verdict turns on it.
 - The instructions file, its `## Records and method` section whole, where your project's own rules for its records stand.
+  `### Reviews` holds the rules or names the page of the project's that holds them, and a skill that reads the part reads that page.
 - The log, the tasks and the places your project keeps its decisions, which a removed record's content must already be in, or be put in first.
 
 ## What it reports
@@ -59,6 +64,9 @@ One table, its project invented:
 
 The plan itself is files you can read, kept outside the records: a [`flow batch`](flow.md) file of the notes, the evidence and references moved, the questions reopened and answered, the parks, the removals and the blocks, each removal with its reason, and a file of the restatements.
 Both files are run once on a throwaway copy of the project, with `flow check` after them, before you see them.
+Where the findings are many, it is a `flow batch` file a part you may take or leave instead: the removals, each with the rows it needs, the restatements, the other questions, the cards.
+Each part is run on the throwaway copy alone, with `flow check` after it, then all of them in that order, and the parts you took are applied in the same order.
+What a run left for another is given by ids, or as a task that lists them.
 
 ## What is yours to say
 
@@ -74,7 +82,7 @@ Which findings are findings is the agent's judgment by the test, and it is not p
 
 The treatment starts from a tree whose records are committed, so that one revert undoes it.
 A removed record keeps its card, and its reason opens `Wrongly created:`, `Dropped:` or `Shown not to hold:`.
-A restated finding loses its crosscheck, and the next [freeze](freeze.md) reads it again.
+A restated finding loses its crosscheck, and the next [freeze](freeze.md) reads it again, unless its new words were read before they were applied.
 
 ## Words
 

@@ -44,6 +44,7 @@ Five fields connect the records, one general and four with a rule.
 | `consumed_by` | idea | a list of record ids | exactly the records that name the idea in `references`, whatever its state, written with the reference |
 
 `references` is a connection with no obligation in the flow: what a record came from, rests on or is about.
+A record that a summary or a body names is among the record's references as well.
 An entry is a record of any kind in any state, a removed one included, since nothing is deleted; it is written at any mint with `--ref ID` and changed afterwards with `flow ref ID +X -Y`, refused only where the id does not exist, is the record's own or is held already.
 No transition clears it, and nothing is refused, warned of or failed because one exists; the check holds it to the id's existence alone.
 Where the id is an idea, the same command lists the record in the idea's `consumed_by`, and `flow ref ID -X` takes it out; the one refusal is removing the last card a consumed idea lists, which is reopened first.

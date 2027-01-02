@@ -21,6 +21,7 @@ Where the `flow` skill is not loaded, load it before the steps, and read "What t
 
 The project's own rules for its records stand in its instructions file, under `## Records and method`: what it mints a finding for, what it holds a report to, where its decisions go.
 The checkup reads that section whole, since a rule of the project's own is the likeliest cause of what it finds, and a rule the kit's text contradicts is said in the report and never applied silently either way.
+`### Reviews` holds the rules or names the page of the project's that holds them, and a skill that reads the part reads that page.
 The scope of a run is what the person gives with the command, and otherwise all of it; the report says which it took.
 
 ## The procedure
@@ -30,16 +31,23 @@ The scope of a run is what the person gives with the command, and otherwise all 
    Nothing is judged from a measure: a finding that nothing names may be sound, a file many findings rest on may be a report of many results, and a day of many mints may be the one the project's earlier material was brought in.
    The measures give the order of reading, and the counts the report opens with.
 2. **The findings, in groups.**
+   Where the standing findings are more than about a hundred, read `references/many-findings.md` before this step: it holds how so many are read, judged, read again and laid out.
    The groups, in this order, a finding read once where it is in several: each file under `Rested on most` (`flow find --refers PATH --type finding`); the findings on `stated` alone (`flow find --form stated --only`); each task under `Named most` that many findings name (`flow find --refers TASK --type finding`); the findings nothing names (`flow find --type finding --unnamed`).
    A finding is read by its title, which is its claim, and by its summary where the title does not settle it (`flow show ID`); the evidence is opened where the verdict turns on what it is.
    Each finding read gets one verdict:
    - **a finding**: a fact that can live without the project, under which conditions or parameters something is or was true, or gave which numbers; a person's words recorded as said are one, whoever said them and whatever they ask for, with or without a reference; it is left as it is, and where its words lack who said it and when, the report says that the context would help and proposes nothing;
-   - **a finding to fix**: a result whose words carry a detail only the project explains, a commit of its own, a card's id, or lack the conditions it holds under, the day, the machine, the parameters; it is restated, the detail out and the conditions in, a version that matters going to a `reference` item of its evidence; the conditions are read from the evidence, opened, and where it does not give them the finding is reported as unsure and left;
+   - **a finding to fix**: a result with a record's id in its title, a commit that only says when the project did something or another detail only the project explains in its words, or without the conditions it holds under, the day, the machine, the parameters; it is restated, the detail out and the conditions in, a version that says what was measured staying and held by a `reference` item of its evidence too; the conditions are read from the evidence, opened, and where it does not give them the finding is reported as unsure and left;
+     an id is taken out of a title and left in a summary, and a record that the title named, or that the summary or the body names, is added to the finding's references where it is not there (`flow ref F +ID`), in the same run; where the id stood for evidence, that item is moved onto the finding;
    - **a ruling**: a demand on the project, which can be obeyed or broken, such as "The page must be written in British spelling"; it is proposed for removal as wrongly created, its reason naming the place the rule is written, and it stays standing until the rule is written there on the person's word;
-   - **a line of the log**: what the project did, built, changed, decided or ruled, such as "The results page has three sections and one table" or "The owner ruled on 2026-12-10 that the page covers n up to 12"; it is removed as wrongly created once the log or the task's resolution says it, a note added to the task first in the same run where neither does (`flow note TASK --body FILE`), and where no task holds it the finding is reported as unsure and left; what the work found out, a measurement, a result, is a finding and no line of the log;
+   - **a line of the log**: what the project did, built, changed, decided or ruled, such as "The results page has three sections and one table" or "The owner ruled on 2026-12-10 that the page covers n up to 12"; it is removed as wrongly created once the log or the task's resolution says it, a note added to the task first in the same run where neither does (`flow note TASK --body FILE`), and where no task holds it the run's own log entry says what the finding said, by its id, and the finding is removed;
+     a line of the log with a result inside it is a finding to fix: it is restated to the result, what was built going to the task's note;
+     a proper measurement's result is a finding, whatever it was measured on, and no line of the log; what was made for the finding alone, a probe, is part of it, and is described in the finding's text; what is general to the project describes itself, how it is arranged and what it consists of, and that description is no finding; where a finding measures what the project made, the project's state is one of its parameters, named in its words and held by a `reference` item of its evidence; what went wrong on the way to a measurement, a run that gave no usable figure, is a line of the log;
    - **a copy**: it repeats another finding; it is removed, the reason naming the one that stays, after the evidence items and the references the copy holds and the other lacks have gone to the other; a composite and its parts are no copies;
+     the two wordings are compared before one is chosen to stay; the one that stays states every clause of the one removed, the clause it lacks being moved into it, or the earlier finding restated as that clause alone where it says something the later does not; an earlier stage of a result is treated so;
    - **one of two that contradict each other**: no two standing findings may; where one is overtaken or shown not to hold it is removed with that reason, and where both are facts accepted as stated, each is restated with who said it and when, as the records, the log or the person give them and never guessed, so that both stand, or the earlier one is removed for the later; where neither is known, the pair is put to the person.
    Whether another record names a finding is no part of any verdict.
+   A finding whose kind is in doubt is reported as unsure.
+   A restatement is written from the evidence, opened, and carries over no clause of the old words that the evidence was not seen to assert.
    Before a removal is proposed, `flow show ID` is read for what rests on the finding: a question it answers, a part of a document whose label names it (`stated in:`), a composite it is a part of.
    A composite holds its parts' claims and evidence, so it is read, and given its own verdict, with the part.
    A question a copy answered is reopened and answered by the finding that stays (`flow reopen Q --reason "…"`, `flow answer Q --by F`), in the same run, one tagged `do-not-reopen` on the person's word alone: on that word the tag is lifted and put back by rows of the same file (`flow tag Q -do-not-reopen`, `+do-not-reopen`), and without it the copy stays.
@@ -63,25 +71,27 @@ The scope of a run is what the person gives with the command, and otherwise all 
    A page of the project's that gathers decisions and that findings rested on is named as a document of the project's, and where its decisions should go is the person's to say.
    The size of the instructions file is reported from `Read whole` beside what the section holds that restates a skill.
 6. **The report, before any write.**
-   The checkup has written nothing so far.
+   The checkup has written nothing so far, the note that names a large run's verdicts file apart.
    The report opens with the counts `flow balance` printed: the standing findings, how many of them rest on `stated` alone and how many no record names, and the open cards.
    Then comes a table, a row a group: what was read, how many of how many, the verdicts with their counts, and what is proposed; under it three examples a verdict, each with its id and title, and the rules of step 5 with the edits proposed.
    The treatment is laid out as files the person can read, kept outside the records: one `flow batch` file of the notes, the evidence and references moved, the questions reopened and answered, the parks, the removals and the blocks, in that order, each row with its reason in full, and one file for `flow set --from` of the restatements.
+   A row of `flow set --from` is `{"id", "field", "value"}`, a field a row.
    Both files are run once on a throwaway copy of the project (`flow --root COPY batch FILE`, then `flow --root COPY set --from FILE`), with `flow check` after them, so that the plan the person is shown is one that applies and leaves the check passing, and the report says what `flow balance` reads there.
    What was not read is said, and so is each place where the checkup was unsure, which stays out of the files.
    Which findings are findings is the agent's judgment by the test and is not put to the person as a choice; that many records change at once is a project-level operation, so the person sees the plan and says which parts are applied.
 7. **The treatment, on the person's word.**
    It starts from a tree whose records are committed, so that one revert undoes it.
-   The parts they took are applied, what must be written first: the edits of the instructions file and of the places decisions go, each on the person's word, a removal whose text they did not take being dropped from the file; then `flow batch FILE`, all or none, whose closing lines name each live record and each part of a document that names a record the run removed, every one of which is then decided, its reference dropped, its text restated or the card left with a reason; then `flow set --from FILE`, a row it refuses being settled with a single `flow set`; then `flow check`, which passes, or the report names each problem that stands.
-   A restated finding loses its crosscheck, and the freeze's reader takes it again; the report says how many.
+   The parts they took are applied, what must be written first: the edits of the instructions file and of the places decisions go, each on the person's word, a removal whose text they did not take being dropped from the file; then `flow batch FILE`, all or none, whose closing lines name each live record and each part of a document that names a record the run removed, every one of which is then decided, its reference dropped where its words no longer name the record, its text restated or the card left with a reason; then `flow set --from FILE`, a row it refuses being settled with a single `flow set`; then `flow check`, which passes, or the report names each problem that stands.
+   A restated finding loses its crosscheck, and the freeze's reader takes it again, unless its new words were read before they were applied; the report says how many.
    `flow balance` is run again, and the log entry says what was read, what was removed, restated and blocked, by ranges of ids, with the counts before and after, and what was left for another run.
+   What was left for another run is given by ids, or as a task that lists them.
 
 ## Rules
 
-- The checkup reports before it writes, and writes only what the person took.
+- The checkup reports before it writes, the note that names a large run's verdicts file apart, and writes only what the person took.
 - No verdict comes from a measure, a count or a tag: a record is read before anything is proposed for it.
 - A goal and a direction are the person's: the checkup says what it sees of one and proposes nothing for it.
 - A removal keeps the card, and a record removed by mistake is restored from git; the reason opens with `Wrongly created:`, `Dropped:` or `Shown not to hold:`, whichever it was.
 - A finding that is sound and that nothing names is left alone, and so are a person's words recorded as said, with or without their context.
-- Nothing is removed whose content is written nowhere else: the task's note, or the place of the decision, comes first.
+- Nothing is removed whose content is written nowhere else: the task's note, or the place of the decision, comes first; a line of the log that no task holds is the one case written after, in the run's own log entry.
 - The findings are the agent's to judge, and the person's decisions are the person's to place: the checkup moves no decision into a file of the project's without their word.

@@ -66,11 +66,12 @@ A title is a line that says what the card is, whole, at most `[card] title_max` 
 - a goal's is the outcome;
 - a direction's is its name.
 
-A title's subject is never an id, a section number or a row's code, it is never a bare label of a topic (a word or a noun phrase that names where the thing is and says nothing of what it is), and it ends with no colon.
+A title's subject is never an id, a section number or a row's code, no record's id stands anywhere in it, it is never a bare label of a topic (a word or a noun phrase that names where the thing is and says nothing of what it is), and it ends with no colon.
 
 A summary is one to four sentences in one paragraph, at most `[card] summary_max` characters: what the record states, asks or does, in which setting, and what it is for.
 It holds the words a search for the card would use: the project's own term for its subject and, where the thing has another common name, that name too; and it names every thing it speaks of, with no "this" or "the above" for something outside the card.
 It names another record by what that record is, the id after it in parentheses where it helps, and it does not say where the thing is stated or what became of it: where the thing is stated, with the argument and the evidence, is the body's, and the card's history is the body's dated notes.
+A record that a summary or a body names is among the record's references as well.
 
 An invented card, to show the two together:
 

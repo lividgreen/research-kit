@@ -4,6 +4,22 @@ Each release is a tag; the version is read from the tag and the version fields `
 
 ## Unreleased
 
+The `research` plugin:
+
+- A proper measurement's result is a finding, whatever it was measured on; what was made for the finding alone is described in its text, and a description of the project itself is no finding.
+- A record's id stands in no title; a finding's summary may name a record by its id, and every record a summary or a body names is among the references; a version that says what was measured may stand in a finding's words.
+- `/research:checkup` writes a restatement from the evidence, keeps every clause of a removed copy in the one that stays, and removes a line of the log that no task holds once its own log entry says it.
+- `/research:checkup` on more than about a hundred findings reads them in pages, keeps its verdicts in a file and has the restated texts read before they are applied.
+- The freeze records a read only for the words the reader read, has a corrected text read again, and on a second flag looks for the cause.
+- A session that worked no card says no approach in its log entry, and a one-off approval is a line of that entry.
+- `/research:migrate` moves `[kit] release` where a removal is left to the checkup, never moves it back, and searches the project's `## Records and method` for a word whose meaning changed.
+- `### Reviews` may name the page that holds the review rules.
+
+The `formal` plugin:
+
+- A landing records a read only for the words the reader read, and has a corrected finding read again.
+- A landing that states nothing new, a refactor, takes no cold read-back and mints no finding.
+
 ## v0.20.0 — 2027-01-02
 
 **Upgrading**: move the plugins and the hooks' `rev` together, as [Install](docs/install.md#following-the-releases) says, and restart; no record changes, and a check newly fails only over a `flow.toml` value of the wrong type (named at the end of this paragraph).

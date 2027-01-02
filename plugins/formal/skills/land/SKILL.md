@@ -57,6 +57,7 @@ Where the flow is set up, each cold reader is dispatched with what `flow role co
 Compare that prose to the document's statement sentence by sentence and quantifier by quantifier, and record the verdict per declaration in the log entry, quoting any mismatch verbatim.
 Wherever a statement uses natural-number subtraction, a division, an infimum, supremum, sum or limit that may be of an empty or divergent object, or a numeric coercion, the reader says what value Lean gives outside the intended domain.
 A mismatch is resolved by changing the ROW or sending the statement back — never by reading the document into the Lean.
+A landing that states nothing new, a refactor, has no statement to read back: where the handback lists no new and no removed name, the session compares each touched statement with the base's (`git diff BASE -- FILES`); a statement that differs is read back as this step says, and where none differs the session mints no finding and says in the log entry that no cold read-back was taken and why.
 
 ## 3. Open every commissioned declaration at its binders, and TIER every binder
 
@@ -89,7 +90,8 @@ Where the project states tree-derived figures (guard totals, module counts), run
 Where the research plugin is set up (`flow.toml` at the root), each finding is minted here, before any row is written: `flow finding TITLE --summary S --evidence formal:Path.lean#decl --ref TASK`, its evidence the landed declarations and nothing else, the path relative to the workspace and not to the project's root (an item that does not resolve against the manifest refuses the call), with `--ref Q` for the question it bears on and `--ref F` for a finding it rests on.
 A statement that step 2 sent back gets no finding until it lands.
 Its title and its summary are drafted from the cold reader's sentences of step 2 and not from what the session knows: each assertion with the hypotheses the reader's sentence carries, and the sentence on what is not claimed from the reader's own list of what is not claimed and from the witnesses; what the session knows beyond the read-back goes to the document and into neither.
-Then a fresh reader, never a cold reader of step 2 and never a fork of the session, holds each finding's title and summary to the declarations, by the rules of the `freeze` skill's step 4 and dispatched as that step says; the session corrects what is flagged and records each read with `flow crosscheck`.
+Then a fresh reader, never a cold reader of step 2 and never a fork of the session, holds each finding's title and summary to the declarations, by the rules of the `freeze` skill's step 4 and dispatched as that step says.
+A read is recorded with `flow crosscheck` for the words the reader read, so a finding it flags takes none: the session corrects it at its own size and the corrected text goes to a fresh reader, in the same landing where the session can; a finding whose corrected words nobody read stays without a crosscheck, and a second flag and the record of runs are as that step says.
 Only then is a finding used: a question answered by it, a row or a sentence of a document written from it, another finding resting on it.
 An agent with no subagent says in the landing's log entry that the read was not taken, naming each finding it then uses unread.
 
