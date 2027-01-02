@@ -796,7 +796,9 @@ def main():
         if (d / "references").is_dir():
             body = (d / "SKILL.md").read_text(encoding="utf-8")
             refs = sorted((d / "references").glob("*.md"))
-            check(f"every file under {label(d)}/references/ is named in SKILL.md",
+            # a skill whose steps moved into a reference file names the other files there
+            body += "".join(p.read_text(encoding="utf-8") for p in refs if f"references/{p.name}" in body)
+            check(f"every file under {label(d)}/references/ is named in SKILL.md, or in a reference file it names",
                   bool(refs) and all(f"references/{p.name}" in body for p in refs),
                   ", ".join(p.name for p in refs if f"references/{p.name}" not in body))
     flow_headings = {m for p in flow_parts for m in re.findall(r"^#+ (.+?)\s*$", p.read_text(), re.M)}
