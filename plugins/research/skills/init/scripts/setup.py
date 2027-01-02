@@ -883,9 +883,12 @@ def kit_pins(root, version, record=None, latest=None, dirty=None, main_tree=None
         if tags.get("the hooks' rev", T) != T:
             steps.append(f"set the hooks' `rev` to {T} in .pre-commit-config.yaml, on the kit's entry by hand (`prek autoupdate` or `pre-commit autoupdate` moves every repository's `rev` in the file, the others' too)")
         if local:
+            # `library-citecheck` is no part of the block: it is named where a local hook runs the command, which is else lost
+            cited = any(repo == "local" and any(re.search(r"entry:.*\bcitecheck\b", x) for x in item) for repo, item in hook_repos(pc))
+            optional = ", and `library-citecheck` in place of the one that runs `library citecheck`" if cited else ""
             steps.append(f"replace the local hooks {', '.join(f'`{h}`' for h in local)} in .pre-commit-config.yaml with the kit's, pinned by `rev`: "
                          f"`repo: https://github.com/{KIT_REPO}`, `rev: {T}`, the kit's hooks (`flow-check`, `library-check`, `formal-check`, "
-                         "`formal-cite`, `formal-anchors`, `formal-register`, as the project has them)")
+                         f"`formal-cite`, `formal-anchors`, `formal-register`, as the project has them){optional}")
         if tags.get("the plugin this runs from", T) != T:
             steps.append(f"move the plugin this runs from to {T}: its agent's marketplace pin, or by hand for a clone or a copy")
             moves = True

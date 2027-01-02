@@ -17,11 +17,15 @@ The `research` plugin:
 - `flow find` takes `--summaries`, the summary under each row, and `--type finding --by-evidence`, the findings under the files their evidence names.
 - `flow find --from N` and `--budget CHARS` print the rows in pages, the last line naming the next page.
 - `flow run list --reads` gives for each finding a second reader gave a verdict its reads, how often it was flagged, and who wrote and rewrote it.
+- A hook `library-citecheck` runs `library citecheck` over the bound documents at a commit; a project whose documents pass it adds it by its own choice.
+- The setup probe's step that replaces local hooks names `library-citecheck` where one of them runs `library citecheck`, so that the check is not lost.
 
 The `formal` plugin:
 
 - A landing records a read only for the words the reader read, and has a corrected finding read again.
 - A landing that states nothing new, a refactor, takes no cold read-back and mints no finding.
+- `formal handback` no longer lists as a document site a word in backticks that only ends a touched name, a variable's letter for one: such words are in a block of their own after the sites, one line a word; a word that `formal cite` reads, that a `\lean{}` names, that moved upstream or whose line names its module's file stays a site.
+- `formal handback` lists under a generic the new public instantiations, and counts the new private ones of that shape in one line.
 
 ## v0.20.0 — 2027-01-02
 

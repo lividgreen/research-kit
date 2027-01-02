@@ -209,6 +209,10 @@ A project set up before moves to a new release with `/research:migrate`, and its
     - id: formal-register # with [[register.class]] bound
 ```
 
+A project whose documents pass [`library citecheck`](research/library.md#library-citecheck) may add `- id: library-citecheck` by its own choice.
+It is optional, the setup does not propose it, and it needs documents bound in `library.toml`.
+It reads them from the working tree, which under a hook runner holds what is staged and the untracked files.
+
 pre-commit, or `prek`, installs the kit at the pinned tag in an environment of its own at the first run, so the hooks need no other install; the runner itself is installed as its own page says, [prek](https://prek.j178.dev/) or [pre-commit](https://pre-commit.com/), and the setup names both where neither is on PATH.
 A hook runner sets aside the unstaged changes to tracked files and leaves untracked files in place, a tree that never existed, so `flow-check` and `library-check` run as `flow check --staged` and `library check --staged`: the same checks on a temporary checkout of the git index, which is what the commit holds, with a path git ignores read from the working tree ([The flow](research/flow.md#flow-check) and [The library](research/library.md#library-check) say how).
 A transition's move that is not staged, or a card minted and ranked first and not yet added, is no part of the commit and fails nothing; the four `formal` hooks read the working tree, where the workspace's build is.
@@ -221,6 +225,7 @@ To update the hooks, set the kit's `rev` by hand to the latest tag from [Release
 
 The hooks are the kit's own, pinned by `rev`, whichever way the agent has the plugins: a project keeps no runner over the kit's scripts and no `repo: local` hook running them.
 The migration's pins step holds the `rev` and the plugins equal; where a project's hooks are `repo: local` entries running the kit's scripts, the probe proposes, as an upgrade step and not a failure, to replace them with the block above at the installed release, and names the entries.
+Where one of them runs `library citecheck`, the step names `library-citecheck` too, so that the check is not lost.
 
 ### Following the releases
 

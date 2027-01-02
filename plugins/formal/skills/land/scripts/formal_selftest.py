@@ -209,8 +209,9 @@ def handback_scenarios(root, expect):
     sh("commit", "-qm", "field", "--no-verify")
     regenerate(with_field + "private Lib.A Lib.A.Dict.f\n")
     code, out = run()
-    case("a new private name beside a public field of the same last word loses nothing: no failure and no block",
-         code == 0 and "NOT READ AS CITATIONS" not in out and "FAIL" not in out, out[-700:])
+    case("a new private name beside a public field of the same last word loses nothing: no failure, and the word is no site",
+         code == 0 and "NOT READ AS CITATIONS" not in out and "FAIL" not in out and "f@" not in out
+         and "  `f` at 2 place(s), the first papers/a.md:1\n" in out, out[-700:])
     regenerate(with_field.replace("Lib.A.S.f\n", "Lib.A.S.g\n"))
     code, out = run()
     case("a public field renamed is listed with its count and is no failure",
@@ -260,6 +261,85 @@ def handback_scenarios(root, expect):
     code, out = run(str(draft))
     case("a Commissioned line keeps a «…» name with a space whole",
          "(2 name(s)" in out and "  landed (1): Lib.A.«a b»\n" in out and "whatever the report says: Lib.A.«no such»\n" in out, out[-700:])
+    # a variable's letter that ends a touched name is no document site; a word `formal cite` reads is one
+    probe_manifest = base_manifest + "Lib.A Lib.A.d\nLib.A Lib.A.count_add\n"
+    (root / "papers" / "a.md").write_text("The delay `d`.\n" + "Again `d`.\n" * 20, encoding="utf-8")
+    regenerate(probe_manifest)
+    sh("add", "-A")
+    sh("commit", "-qm", "word", "--no-verify")
+    (root / "ws" / "Lib" / "A.lean").write_text("namespace Lib.A\ndef d : Nat := 2\nend Lib.A\n", encoding="utf-8")
+    regenerate(probe_manifest)
+    code, out = run()
+    case("a word `formal cite` does not read is no document site: one line in a block after the sites, with its count and first place",
+         code == 0 and "DOCUMENT SITES citing a touched module (0)" in out
+         and "\nWORDS THAT END A TOUCHED NAME (1) — in backticks, read as no citation by formal cite; worth a look where the document "
+             "means the declaration:\n  `d` at 21 place(s), the first papers/a.md:1\n" in out
+         and out.index("WORDS THAT END") > out.index("DOCUMENT SITES"), out[-900:])
+    (root / "papers" / "a.md").write_text("The delay `d`, declared as `Lib.A.d`.\n", encoding="utf-8")
+    code, out = run()
+    case("a form of the same declaration that `formal cite` reads is a site, the bare word beside it is not",
+         code == 0 and "papers/a.md [prose] 1: Lib.A.d@1\n" in out and "  `d` at 1 place(s), the first papers/a.md:1\n" in out, out[-900:])
+    cfg.scan = ["papers/*.tex"]
+    (root / "papers" / "b.tex").write_text("\\begin{lemma}\n\\lean{d}\\leanok\n\\end{lemma}\n", encoding="utf-8")
+    code, out = run()
+    case("a word that a `\\lean{}` names is a site, and with no other word no block is printed",
+         code == 0 and "papers/b.tex [prose] 1: d@2\n" in out and "WORDS THAT END" not in out, out[-900:])
+    (root / "papers" / "b.tex").unlink()
+    cfg.scan = ["papers/*.md"]
+    (root / "papers" / "a.md").write_text("The delay `d`.\n", encoding="utf-8")
+    regenerate(probe_manifest.replace("Lib.A Lib.A.d\n", "private Lib.A Lib.A.d\n"))
+    code, out = run()
+    case("the word of a name gone private stays in its own block, not in the new one",
+         code == 0 and "NOT READ AS CITATIONS (1)" in out and "WORDS THAT END" not in out, out[-900:])
+    (root / "papers" / "a.md").write_text("The delay `d` of `Lib/A.lean`.\n", encoding="utf-8")
+    code, out = run()
+    case("a name gone private, cited with its module's file on the line, fails and is listed in no block of words",
+         code == 1 and "papers/a.md:1: `d`" in out and "WORDS THAT END" not in out and "NOT READ AS CITATIONS" not in out, out[-900:])
+    # a short word on a line that names its module's file is a site as it was, its boundary paragraph with it; elsewhere it is none
+    regenerate(probe_manifest)
+    (root / "papers" / "a.md").write_text("**Lemma 1.** `d` of `Lib/A.lean`.\n**Boundary.** Here alone.\n| `d` | `Lib/Z.lean` |\n", encoding="utf-8")
+    code, out = run()
+    case("a word on a line that names its module's file is a site with its boundary paragraph and is not in the block for that place; "
+         "one on a line that names another file is in the block",
+         code == 0 and "DOCUMENT SITES citing a touched module (2)" in out and "papers/a.md [prose] 1: d@1\n" in out
+         and "papers/a.md [BOUNDARY] 1: boundary of Lemma 1.@2\n" in out and "  `d` at 1 place(s), the first papers/a.md:3\n" in out, out[-900:])
+    (root / "papers" / "a.md").write_text("| `d` | `Lib/A.lean` |\n", encoding="utf-8")
+    code, out = run()
+    case("a table row that names the module's file is a row site, and no block of words is printed",
+         code == 0 and "papers/a.md [row] 1: d@1\n" in out and "WORDS THAT END" not in out, out[-900:])
+    # a name moved upstream is a site as it was, whatever its shape
+    cfg.upstream.add("d")
+    (root / "papers" / "a.md").write_text("The delay `d`.\n", encoding="utf-8")
+    regenerate(probe_manifest.replace("Lib.A Lib.A.d\n", ""))
+    code, out = run()
+    case("a short word that moved upstream stays a site and is not in the block of words",
+         code == 0 and "MOVED UPSTREAM (1)" in out and "papers/a.md [prose] 1: d@1\n" in out and "WORDS THAT END" not in out, out[-900:])
+    cfg.upstream.discard("d")
+    # a new `P_x`: the public ones are listed under the generic, the private ones counted
+    (root / "papers" / "a.md").write_text("No citation.\n", encoding="utf-8")
+    regenerate(probe_manifest + "Lib.A Lib.A.count_add_two\nprivate Lib.A Lib.A.count_add_zero\n")
+    code, out = run()
+    case("a new private `P_x` is counted in one line and not listed under the generic, a public one is listed",
+         "INSTANTIATIONS of an existing generic (1)" in out and "  Lib.A.count_add\n    <- Lib.A.count_add_two\n"
+         "  and 1 private name(s) of that shape, more likely helpers: Lib.A.count_add_zero\n" in out
+         and "<- Lib.A.count_add_zero" not in out, out[-1200:])
+    regenerate(probe_manifest + "".join(f"private Lib.A Lib.A.count_add_{k}\n" for k in "abcd"))
+    code, out = run()
+    case("only private ones: no generic is listed and the line counts them, three named",
+         "INSTANTIATIONS of an existing generic (0 public)" in out and "<- " not in out
+         and "  and 4 private name(s) of that shape, more likely helpers: Lib.A.count_add_a, Lib.A.count_add_b, Lib.A.count_add_c, …\n" in out,
+         out[-1200:])
+    regenerate(probe_manifest + "".join(f"private Lib.A Lib.A.count_add_{k}\n" for k in "abc"))
+    code, out = run()
+    case("three private ones are all named, with nothing after them",
+         "helpers: Lib.A.count_add_a, Lib.A.count_add_b, Lib.A.count_add_c\n" in out, out[-1200:])
+    # several words: one line each, in the order of the words and not of their places
+    (root / "papers" / "a.md").write_text("`e`, then `d`, `Z`.\n", encoding="utf-8")
+    regenerate(probe_manifest + "Lib.A Lib.A.e\nLib.A Lib.A.Z\n")
+    code, out = run()
+    case("several words are listed one line each, sorted",
+         "WORDS THAT END A TOUCHED NAME (3)" in out and "  `Z` at 1 place(s), the first papers/a.md:1\n  `d` at 1 place(s), the first "
+         "papers/a.md:1\n  `e` at 1 place(s), the first papers/a.md:1\n" in out, out[-900:])
     return ok
 
 

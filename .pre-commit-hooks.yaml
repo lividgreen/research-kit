@@ -13,9 +13,11 @@
 #
 # Each check reads its bindings file at the project root; a project with no flow.toml or no
 # library.toml leaves that hook out, and one that binds no anchor key or register class leaves those out.
+# library-citecheck is optional and no part of the block above: a project whose documents pass `library citecheck`
+# adds it by its own choice.
 # flow-check and library-check read the git index (`--staged`), which is what the commit holds, since the runner
-# stashes the unstaged changes of tracked files and leaves the untracked ones; the four formal hooks read the
-# working tree, where the workspace's build is.
+# stashes the unstaged changes of tracked files and leaves the untracked ones; library-citecheck reads the bound
+# documents from the working tree, and the four formal hooks read the working tree, where the workspace's build is.
 - id: flow-check
   name: flow check (records, their references and evidence, index freshness)
   entry: flow check --staged
@@ -25,6 +27,12 @@
 - id: library-check
   name: library check (cards, kept copies, extracts, reference entries, index freshness)
   entry: library check --staged
+  language: python
+  pass_filenames: false
+  always_run: true
+- id: library-citecheck
+  name: library citecheck (each document's author-year citations against its own reference entries)
+  entry: library citecheck
   language: python
   pass_filenames: false
   always_run: true
